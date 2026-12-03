@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""EN50530 dynamic MPPT profile model (aligned with Chroma SoftPanel)."""
+"""EN 50530:2010+A1:2013 Annex B dynamic MPPT profile.
+
+Ramp seconds follow Slope: (Gmax − Gmin) / Slope. The published tables round
+those seconds; the irradiance rate stays the Slope column.
+"""
 
 from __future__ import annotations
 
@@ -28,14 +32,14 @@ EN50530_ROW_DEFAULTS: Dict[str, Any] = {
 
 
 def _irr_bounds_for_tab(tab_id: str, irr_stc: float) -> Tuple[float, float]:
-    """Irradiance band for SoftPanel EN50530 tabs (W/m²)."""
+    """Irradiance band (W/m²). GSTC percentages use irr_stc; B.4 is 1 %–10 %."""
 
     if tab_id == "10_50":
         return irr_stc * 0.1, irr_stc * 0.5
     if tab_id == "30_100":
         return irr_stc * 0.3, irr_stc
-    # Start-up & Shut-down: low ↔ STC
-    return irr_stc * 0.1, irr_stc
+    # B.4 start-up / shut-down: 10–100 W/m² when GSTC = 1000 W/m²
+    return irr_stc * 0.01, irr_stc * 0.1
 
 
 def softpanel_ramp_seconds(slope_wm2_s: float, irr_min: float, irr_max: float) -> float:
@@ -89,7 +93,7 @@ def _preset_row(
     }
 
 
-# SoftPanel EN50530 30~100% (300–1000 W/m²) — Chroma datasheet slopes / dwell / reps
+# Table B.2 — 30 % → 100 % GSTC (300–1000 W/m²), dwell 10 s
 EN50530_30_100_PRESET: Sequence[Dict[str, Any]] = tuple(
     _preset_row(
         enabled=True,
@@ -101,25 +105,37 @@ EN50530_30_100_PRESET: Sequence[Dict[str, Any]] = tuple(
     for slope in (10.0, 14.0, 20.0, 30.0, 50.0, 100.0)
 )
 
-# SoftPanel-style 10~50% (100–500 W/m²)
+# Table B.1 — 10 % → 50 % GSTC (100–500 W/m²), dwell 10 s
 EN50530_10_50_PRESET: Sequence[Dict[str, Any]] = tuple(
     _preset_row(
         enabled=True,
-        repetitions=10,
+        repetitions=reps,
         slope=slope,
         dwell=10.0,
         tab_id="10_50",
     )
-    for slope in (5.0, 7.0, 10.0, 14.0, 20.0, 40.0)
+    for slope, reps in (
+        (0.5, 2),
+        (1.0, 2),
+        (2.0, 3),
+        (3.0, 4),
+        (5.0, 6),
+        (7.0, 8),
+        (10.0, 10),
+        (14.0, 10),
+        (20.0, 10),
+        (30.0, 10),
+        (50.0, 10),
+    )
 )
 
-# Start-up & Shut-down: slower full-band profile
+# B.4 — 10–100 W/m², slope 0.1 W/m²/s, dwell 30 s, one sequence
 EN50530_STARTUP_PRESET: Sequence[Dict[str, Any]] = (
     _preset_row(
         enabled=True,
         repetitions=1,
-        slope=1.0,
-        dwell=10.0,
+        slope=0.1,
+        dwell=30.0,
         tab_id="startup_shutdown",
     ),
 )
@@ -278,11 +294,12 @@ def derive_stc_iv_baseline(stc: En50530StcParams, *, pf: float = 100.0) -> Dict[
 
 
 def estimate_en50530_total_duration_s(bundle: En50530ProfileBundle) -> float:
-    """Wall-clock estimate: Initial Setup + SoftPanel Duration of enabled rows on active tab."""
+    """Active-tab wall clock. Each enabled slope includes one waiting time (Annex B)."""
 
-    total = float(bundle.stc.initial_setup_s or 0)
+    waiting = float(bundle.stc.initial_setup_s or 0)
+    total = 0.0
     for row in bundle.enabled_rows_for_active_tab():
-        total += row_cycle_duration_s(row)
+        total += waiting + row_cycle_duration_s(row)
     return total
 
 
@@ -292,7 +309,7 @@ def build_en50530_command_rows(
     channels: Sequence[int],
     iv_for_channel_irr,
 ) -> Tuple[List[List[Any]], List[Dict[str, Any]]]:
-    """SoftPanel sequence: STC setup → enter Gmax → for each rep: DN to Gmin → dwell → UP to Gmax → dwell."""
+    """Annex B sequence: each slope waits at Gmin, then Ramp UP → dwell → Ramp DN → dwell."""
 
     from utils.timing_profile_adapters import device_write_row, wait_row
 
@@ -323,26 +340,9 @@ def build_en50530_command_rows(
             _write_all(irr)
             _wait_s(1.0)
 
-    # SoftPanel: STC IV → Initial Setup wait → enter band high (Gmax)
-    _write_all(stc.irr_stc_wm2)
-    setup_ticks = 0
-    if stc.initial_setup_s > 0:
-        setup_ticks = time_to_ticks(stc.initial_setup_s, "秒")
-        out_rows.append(wait_row(setup_ticks))
-    if setup_ticks:
-        metas.append(
-            {
-                "name": "InitialSetup",
-                "index": 0,
-                "duration_01s": int(setup_ticks),
-                "initial_setup_s": stc.initial_setup_s,
-            }
-        )
-
-    if abs(stc.irr_stc_wm2 - irr_max) > 1e-6:
-        _write_all(irr_max)
-    current_irr = irr_max
-
+    # Clause 4.4.2: a waiting period is inserted previous to each test sequence.
+    # Figure B.1 / B.3 start at the low irradiance, then ramp up.
+    current_irr: Optional[float] = None
     rows = bundle.enabled_rows_for_active_tab()
     for row_index, row in enumerate(rows, 1):
         reps = int(row.get("repetitions") or 1)
@@ -352,23 +352,36 @@ def build_en50530_command_rows(
         dwell_up = float(row["dwell_up_s"])
         dwell_dn = float(row["dwell_dn_s"])
 
+        if current_irr is None or abs(current_irr - irr_min) > 1e-6:
+            _write_all(irr_min)
+            current_irr = irr_min
+        setup_ticks = 0
+        if stc.initial_setup_s > 0:
+            setup_ticks = time_to_ticks(stc.initial_setup_s, "秒")
+            out_rows.append(wait_row(setup_ticks))
+            metas.append(
+                {
+                    "name": "InitialSetup",
+                    "index": row_index,
+                    # 等待已计入本档 Duration，这里不再重复累加，避免录波 StopTime 被拉长。
+                    "duration_01s": 0,
+                    "initial_setup_s": stc.initial_setup_s,
+                    "slope_wm2_s": slope,
+                }
+            )
+
         for _rep in range(reps):
-            # SoftPanel cycle: Ramp DN (Gmax→Gmin) → Dwell → Ramp UP (Gmin→Gmax) → Dwell
-            if abs(current_irr - irr_max) > 1e-6:
-                _write_all(irr_max)
-                current_irr = irr_max
+            _ramp(current_irr, irr_max, ramp_up_s)
+            current_irr = irr_max
+            _wait_s(dwell_up)
             _ramp(current_irr, irr_min, ramp_dn_s)
             current_irr = irr_min
             _wait_s(dwell_dn)
 
-            _ramp(current_irr, irr_max, ramp_up_s)
-            current_irr = irr_max
-            _wait_s(dwell_up)
-
-        duration_s = row_cycle_duration_s(row)
+        duration_s = row_cycle_duration_s(row) + float(stc.initial_setup_s or 0)
         metas.append(
             {
-                "name": "EN50530_S%.0f" % slope,
+                "name": "EN50530_S%s" % ("%g" % slope),
                 "index": row_index,
                 "slope_wm2_s": slope,
                 "repetitions": reps,

@@ -66,7 +66,7 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
         self.comboBox_S3_ff = QtWidgets.QComboBox()
         self.comboBox_S3_ff.setObjectName("comboBox_S3_ff")
         self.comboBox_S3_ff.addItems(["c-Si", "a-Si", "Thin Film"])
-        stc_grid.addWidget(QtWidgets.QLabel("Initial Setup Time (S)"), 0, 0)
+        stc_grid.addWidget(QtWidgets.QLabel("每档斜率前等待 (S)"), 0, 0)
         stc_grid.addWidget(self.textEdit_S3_initial_setup_s, 0, 1)
         stc_grid.addWidget(QtWidgets.QLabel("Vmp (V)"), 1, 0)
         stc_grid.addWidget(self.textEdit_S3_vmp, 1, 1)
@@ -77,9 +77,10 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
         root.addWidget(stc_group)
 
         hint = QtWidgets.QLabel(
-            "对齐 Chroma SoftPanel：全带宽 Gmin↔Gmax；Ramp=(Gmax−Gmin)/Slope 自动联动；"
-            "启机后从 Gmax 先 DN 再 UP。仅执行当前页签 Enable 行。"
-            "默认表为 EN50530 SoftPanel 标准斜率（总时长很长，可按需取消勾选）。"
+            "按 EN 50530:2010+A1:2013 附录 B：每档斜率先在低辐照等待，再 Ramp UP → 高位驻留 → "
+            "Ramp DN → 低位驻留。Ramp=(Gmax−Gmin)/Slope。"
+            "10%～50% 为表 B.1，30%～100% 为表 B.2，启停机为 10～100 W/m²、斜率 0.1、驻留 30 s。"
+            "一次只执行当前页签的 Enable 行（总时长很长，可按需取消勾选）。"
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #64748b; font-weight: normal;")
@@ -135,8 +136,21 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
         self._refresh_total_duration()
 
     def _emit_changed(self) -> None:
+        if not self._loading:
+            self._refresh_all_durations()
         self._refresh_total_duration()
         self.profile_changed.emit()
+
+    def _waiting_s(self) -> float:
+        try:
+            return max(0.0, float(self.textEdit_S3_initial_setup_s.text().strip() or 0))
+        except ValueError:
+            return 0.0
+
+    def _shown_duration_s(self, data: Dict[str, Any]) -> float:
+        if not data.get("enabled", True):
+            return 0.0
+        return self._waiting_s() + row_cycle_duration_s(data)
 
     def _refresh_total_duration(self) -> None:
         try:
@@ -146,8 +160,8 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
             n = len(bundle.enabled_rows_for_active_tab())
             hours = total / 3600.0
             self.label_total_duration.setText(
-                "预计总时长 ≈ %.0f s（%.2f h）= Initial Setup + 当前页签「%s」%d 行 Enable"
-                % (total, hours, tab_label, n)
+                "预计总时长 ≈ %.0f s（%.2f h）= 当前页签「%s」%d 行 Enable，每行含等待 %.0f s"
+                % (total, hours, tab_label, n, float(bundle.stc.initial_setup_s or 0))
             )
         except Exception as exc:
             self.label_total_duration.setText("预计总时长：%s" % exc)
@@ -207,9 +221,16 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
             self._refresh_duration_cell(table, row)
         self._emit_changed()
 
+    def _refresh_all_durations(self) -> None:
+        if self._loading:
+            return
+        for table in self._tables.values():
+            for row in range(table.rowCount()):
+                self._refresh_duration_cell(table, row)
+
     def _refresh_duration_cell(self, table: QtWidgets.QTableWidget, row: int) -> None:
         data = self._read_row(table, row)
-        duration = row_cycle_duration_s(data) if data.get("enabled", True) else 0.0
+        duration = self._shown_duration_s(data)
         col = next(i for i, (k, _) in enumerate(_COLUMNS) if k == "duration_s")
         self._loading = True
         try:
@@ -252,7 +273,7 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
     def _fill_row(self, table: QtWidgets.QTableWidget, row: int, data: Dict[str, Any]) -> None:
         self._loading = True
         try:
-            duration = row_cycle_duration_s(data) if data.get("enabled", True) else 0.0
+            duration = self._shown_duration_s(data)
             for col, (key, _label) in enumerate(_COLUMNS):
                 if key == "enabled":
                     item = QtWidgets.QTableWidgetItem("")

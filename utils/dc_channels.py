@@ -46,6 +46,24 @@ def channel_numbers() -> List[int]:
     return nums
 
 
+def set_channel_count(count: int) -> List[int]:
+    """把直流路数设为 count。1～4 始终保留，最多 16 路。"""
+    try:
+        n = int(count)
+    except (TypeError, ValueError):
+        n = 4
+    if n < 4:
+        n = 4
+    if n > 16:
+        n = 16
+    payload = {"channels": list(range(1, n + 1))}
+    config_path().write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return channel_numbers()
+
+
 def add_channel() -> int:
     """追加下一路（当前最大号 + 1），并写回配置。"""
     nums = channel_numbers()

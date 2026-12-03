@@ -2268,6 +2268,9 @@ class IotUiHandoffService(QObject):
                 "blocklyShadowCompare",
                 "blockly_shadow_compare",
                 "fallbackDialogAppend",
+                "commandProfile",
+                "commandProfiles",
+                "devices",
             )
             if isinstance(widgets, dict):
                 widgets = {
@@ -2310,6 +2313,41 @@ class IotUiHandoffService(QObject):
                         f"preserved={bool((params or {}).get('blocklyPreserved'))} "
                         f"executionMode={exec_mode} shadow={shadow_on}"
                     )
+                code = str(
+                    (params or {}).get("blocklyCode")
+                    or (params or {}).get("blockly_code")
+                    or ""
+                )
+                if code.strip():
+                    try:
+                        from utils.blockly_command_profile import (
+                            CommandProfileStore,
+                            bind_blockly,
+                            solar_profile_fetch,
+                        )
+
+                        profile_store = CommandProfileStore()
+                        mapped = bind_blockly(
+                            code,
+                            params if isinstance(params, dict) else {},
+                            fetch=solar_profile_fetch(),
+                            store=profile_store,
+                        )
+                        sends = [
+                            item for item in mapped if item.get("op") in ("write", "query")
+                        ]
+                        self._log(
+                            f"Blockly 配置档映射 {len(sends)} 条，未命中 "
+                            f"{sum(1 for item in mapped if item.get('op') == 'unmapped')}"
+                        )
+                        for err in profile_store.last_errors:
+                            self._log(f"  配置档获取失败: {err}")
+                        for item in sends[:12]:
+                            self._log(
+                                f"  {item.get('equId')} {item.get('key')} -> {item.get('comContent')}"
+                            )
+                    except Exception as map_exc:
+                        self._log(f"Blockly 配置档映射跳过: {map_exc}")
                 # 影子对照只打日志，不改变执行路径
                 if shadow_on:
                     code = str(

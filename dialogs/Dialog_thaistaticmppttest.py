@@ -460,7 +460,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.comboBox_S1_Vdc_Count = QtWidgets.QComboBox()
         self.comboBox_S1_Vdc_Count.setObjectName("comboBox_S1_Vdc_Count")
         self.comboBox_S1_Vdc_Count.addItems(["3", "1", "2", "4", "5", "6"])
-        self.comboBox_S1_Vdc_Count.setCurrentText("1")
+        self.comboBox_S1_Vdc_Count.setCurrentText("3")
         self.comboBox_S1_Vdc_Count.setFixedWidth(80)
         gLayout.addWidget(self.comboBox_S1_Vdc_Count, 2, 1)
 
@@ -509,104 +509,12 @@ class Ui_Dialog_thaistaticmppttest(object):
 
         pageLayout.addWidget(self.groupBox)
 
-        # ── 直流电源面板（DC1 ~ DC4，2x2 网格） ──
-        dcGrid = QtWidgets.QGridLayout()
-        dcGrid.setSpacing(10)
-
-        dc_panels = [
-            (0, 0, "groupBox_7", "直流电源1", "DC1", "label_29", "直流源1接口", "label_36", "直流源1配置文档"),
-            (0, 1, "groupBox_8", "直流电源2", "DC2", "label_38", "直流源2接口", "label_37", "直流源2配置文档"),
-            (1, 0, "groupBox_10", "直流电源3", "DC3", "label_42", "直流源3接口", "label_41", "直流源3配置文档"),
-            (1, 1, "groupBox_9", "直流电源4", "DC4", "label_40", "直流源4接口", "label_39", "直流源4配置文档"),
-        ]
-
-        for row, col, grpName, grpTitle, dcPrefix, portLabelName, portLabelText, docLabelName, docLabelText in dc_panels:
-            grp = QtWidgets.QGroupBox()
-            grp.setObjectName(grpName)
-            grp.setTitle(grpTitle)
-            grp.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-            grpGrid = QtWidgets.QGridLayout(grp)
-            grpGrid.setSpacing(6)
-            grpGrid.setContentsMargins(10, 18, 10, 10)
-
-            # 行0: 开关 checkbox + 接口
-            cbName = f"checkBox_S1_{dcPrefix}"
-            cb = QtWidgets.QCheckBox(grpTitle)
-            cb.setChecked(dcPrefix == "DC1")
-            cb.setObjectName(cbName)
-            grpGrid.addWidget(cb, 0, 0)
-            setattr(self, cbName, cb)
-
-            portLbl = QtWidgets.QLabel(portLabelText)
-            portLbl.setObjectName(portLabelName)
-            grpGrid.addWidget(portLbl, 0, 1)
-            setattr(self, "_port_label_%s" % dcPrefix, portLbl)
-
-            portComboName = f"comboBox_S1_{dcPrefix}_PORT"
-            portCombo = QtWidgets.QComboBox()
-            portCombo.setObjectName(portComboName)
-            portCombo.setFixedWidth(100)
-            grpGrid.addWidget(portCombo, 0, 2)
-            setattr(self, portComboName, portCombo)
-
-            # 行1: 配置文档标签
-            docLbl = QtWidgets.QLabel(docLabelText)
-            docLbl.setObjectName(docLabelName)
-            grpGrid.addWidget(docLbl, 1, 0, 1, 3)
-            setattr(self, "_doc_label_%s" % dcPrefix, docLbl)
-
-            # 行2+: 电压段 (Vmin/Vnom/Vmax 左列, Vdc1/Vdc2/Vdc3 右列)
-            # 冒烟默认只勾 Vnom
-            voltages_left = [
-                (f"checkBox_S1_{dcPrefix}_Vmin", "Vmin", False, f"textEdit_S1_{dcPrefix}_Vmin"),
-                (f"checkBox_S1_{dcPrefix}_Vnom", "Vnom", True, f"textEdit_S1_{dcPrefix}_Vnom"),
-                (f"checkBox_S1_{dcPrefix}_Vmax", "Vmax", False, f"textEdit_S1_{dcPrefix}_Vmax"),
-            ]
-            voltages_right = [
-                (f"checkBox_S1_{dcPrefix}_Vdc1", "Vdc1", False, f"textEdit_S1_{dcPrefix}_Vdc1"),
-                (f"checkBox_S1_{dcPrefix}_Vdc2", "Vdc2", False, f"textEdit_S1_{dcPrefix}_Vdc2"),
-                (f"checkBox_S1_{dcPrefix}_Vdc3", "Vdc3", False, f"textEdit_S1_{dcPrefix}_Vdc3"),
-            ]
-
-            for i, (cbName, cbText, checked, teName) in enumerate(voltages_left):
-                r = 2 + i
-                vc = QtWidgets.QCheckBox(cbText)
-                vc.setChecked(checked)
-                vc.setObjectName(cbName)
-                grpGrid.addWidget(vc, r, 0)
-                setattr(self, cbName, vc)
-                te = QtWidgets.QTextEdit()
-                te.setObjectName(teName)
-                te.setFixedSize(80, 28)
-                if hasattr(te, "setTabChangesFocus"):
-                    te.setTabChangesFocus(True)
-                grpGrid.addWidget(te, r, 1)
-                setattr(self, teName, te)
-                if not hasattr(self, "_softpanel_file_edits"):
-                    self._softpanel_file_edits = []
-                self._softpanel_file_edits.append(te)
-
-            for i, (cbName, cbText, checked, teName) in enumerate(voltages_right):
-                r = 2 + i
-                vc = QtWidgets.QCheckBox(cbText)
-                vc.setChecked(checked)
-                vc.setObjectName(cbName)
-                grpGrid.addWidget(vc, r, 2)
-                setattr(self, cbName, vc)
-                te = QtWidgets.QTextEdit()
-                te.setObjectName(teName)
-                te.setFixedSize(80, 28)
-                if hasattr(te, "setTabChangesFocus"):
-                    te.setTabChangesFocus(True)
-                grpGrid.addWidget(te, r, 3)
-                setattr(self, teName, te)
-                if not hasattr(self, "_softpanel_file_edits"):
-                    self._softpanel_file_edits = []
-                self._softpanel_file_edits.append(te)
-
-            dcGrid.addWidget(grp, row, col)
-
-        pageLayout.addLayout(dcGrid)
+        # ── 直流电源面板：路数跟首页「直流源数量」走，默认 1～4 ──
+        self._static_dc_grid = QtWidgets.QGridLayout()
+        self._static_dc_grid.setSpacing(10)
+        self._static_dc_groups = {}
+        pageLayout.addLayout(self._static_dc_grid)
+        self.sync_dc_source_panels()
 
         # ── 蓝电 IV：Vmin/Vnom/Vmax 各一套 Vmp/Imp/Voc/Isc ──
         self.groupBox_BluesightIV = QtWidgets.QGroupBox("蓝电电压点 IV（对应 Soft Panel 的 Vnom 等曲线）")
@@ -729,22 +637,26 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.label_24.setStyleSheet("font-weight: bold; color: #475569;")
         g5Layout.addWidget(self.label_24, 5, 0, 1, 2)
 
-        pn_checks = [
-            (6, "checkBox_S2_Pn_100", "100%", True),
-            (6, "checkBox_S2_Pn_75", "75%", False),
-            (6, "checkBox_S2_Pn_50", "50%", False),
-            (6, "checkBox_S2_Pn_30", "30%", False),
-            (7, "checkBox_S2_Pn_25", "25%", False),
-            (7, "checkBox_S2_Pn_20", "20%", False),
-            (7, "checkBox_S2_Pn_10", "10%", False),
-            (7, "checkBox_S2_Pn_5", "5%", False),
-        ]
-        for r, cbName, cbText, checked in pn_checks:
+        # EN 50530 静态功率点：5/10/20/25/30/50/75/100 %，排成一行，避免叠在同一格
+        pn_row = QtWidgets.QHBoxLayout()
+        pn_row.setSpacing(16)
+        for cbName, cbText in (
+            ("checkBox_S2_Pn_100", "100%"),
+            ("checkBox_S2_Pn_75", "75%"),
+            ("checkBox_S2_Pn_50", "50%"),
+            ("checkBox_S2_Pn_30", "30%"),
+            ("checkBox_S2_Pn_25", "25%"),
+            ("checkBox_S2_Pn_20", "20%"),
+            ("checkBox_S2_Pn_10", "10%"),
+            ("checkBox_S2_Pn_5", "5%"),
+        ):
             cb = QtWidgets.QCheckBox(cbText)
-            cb.setChecked(checked)
+            cb.setChecked(True)
             cb.setObjectName(cbName)
-            g5Layout.addWidget(cb, r, 0)
+            pn_row.addWidget(cb)
             setattr(self, cbName, cb)
+        pn_row.addStretch()
+        g5Layout.addLayout(pn_row, 6, 0, 1, 4)
 
         layout.addWidget(self.groupBox_5)
         layout.addStretch()
@@ -781,7 +693,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.textEdit_S3_TOTAL_H = QtWidgets.QTextEdit()
         self.textEdit_S3_TOTAL_H.setObjectName("textEdit_S3_TOTAL_H")
         self.textEdit_S3_TOTAL_H.setFixedSize(80, 31)
-        self.textEdit_S3_TOTAL_H.setText("0")
+        self.textEdit_S3_TOTAL_H.setText("9")
         g6Layout.addWidget(self.textEdit_S3_TOTAL_H, 0, 2)
 
         self.label_27 = QtWidgets.QLabel("H")
@@ -791,7 +703,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.textEdit_S3_TOTAL_M = QtWidgets.QTextEdit()
         self.textEdit_S3_TOTAL_M.setObjectName("textEdit_S3_TOTAL_M")
         self.textEdit_S3_TOTAL_M.setFixedSize(80, 31)
-        self.textEdit_S3_TOTAL_M.setText("30")
+        self.textEdit_S3_TOTAL_M.setText("0")
         g6Layout.addWidget(self.textEdit_S3_TOTAL_M, 0, 4)
 
         self.label_32 = QtWidgets.QLabel("M")
@@ -816,7 +728,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.textEdit_S3_PER_M = QtWidgets.QTextEdit()
         self.textEdit_S3_PER_M.setObjectName("textEdit_S3_PER_M")
         self.textEdit_S3_PER_M.setFixedSize(80, 31)
-        self.textEdit_S3_PER_M.setText("5")
+        self.textEdit_S3_PER_M.setText("15")
         g6Layout.addWidget(self.textEdit_S3_PER_M, 1, 4)
 
         self.label_33 = QtWidgets.QLabel("M")
@@ -824,8 +736,8 @@ class Ui_Dialog_thaistaticmppttest(object):
         g6Layout.addWidget(self.label_33, 1, 5)
 
         tip_time = QtWidgets.QLabel(
-            "冒烟默认总 30 分钟 / 单次 5 分钟；正式 EN50530 可改回 9H / 15M。"
-            "蓝电路径以「点数×单次」为准，总时长作上限提示。"
+            "按 EN 50530 静态 MPPT：Vmin、Vnom、Vmax 三个电压，功率 5%、10%、20%、25%、30%、50%、75%、100%。"
+            "每个点 15 分钟。总时长 9 小时是整项上限；实际按勾选点数 × 单次时长执行。"
         )
         tip_time.setWordWrap(True)
         tip_time.setStyleSheet("color: #64748b; font-weight: normal; font-size: 11px;")
@@ -887,6 +799,164 @@ class Ui_Dialog_thaistaticmppttest(object):
         layout.addStretch()
         self.stackedWidget.addWidget(page)
 
+    def sync_dc_source_panels(self):
+        """按已配置的直流路数补面板。新加的路默认不勾，避免没连上的台子被写进试验。"""
+        from utils.dc_channels import channel_numbers
+
+        grid = getattr(self, "_static_dc_grid", None)
+        if grid is None:
+            return
+        groups = getattr(self, "_static_dc_groups", None)
+        if groups is None:
+            groups = {}
+            self._static_dc_groups = groups
+        for n in channel_numbers():
+            grp = groups.get(n)
+            if grp is None:
+                grp = self._add_static_dc_panel(n)
+                row, col = divmod(n - 1, 2)
+                grid.addWidget(grp, row, col)
+                groups[n] = grp
+            else:
+                grp.show()
+        wanted = set(channel_numbers())
+        for n, grp in list(groups.items()):
+            if n in wanted:
+                continue
+            box = getattr(self, "checkBox_S1_DC%d" % n, None)
+            if box is not None:
+                box.setChecked(False)
+            grp.hide()
+        self._drop_foreign_dc_rows()
+        if hasattr(self, "_rewatch_dc_boxes"):
+            self._rewatch_dc_boxes()
+        if hasattr(self, "radio_Mode_Bluesight"):
+            self._apply_dc_mode_ui()
+
+    def _drop_foreign_dc_rows(self):
+        """直流电源1 里不留第 5 路及以后的勾选和空下拉。每路只留自己那一块卡片。"""
+        import re
+
+        groups = getattr(self, "_static_dc_groups", None) or {}
+        for n, grp in list(groups.items()):
+            grid = grp.layout() if grp is not None else None
+            if not isinstance(grid, QtWidgets.QGridLayout):
+                continue
+            foreign = []
+            for i in range(grid.count()):
+                item = grid.itemAt(i)
+                widget = item.widget() if item is not None else None
+                if widget is None:
+                    continue
+                matched = re.search(r"DC(\d+)", str(widget.objectName() or ""))
+                if matched and int(matched.group(1)) != int(n):
+                    foreign.append(widget)
+            for widget in foreign:
+                grid.removeWidget(widget)
+                name = str(widget.objectName() or "")
+                if name and getattr(self, name, None) is widget:
+                    setattr(self, name, None)
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _add_static_dc_panel(self, n: int):
+        meta = {
+            1: ("groupBox_7", "label_29", "label_36"),
+            2: ("groupBox_8", "label_38", "label_37"),
+            3: ("groupBox_10", "label_42", "label_41"),
+            4: ("groupBox_9", "label_40", "label_39"),
+        }
+        grp_name, port_label_name, doc_label_name = meta.get(
+            n, ("groupBox_DC%d" % n, "label_port_DC%d" % n, "label_doc_DC%d" % n)
+        )
+        prefix = "DC%d" % n
+        title = "直流电源%d" % n
+        grp = QtWidgets.QGroupBox()
+        grp.setObjectName(grp_name)
+        grp.setTitle(title)
+        grp.setStyleSheet(
+            "QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; "
+            "padding-top: 8px; font-weight: bold; }"
+        )
+        grp_grid = QtWidgets.QGridLayout(grp)
+        grp_grid.setSpacing(6)
+        grp_grid.setContentsMargins(10, 18, 10, 10)
+
+        cb_name = "checkBox_S1_%s" % prefix
+        cb = QtWidgets.QCheckBox(title)
+        cb.setChecked(n == 1)
+        cb.setObjectName(cb_name)
+        grp_grid.addWidget(cb, 0, 0)
+        setattr(self, cb_name, cb)
+
+        port_lbl = QtWidgets.QLabel("直流源%d接口" % n)
+        port_lbl.setObjectName(port_label_name)
+        grp_grid.addWidget(port_lbl, 0, 1)
+        setattr(self, "_port_label_%s" % prefix, port_lbl)
+
+        port_combo = QtWidgets.QComboBox()
+        port_combo.setObjectName("comboBox_S1_%s_PORT" % prefix)
+        port_combo.setFixedWidth(100)
+        grp_grid.addWidget(port_combo, 0, 2)
+        setattr(self, port_combo.objectName(), port_combo)
+
+        doc_lbl = QtWidgets.QLabel("直流源%d配置文档" % n)
+        doc_lbl.setObjectName(doc_label_name)
+        grp_grid.addWidget(doc_lbl, 1, 0, 1, 3)
+        setattr(self, "_doc_label_%s" % prefix, doc_lbl)
+
+        left = [
+            ("Vmin", True),
+            ("Vnom", True),
+            ("Vmax", True),
+        ]
+        right = [
+            ("Vdc1", False),
+            ("Vdc2", False),
+            ("Vdc3", False),
+        ]
+        if not hasattr(self, "_softpanel_file_edits"):
+            self._softpanel_file_edits = []
+        for i, (band, checked) in enumerate(left):
+            self._add_band_cell(grp_grid, prefix, band, checked, 2 + i, 0)
+        for i, (band, checked) in enumerate(right):
+            self._add_band_cell(grp_grid, prefix, band, checked, 2 + i, 2)
+        return grp
+
+    def _add_band_cell(self, grid, prefix, band, checked, row, col):
+        cb_name = "checkBox_S1_%s_%s" % (prefix, band)
+        te_name = "textEdit_S1_%s_%s" % (prefix, band)
+        cb = QtWidgets.QCheckBox(band)
+        cb.setChecked(checked)
+        cb.setObjectName(cb_name)
+        grid.addWidget(cb, row, col)
+        setattr(self, cb_name, cb)
+        te = QtWidgets.QTextEdit()
+        te.setObjectName(te_name)
+        te.setFixedSize(80, 28)
+        if hasattr(te, "setTabChangesFocus"):
+            te.setTabChangesFocus(True)
+        grid.addWidget(te, row, col + 1)
+        setattr(self, te_name, te)
+        self._softpanel_file_edits.append(te)
+
+    def _rewatch_dc_boxes(self):
+        update = getattr(self, "_update_end_dc", None)
+        if not callable(update):
+            return
+        from utils.dc_channels import channel_numbers
+
+        boxes = list(getattr(self, "_step1_dc_boxes", []) or [])
+        for n in channel_numbers():
+            box = getattr(self, "checkBox_S1_DC%d" % n, None)
+            if box is None or box in boxes:
+                continue
+            box.toggled.connect(update)
+            boxes.append(box)
+        self._step1_dc_boxes = boxes
+        update()
+
     def _wire_dc_mode_toggle(self):
         self.radio_Mode_Bluesight.toggled.connect(self._apply_dc_mode_ui)
         self.radio_Mode_SoftPanel.toggled.connect(self._apply_dc_mode_ui)
@@ -895,7 +965,10 @@ class Ui_Dialog_thaistaticmppttest(object):
         bluesight = self.radio_Mode_Bluesight.isChecked()
         if hasattr(self, "groupBox_BluesightIV"):
             self.groupBox_BluesightIV.setVisible(bluesight)
-        for prefix in ("DC1", "DC2", "DC3", "DC4"):
+        from utils.dc_channels import channel_numbers
+
+        for n in channel_numbers():
+            prefix = "DC%d" % n
             port = getattr(self, "comboBox_S1_%s_PORT" % prefix, None)
             if port is not None:
                 port.setVisible(not bluesight)
@@ -926,20 +999,19 @@ class Ui_Dialog_thaistaticmppttest(object):
 
     def _connect_dc_linkage(self):
         """连接 step1 DC 复选框与关机步骤 DC 复选框的联动。"""
-        step1_dcs = [self.checkBox_S1_DC1, self.checkBox_S1_DC2,
-                     self.checkBox_S1_DC3, self.checkBox_S1_DC4]
-
         def _update_end_dc(_checked=None):
             step_end_on = self.checkBox_S_End.isChecked()
-            any_dc_on = any(dc.isChecked() for dc in step1_dcs)
+            boxes = list(getattr(self, "_step1_dc_boxes", []) or [])
+            any_dc_on = any(dc.isChecked() for dc in boxes)
             should_enable = step_end_on and any_dc_on
             self.checkBox_S_End_DC.setEnabled(should_enable)
             self.checkBox_S_End_DC.setChecked(should_enable)
 
+        self._update_end_dc = _update_end_dc
+        self._step1_dc_boxes = []
         self.checkBox_S_End.toggled.connect(_update_end_dc)
-        for s1dc in step1_dcs:
-            s1dc.toggled.connect(_update_end_dc)
-        _update_end_dc()  # 初始化状态
+        self._rewatch_dc_boxes()
+        _update_end_dc()
 
     def retranslateUi(self, Dialog_thaistaticmppttest):
         _translate = QtCore.QCoreApplication.translate

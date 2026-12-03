@@ -124,7 +124,7 @@ def _make_ui(qapp, bundle=None, **fill_kw):
     return ui, dialog
 
 
-def test_softpanel_full_band_dn_then_up(qapp):
+def test_en50530_ramp_up_then_down(qapp):
     from utils.en50530_dynamic_mppt import build_en50530_command_rows, validate_en50530_bundle
 
     bundle = validate_en50530_bundle(_short_bundle())
@@ -135,11 +135,11 @@ def test_softpanel_full_band_dn_then_up(qapp):
         return ["IV"]
 
     build_en50530_command_rows(bundle, channels=[1], iv_for_channel_irr=iv)
-    assert irrs[0] == pytest.approx(1000.0)
+    assert irrs[0] == pytest.approx(300.0)
+    assert irrs[1] == pytest.approx(1000.0)
+    assert irrs[-1] == pytest.approx(300.0)
     assert min(irrs) == pytest.approx(300.0)
     assert max(irrs) == pytest.approx(1000.0)
-    after = [v for v in irrs[1:] if abs(v - 1000.0) > 1e-6]
-    assert after and after[0] < 1000.0
 
 
 def test_cross_en50530_scpi_plan(qapp):
@@ -172,7 +172,7 @@ def test_duration_from_softpanel_ramp(qapp):
     ui, _ = _make_ui(qapp)
     table = ui.en50530Panel._tables["30_100"]
     assert float(table.item(0, 3).text()) == pytest.approx(1.0)
-    assert table.item(0, 7).text() == "4"
+    assert table.item(0, 7).text() == "5"
 
 
 @pytest.mark.parametrize(
@@ -256,6 +256,26 @@ def test_default_softpanel_preset(qapp):
     assert [r["slope_wm2_s"] for r in rows] == [10, 14, 20, 30, 50, 100]
     assert rows[0]["ramp_up_s"] == pytest.approx(70.0)
     assert estimate_en50530_total_duration_s(bundle) > 3600
+    low = bundle.tabs["10_50"]
+    assert [(r["slope_wm2_s"], r["repetitions"]) for r in low] == [
+        (0.5, 2),
+        (1.0, 2),
+        (2.0, 3),
+        (3.0, 4),
+        (5.0, 6),
+        (7.0, 8),
+        (10.0, 10),
+        (14.0, 10),
+        (20.0, 10),
+        (30.0, 10),
+        (50.0, 10),
+    ]
+    startup = bundle.tabs["startup_shutdown"][0]
+    assert startup["slope_wm2_s"] == pytest.approx(0.1)
+    assert startup["dwell_up_s"] == pytest.approx(30.0)
+    assert startup["ramp_up_s"] == pytest.approx(900.0)
+    assert startup["irr_min"] == pytest.approx(10.0)
+    assert startup["irr_max"] == pytest.approx(100.0)
 
 
 if __name__ == "__main__":

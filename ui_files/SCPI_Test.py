@@ -753,6 +753,32 @@ class Ui_Dialog(object):
         )
         homeLayout.addWidget(_devGridTitle)
 
+        _dcCountRow = QtWidgets.QHBoxLayout()
+        _dcCountRow.setSpacing(8)
+        _dcCountLbl = QtWidgets.QLabel("直流源数量")
+        _dcCountLbl.setObjectName("label_DcSourceCount")
+        _dcCountLbl.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {theme.INK}; background: transparent;"
+        )
+        _dcCountRow.addWidget(_dcCountLbl)
+        self.spinBox_DcSourceCount = QtWidgets.QSpinBox()
+        self.spinBox_DcSourceCount.setObjectName("spinBox_DcSourceCount")
+        self.spinBox_DcSourceCount.setRange(4, 16)
+        self.spinBox_DcSourceCount.setValue(4)
+        self.spinBox_DcSourceCount.setFixedWidth(80)
+        self.spinBox_DcSourceCount.setToolTip(
+            "1～4 路始终保留。选 8 会在左侧多出直流电源5～8，每台单独填地址再连接。"
+        )
+        self.spinBox_DcSourceCount.valueChanged.connect(self._on_dc_source_count_changed)
+        _dcCountRow.addWidget(self.spinBox_DcSourceCount)
+        _dcCountHint = QtWidgets.QLabel("每台到左侧「直流电源N」填自己的地址，点连接设备。")
+        _dcCountHint.setStyleSheet(
+            f"font-size: 12px; color: {theme.MUTED}; background: transparent;"
+        )
+        _dcCountRow.addWidget(_dcCountHint)
+        _dcCountRow.addStretch(1)
+        homeLayout.addLayout(_dcCountRow)
+
         _CARD_QSS = theme.CARD_STYLE
         # 设备名 → 对应页面索引
         _dev_page_map = {
@@ -1311,8 +1337,19 @@ class Ui_Dialog(object):
             from components.extra_dc_pages import install_extra_dc_pages
 
             install_extra_dc_pages(self)
+            from utils.dc_channels import channel_numbers
+
+            if hasattr(self, "spinBox_DcSourceCount"):
+                self.spinBox_DcSourceCount.blockSignals(True)
+                self.spinBox_DcSourceCount.setValue(max(channel_numbers() or [4]))
+                self.spinBox_DcSourceCount.blockSignals(False)
         except Exception as exc:
             print("[直流路] 左侧菜单页安装失败: %s" % exc, flush=True)
+
+    def _on_dc_source_count_changed(self, value):
+        from components.extra_dc_pages import apply_dc_source_count
+
+        apply_dc_source_count(self, int(value))
 
     def retranslateUi(self, Dialog):
         _translate = QtCore.QCoreApplication.translate

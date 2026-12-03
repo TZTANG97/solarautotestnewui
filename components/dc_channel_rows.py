@@ -31,6 +31,9 @@ def ensure_dc_channels(ui) -> None:
         return
     remember_ui(ui)
     _fill_dc_select(getattr(ui, "comboBox_DC_Select", None))
+    # 静态 MPPT 按台数自己画整块卡片。这里再克隆，会把直流电源5～8 塞进直流电源1。
+    if callable(getattr(ui, "sync_dc_source_panels", None)):
+        return
     for n in channel_numbers():
         if n <= 1:
             continue

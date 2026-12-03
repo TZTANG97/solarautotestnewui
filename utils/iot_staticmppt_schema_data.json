@@ -336,7 +336,7 @@
       "label": "DC1·Vmax",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -344,7 +344,7 @@
       "label": "DC1·Vmin",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -392,7 +392,7 @@
       "label": "DC2·Vmax",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -400,7 +400,7 @@
       "label": "DC2·Vmin",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -448,7 +448,7 @@
       "label": "DC3·Vmax",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -456,7 +456,7 @@
       "label": "DC3·Vmin",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -504,7 +504,7 @@
       "label": "DC4·Vmax",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -512,7 +512,7 @@
       "label": "DC4·Vmin",
       "type": "checkbox",
       "group": "step1_dc",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1880,7 +1880,7 @@
       "label": "10%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1896,7 +1896,7 @@
       "label": "20%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1904,7 +1904,7 @@
       "label": "25%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1912,7 +1912,7 @@
       "label": "30%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1920,7 +1920,7 @@
       "label": "5%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1928,7 +1928,7 @@
       "label": "50%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -1936,7 +1936,7 @@
       "label": "75%",
       "type": "checkbox",
       "group": "step3_power",
-      "default": false,
+      "default": true,
       "options": []
     },
     {
@@ -2008,7 +2008,7 @@
       "label": "单次时长(分)",
       "type": "text",
       "group": "step4_mppt",
-      "default": "5",
+      "default": "15",
       "options": []
     },
     {
@@ -2016,7 +2016,7 @@
       "label": "MPPT总时长(时)",
       "type": "text",
       "group": "step4_mppt",
-      "default": "0",
+      "default": "9",
       "options": []
     },
     {
@@ -2024,7 +2024,7 @@
       "label": "MPPT总时长(分)",
       "type": "text",
       "group": "step4_mppt",
-      "default": "30",
+      "default": "0",
       "options": []
     },
     {

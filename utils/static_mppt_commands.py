@@ -8,6 +8,8 @@ from utils.dc_channels import channel_numbers, s1_dc_slots
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from utils.ac_scpi_commands import append_ac_startup_from_ui
+from utils.dc_brand_cmd_guard import resolve_dc_iv_with_bridge
+from utils.guochan_sim_matrix import bluesight_stc_from_iv
 from utils.matrix_recording_commands import (
     append_matrix_dwell,
     get_record_mode,
@@ -72,6 +74,47 @@ def is_bluesight_mode(ui) -> bool:
     if soft is not None:
         return not bool(soft.isChecked())
     return True
+
+
+# 每个工况点都要留下的曲线生效命令。OUTP:MODE / SYST:MODE 只在第一点发。
+# 致茂若后面不再发 IVCurve:SELect，输出口会停在上一档曲线。
+_MODE_ONCE_TOKENS = ("OUTP:MODE", "SYST:MODE", "SAS:MODE")
+
+
+def make_static_mppt_iv_resolver(*, get_iv_fn, per_dc_factor, command_list_dc):
+    """静态 MPPT 曲线入口。
+
+    蓝电按本点的 Vmp/Imp 和功率百分比现算 STC，不用设备页缓存。
+    缓存是「发送曲线」时的一档电压，Vmin/Vmax 会被冻成同一点。
+    """
+
+    def _bluesight_iv(vmp, imp, voc, isc, pf, dc_num):
+        derived = bluesight_stc_from_iv(vmp, imp, voc, isc, pf)
+        if derived is None:
+            return "1"
+        pmpp, umpp, ff = derived
+        return ["BLUESIGHT:STC %s %s %s" % (pmpp, umpp, ff)]
+
+    def resolve(vmp, imp, voc, isc, pf, dc_num):
+        brand = ""
+        try:
+            brand = per_dc_factor.get(str(dc_num), "") or ""
+        except Exception:
+            brand = ""
+        iv_fn = _bluesight_iv if str(brand).strip().casefold() == "bluesight" else get_iv_fn
+        return resolve_dc_iv_with_bridge(
+            vmp,
+            imp,
+            voc,
+            isc,
+            pf,
+            dc_num,
+            get_iv_fn=iv_fn,
+            per_dc_factor=per_dc_factor,
+            command_list_dc=command_list_dc,
+        )
+
+    return resolve
 
 
 def default_dc_iv_resolver(vmp, imp, voc, isc, pf, dc_num):
@@ -371,9 +414,7 @@ def build_static_mppt_bluesight_plan(
                     dc_errors.append("%sDC命令与厂家不匹配" % label)
                 elif code == "ok" and iv_cmds:
                     for cmd in iv_cmds:
-                        if point_index > 0 and (
-                            "MODE" in cmd or "SELect" in cmd or "SAS:MODE" in cmd
-                        ):
+                        if point_index > 0 and any(token in cmd for token in _MODE_ONCE_TOKENS):
                             continue
                         row = _row_device_write(device, cmd)
                         commands.append(row)

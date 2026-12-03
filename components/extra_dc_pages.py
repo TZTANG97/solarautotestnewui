@@ -38,31 +38,87 @@ def install_extra_dc_pages(ui) -> None:
 def _add_next(ui) -> None:
     n = add_channel()
     index = _ensure_page(ui, n)
+    ui.stackedWidget.setCurrentIndex(index)
+    _sync_count_spin(ui)
+    _sync_static_mppt_dialogs()
     try:
         from components.dc_channel_rows import refresh_known_uis
 
         refresh_known_uis()
     except Exception as exc:
         print("[直流路] 试验页刷新失败: %s" % exc, flush=True)
-    ui.stackedWidget.setCurrentIndex(index)
     activate = getattr(ui, "set_nav_active_by_key", None)
     if callable(activate):
         activate("直流电源%d" % n)
 
 
-def _remove_page(ui, channel: int) -> None:
+def apply_dc_source_count(ui, count: int) -> int:
+    """按首页选择的台数补齐或去掉第 5 路及以后的配置页。"""
+    from utils.dc_channels import channel_numbers, set_channel_count
+
+    set_channel_count(count)
+    if not getattr(ui, "_extra_dc_installed", False):
+        return max(channel_numbers() or [4])
+    wanted = set(channel_numbers())
+    for n in sorted(wanted):
+        if n > 4:
+            _ensure_page(ui, n)
+    for n in sorted(list(getattr(ui, "_extra_dc_pages", {}) or {}), reverse=True):
+        if n not in wanted:
+            _remove_page(ui, n, confirm=False)
+    _sync_count_spin(ui)
+    _sync_static_mppt_dialogs()
+    try:
+        from components.dc_channel_rows import refresh_known_uis
+
+        refresh_known_uis()
+    except Exception as exc:
+        print("[直流路] 试验页刷新失败: %s" % exc, flush=True)
+    return max(wanted or {4})
+
+
+def _sync_count_spin(ui) -> None:
+    from utils.dc_channels import channel_numbers
+
+    spin = getattr(ui, "spinBox_DcSourceCount", None)
+    if spin is None:
+        return
+    spin.blockSignals(True)
+    try:
+        spin.setValue(max(channel_numbers() or [4]))
+    finally:
+        spin.blockSignals(False)
+
+
+def _sync_static_mppt_dialogs() -> None:
+    try:
+        from components.dc_channel_rows import _KNOWN_UIS
+    except Exception:
+        return
+    for host in list(_KNOWN_UIS):
+        fn = getattr(host, "sync_dc_source_panels", None)
+        if not callable(fn):
+            continue
+        try:
+            fn()
+        except Exception as exc:
+            print("[直流路] 静态MPPT刷新失败: %s" % exc, flush=True)
+
+
+def _remove_page(ui, channel: int, confirm: bool = True) -> None:
     channel = int(channel)
     if channel <= 4:
         return
-    reply = QtWidgets.QMessageBox.question(
+    if confirm:
+        reply = QtWidgets.QMessageBox.question(
         None,
         "删除直流电源",
         "确定删除直流电源%d？试验页里这一路也会隐藏。" % channel,
         QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
         QtWidgets.QMessageBox.No,
     )
-    if reply != QtWidgets.QMessageBox.Yes:
-        return
+        if reply != QtWidgets.QMessageBox.Yes:
+            return
     try:
         remove_channel(channel)
     except ValueError as exc:
@@ -143,6 +199,8 @@ def _remove_page(ui, channel: int) -> None:
                 setattr(ui, attr, None)
     names = list(getattr(ui, "_extra_dc_combo_names", []) or [])
     ui._extra_dc_combo_names = [n for n in names if n != ("comboBox_DC%d" % channel)]
+    _sync_count_spin(ui)
+    _sync_static_mppt_dialogs()
     try:
         from components.dc_channel_rows import refresh_known_uis
 

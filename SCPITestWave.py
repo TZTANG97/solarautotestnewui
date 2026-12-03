@@ -131,6 +131,7 @@ from utils.antibackflow_commands import build_antibackflow_plan
 from utils.static_mppt_commands import (
     build_static_mppt_bluesight_plan,
     is_bluesight_mode,
+    make_static_mppt_iv_resolver,
 )
 from utils.ac_scpi_commands import (
     append_ac_startup_from_ui,
@@ -3085,6 +3086,7 @@ def DisconnectEQUDC2():
     if hasattr(ui, "comboBox_DC2"):
         ui.comboBox_DC2.setEnabled(True)
     _toggle_connection_button("pushButton_ConnectEQUDC2", False)
+    _sync_dc_channel_brand_buttons(2)
     _save_device_status("直流电源2", False)
 
 def DisconnectEQUDC3():
@@ -3100,6 +3102,7 @@ def DisconnectEQUDC3():
     if hasattr(ui, "comboBox_DC3"):
         ui.comboBox_DC3.setEnabled(True)
     _toggle_connection_button("pushButton_ConnectEQUDC3", False)
+    _sync_dc_channel_brand_buttons(3)
     _save_device_status("直流电源3", False)
 
 def DisconnectEQUDC4():
@@ -3115,6 +3118,7 @@ def DisconnectEQUDC4():
     if hasattr(ui, "comboBox_DC4"):
         ui.comboBox_DC4.setEnabled(True)
     _toggle_connection_button("pushButton_ConnectEQUDC4", False)
+    _sync_dc_channel_brand_buttons(4)
     _save_device_status("直流电源4", False)
 
 def DisconnectEQUDL850():
@@ -3795,9 +3799,89 @@ def ConnectEQUDC1():
     else:
         ui.textEdit_ReturnMessage.append(f"[DC1] 连接失败 ({device_type}) {tcp_addr}")
 
-_dc2_device_type = "chroma"  # DC2 默认 Chroma，后续加面包屑后可切换
-_dc3_device_type = "chroma"  # DC3 默认 Chroma
-_dc4_device_type = "chroma"  # DC4 默认 Chroma
+_dc2_device_type = "chroma"  # 面包屑切换后改为 bluesight / itech / keysight
+_dc3_device_type = "chroma"
+_dc4_device_type = "chroma"
+
+
+def _set_dc_channel_type(channel, kind):
+    global _dc2_device_type, _dc3_device_type, _dc4_device_type
+    kind = str(kind or "chroma")
+    if int(channel) == 2:
+        _dc2_device_type = kind
+    elif int(channel) == 3:
+        _dc3_device_type = kind
+    elif int(channel) == 4:
+        _dc4_device_type = kind
+
+
+def _sync_dc_channel_brand_buttons(channel):
+    ctrl = _dc_controller_for(channel)
+    connected = ctrl is not None and getattr(ctrl, "connected", False)
+    try:
+        from components.dc_brand_pages import sync_connect_buttons
+
+        sync_connect_buttons(ui, int(channel), connected)
+    except Exception:
+        pass
+
+
+def _install_dc234_brand_pages():
+    """直流 2/3/4 补上和直流 1 一样的品牌页，蓝电单机各自填 IP。"""
+    from components.dc_brand_pages import install_dc_brand_page
+
+    def _set_address(channel, addr):
+        combo = getattr(ui, "comboBox_DC%d" % int(channel), None)
+        if combo is not None:
+            combo.setCurrentText(addr)
+
+    def _log(text):
+        try:
+            ui.textEdit_ReturnMessage.append(text)
+        except Exception:
+            print(text, flush=True)
+
+    def _save_stc(channel, params):
+        bluesight_stc_params[int(channel) - 1] = dict(params)
+
+    def _set_factor(channel, factor):
+        per_dc_factor[str(int(channel) - 1)] = factor
+
+    hooks = {
+        "set_type": _set_dc_channel_type,
+        "controller": _dc_controller_for,
+        "connect": lambda channel: {
+            2: ConnectEQUDC2,
+            3: ConnectEQUDC3,
+            4: ConnectEQUDC4,
+        }[int(channel)](),
+        "disconnect": lambda channel: {
+            2: DisconnectEQUDC2,
+            3: DisconnectEQUDC3,
+            4: DisconnectEQUDC4,
+        }[int(channel)](),
+        "open_output": lambda channel: {
+            2: OpenDC2OUTPUTON,
+            3: OpenDC3OUTPUTON,
+            4: OpenDC4OUTPUTON,
+        }[int(channel)](),
+        "close_output": lambda channel: {
+            2: CloseDC2OUTPUTON,
+            3: CloseDC3OUTPUTON,
+            4: CloseDC4OUTPUTON,
+        }[int(channel)](),
+        "set_address": _set_address,
+        "log": _log,
+        "save_stc": _save_stc,
+        "set_factor": _set_factor,
+    }
+    for channel in (2, 3, 4):
+        try:
+            ok = install_dc_brand_page(ui, channel, hooks)
+            if not ok:
+                print("[DC%d] 品牌页没装上，配置网格还没准备好" % channel, flush=True)
+        except Exception as exc:
+            print("[DC%d] 品牌页安装失败: %s" % (channel, exc), flush=True)
 
 
 @_with_device_ui_busy("ConnectEQUDC2")
@@ -3831,7 +3915,7 @@ def ConnectEQUDC2():
                 _set_dc_factor_from_idn(
                     1,
                     dc2_controller.handle,
-                    fallback="Chroma",
+                    fallback=_DC1_FACTOR_NAME.get(device_type, "Chroma"),
                     modbus_client=dc2_controller.client if conn_type == "modbus" else None,
                 )
         else:
@@ -3869,6 +3953,7 @@ def ConnectEQUDC2():
             _refresh_dc_curr_max_status(1)
         except Exception:
             pass
+        _sync_dc_channel_brand_buttons(2)
 
 
 @_with_device_ui_busy("ConnectEQUDC3")
@@ -3902,7 +3987,7 @@ def ConnectEQUDC3():
                 _set_dc_factor_from_idn(
                     2,
                     dc3_controller.handle,
-                    fallback="Chroma",
+                    fallback=_DC1_FACTOR_NAME.get(device_type, "Chroma"),
                     modbus_client=dc3_controller.client if conn_type == "modbus" else None,
                 )
         else:
@@ -3940,6 +4025,7 @@ def ConnectEQUDC3():
             _refresh_dc_curr_max_status(2)
         except Exception:
             pass
+        _sync_dc_channel_brand_buttons(3)
 
 
 @_with_device_ui_busy("ConnectEQUDC4")
@@ -3973,7 +4059,7 @@ def ConnectEQUDC4():
                 _set_dc_factor_from_idn(
                     3,
                     dc4_controller.handle,
-                    fallback="Chroma",
+                    fallback=_DC1_FACTOR_NAME.get(device_type, "Chroma"),
                     modbus_client=dc4_controller.client if conn_type == "modbus" else None,
                 )
         else:
@@ -4006,6 +4092,7 @@ def ConnectEQUDC4():
             kind_hint="dc",
             brand_hint=str(per_dc_factor.get("3") or _dc4_device_type or ""),
         )
+        _sync_dc_channel_brand_buttons(4)
         try:
             _sync_array_dc_curr_from_device(3)
             _refresh_dc_curr_max_status(3)
@@ -22397,14 +22484,11 @@ def thaistaticMPPTtestSend():
                 elif uiThaiStaticMPPTTest.radioButton_S2_WT5000.isChecked():
                     wt_config_dict = WT5000_params_config(_PageWidgetFinder(stacked.widget(3)))
 
-        def _dc_iv_bridge(vmp, imp, voc, isc, pf, dc_num):
-            from utils.dc_brand_cmd_guard import resolve_dc_iv_with_bridge
-            return resolve_dc_iv_with_bridge(
-                vmp, imp, voc, isc, pf, dc_num,
-                get_iv_fn=DCGetIVValueFunction,
-                per_dc_factor=per_dc_factor,
-                command_list_dc=command_list_DC,
-            )
+        _dc_iv_bridge = make_static_mppt_iv_resolver(
+            get_iv_fn=DCGetIVValueFunction,
+            per_dc_factor=per_dc_factor,
+            command_list_dc=command_list_DC,
+        )
 
         existing = [] if strAddTestFlag == "0" else list(strArrayTest)
         plan = build_static_mppt_bluesight_plan(
@@ -33676,12 +33760,21 @@ if __name__ == "__main__":
                 if _saved_dc1.isdigit() and int(_saved_dc1) in range(len(_DC1_DEVICE_TYPES)):
                     _dc1_breadcrumb.setIndex(int(_saved_dc1))
 
+            try:
+                _install_dc234_brand_pages()
+            except Exception as exc:
+                print("[DC] 直流2/3/4 品牌页安装失败: %s" % exc, flush=True)
+
             # ui.gridLayout.addWidget(canvas)
             _connected_equ_resources = set()
             _refresh_all_equ_combo_boxes(EQUList, _connected_equ_resources)
             # Itech DC1 独立串口选择框也刷新资源列表
             if _dc1_itech_ref is not None:
                 _refresh_combo_box_with_states(_dc1_itech_ref["itech_serial_combo"], EQUList, _connected_equ_resources)
+            for _meta in (getattr(ui, "_dc_brand_refs", None) or {}).values():
+                _serial = (_meta.get("itech") or {}).get("itech_serial_combo")
+                if _serial is not None:
+                    _refresh_combo_box_with_states(_serial, EQUList, _connected_equ_resources)
             # 静态MPPT 端口下拉：延迟到该试验页首次创建时再刷新（避免启动强制实例化）
             for combo_name in ["comboBox_AC", "comboBox_DC1", "comboBox_DC2", "comboBox_DC3", "comboBox_DC4", "comboBox_DL850", "comboBox_WT3000"]:
                 combo = getattr(ui, combo_name, None)

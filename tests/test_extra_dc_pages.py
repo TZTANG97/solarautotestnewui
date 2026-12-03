@@ -11,6 +11,33 @@ from PyQt5 import QtWidgets
 from components.extra_dc_pages import install_extra_dc_pages
 
 
+def test_home_count_creates_dc5_to_dc8(monkeypatch, tmp_path):
+    monkeypatch.setattr("utils.dc_channels._CONFIG", tmp_path / "dc_channels.json")
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    ui = QtWidgets.QWidget()
+    ui.stackedWidget = QtWidgets.QStackedWidget()
+    ui.stackedWidget.addWidget(QtWidgets.QWidget())
+    host = QtWidgets.QWidget()
+    lay = QtWidgets.QVBoxLayout(host)
+    ui._dev_menu_layout = lay
+    dl850 = QtWidgets.QPushButton("DL850")
+    dl850._nav_base_style = ""
+    lay.addWidget(dl850)
+    ui._dl850_nav_item = dl850
+    ui.make_nav_item = lambda text, page_index, key=None: QtWidgets.QPushButton(text)
+    ui.set_nav_active_by_key = lambda key: None
+    install_extra_dc_pages(ui)
+    from components.extra_dc_pages import apply_dc_source_count
+
+    assert apply_dc_source_count(ui, 8) == 8
+    for n in range(5, 9):
+        assert getattr(ui, "comboBox_DC%d" % n, None) is not None
+        assert getattr(ui, "pushButton_ConnectEQUDC%d" % n, None) is not None
+    assert apply_dc_source_count(ui, 4) == 4
+    assert getattr(ui, "_extra_dc_pages", {}) == {}
+    assert app is not None
+
+
 def test_add_from_menu_creates_dc5_page(monkeypatch, tmp_path):
     monkeypatch.setattr("utils.dc_channels._CONFIG", tmp_path / "dc_channels.json")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

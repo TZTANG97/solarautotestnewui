@@ -252,6 +252,31 @@ class IotSolarClient:
     def get_dew_commands(self) -> Dict[str, Any]:
         return self._request("GET", "/api/solar-autotest/agent/dew-commands")
 
+    def get_command_profile(
+        self,
+        *,
+        equ_firm_id: Any = None,
+        equ_firm_name: str = "",
+        equ_num: str = "",
+        equ_id: str = "",
+        device_type: str = "",
+    ) -> Dict[str, Any]:
+        """按厂商和型号取最新一整套配置档。"""
+        from urllib.parse import urlencode
+
+        query = urlencode(
+            {
+                "equFirmId": "" if equ_firm_id is None else str(equ_firm_id),
+                "equFirmName": equ_firm_name or "",
+                "equNum": equ_num or "",
+                "equId": equ_id or "",
+                "deviceType": device_type or "",
+            }
+        )
+        res = self._request("GET", "/api/solar-autotest/agent/command-profile?" + query)
+        data = res.get("data") if isinstance(res, dict) else None
+        return data if isinstance(data, dict) else {}
+
     def sync_dc1_widgets(self, widgets: Dict[str, Any]) -> Dict[str, Any]:
         """蓝点曲线换算的直流四点，写进本台架进行中实验和记住的参数。"""
         return self._request(
