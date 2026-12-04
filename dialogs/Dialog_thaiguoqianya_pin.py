@@ -296,47 +296,49 @@ class Ui_Dialog_thaiguoqianya_pin(object):
         g1Layout.addWidget(self.checkBox_S1, 0, 0)
 
         g1Layout.addWidget(self._make_label("交流电源"), 0, 1)
-        g1Layout.addWidget(self._make_label("交流电压1"), 0, 2)
-        g1Layout.addWidget(self._make_label("交流电压2"), 0, 4)
-        g1Layout.addWidget(self._make_label("交流电压3"), 0, 6)
-        g1Layout.addWidget(self._make_label("频率"), 0, 8)
+        g1Layout.addWidget(self._make_label("相数"), 0, 2)
+        g1Layout.addWidget(self._make_label("交流电压1"), 0, 3)
+        g1Layout.addWidget(self._make_label("交流电压2"), 0, 5)
+        g1Layout.addWidget(self._make_label("交流电压3"), 0, 7)
+        g1Layout.addWidget(self._make_label("频率"), 0, 9)
 
         self.comboBox_S1_AC = QtWidgets.QComboBox()
         self.comboBox_S1_AC.setObjectName("comboBox_S1_AC")
         self.comboBox_S1_AC.addItems(["开启", "关闭"])
         g1Layout.addWidget(self.comboBox_S1_AC, 1, 1)
 
+        self.comboBox_S1_AC_2 = QtWidgets.QComboBox()
+        self.comboBox_S1_AC_2.setObjectName("comboBox_S1_AC_2")
+        self.comboBox_S1_AC_2.addItems(["单相", "三相"])
+        g1Layout.addWidget(self.comboBox_S1_AC_2, 1, 2)
+
         self.textEdit_S1_AC_VOLT = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_VOLT.setObjectName("textEdit_S1_AC_VOLT")
         self.textEdit_S1_AC_VOLT.setMaximumHeight(31)
         self.textEdit_S1_AC_VOLT.setHtml("230")
-        g1Layout.addWidget(self.textEdit_S1_AC_VOLT, 1, 2)
-        g1Layout.addWidget(self._make_label("V"), 1, 3)
-
-        self.comboBox_S1_AC_2 = QtWidgets.QComboBox()
-        self.comboBox_S1_AC_2.setObjectName("comboBox_S1_AC_2")
-        self.comboBox_S1_AC_2.addItems(["单相", "三相"])
-        g1Layout.addWidget(self.comboBox_S1_AC_2, 1, 4)
+        g1Layout.addWidget(self.textEdit_S1_AC_VOLT, 1, 3)
+        g1Layout.addWidget(self._make_label("V"), 1, 4)
 
         self.textEdit_S1_AC_VOLT_2 = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_VOLT_2.setObjectName("textEdit_S1_AC_VOLT_2")
         self.textEdit_S1_AC_VOLT_2.setMaximumHeight(31)
         self.textEdit_S1_AC_VOLT_2.setHtml("230")
         g1Layout.addWidget(self.textEdit_S1_AC_VOLT_2, 1, 5)
+        g1Layout.addWidget(self._make_label("V"), 1, 6)
 
         self.textEdit_S1_AC_VOLT_3 = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_VOLT_3.setObjectName("textEdit_S1_AC_VOLT_3")
         self.textEdit_S1_AC_VOLT_3.setMaximumHeight(31)
         self.textEdit_S1_AC_VOLT_3.setHtml("230")
-        g1Layout.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 6)
-        g1Layout.addWidget(self._make_label("V"), 1, 7)
+        g1Layout.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 7)
+        g1Layout.addWidget(self._make_label("V"), 1, 8)
 
         self.textEdit_S1_AC_FR = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_FR.setObjectName("textEdit_S1_AC_FR")
         self.textEdit_S1_AC_FR.setMaximumHeight(31)
         self.textEdit_S1_AC_FR.setHtml("50")
-        g1Layout.addWidget(self.textEdit_S1_AC_FR, 1, 8)
-        g1Layout.addWidget(self._make_label("Hz"), 1, 9)
+        g1Layout.addWidget(self.textEdit_S1_AC_FR, 1, 9)
+        g1Layout.addWidget(self._make_label("Hz"), 1, 10)
 
         layout.addWidget(self.groupBox)
 
@@ -413,28 +415,33 @@ class Ui_Dialog_thaiguoqianya_pin(object):
         self.textEdit_S1_ACWaitTIME = QtWidgets.QTextEdit()
         self.textEdit_S1_ACWaitTIME.setObjectName("textEdit_S1_ACWaitTIME")
         self.textEdit_S1_ACWaitTIME.setMaximumHeight(31)
+        self.textEdit_S1_ACWaitTIME.setFixedWidth(120)
         self.textEdit_S1_ACWaitTIME.setHtml("3")
         g4Layout.addWidget(self.textEdit_S1_ACWaitTIME, 0, 1)
         self.comboBox_S1_ACWaitTIME = QtWidgets.QComboBox()
         self.comboBox_S1_ACWaitTIME.setObjectName("comboBox_S1_ACWaitTIME")
         self.comboBox_S1_ACWaitTIME.addItems(["秒", "分钟", "毫秒"])
+        self.comboBox_S1_ACWaitTIME.setFixedWidth(64)
         g4Layout.addWidget(self.comboBox_S1_ACWaitTIME, 0, 2)
 
         g4Layout.addWidget(self._make_label("启机时间:"), 1, 0)
         self.textEdit_S1_TIME = QtWidgets.QTextEdit()
         self.textEdit_S1_TIME.setObjectName("textEdit_S1_TIME")
         self.textEdit_S1_TIME.setMaximumHeight(31)
+        self.textEdit_S1_TIME.setFixedWidth(120)
         self.textEdit_S1_TIME.setHtml("5")
         g4Layout.addWidget(self.textEdit_S1_TIME, 1, 1)
         self.comboBox_S1_TIME = QtWidgets.QComboBox()
         self.comboBox_S1_TIME.setObjectName("comboBox_S1_TIME")
         self.comboBox_S1_TIME.addItems(["分钟", "秒", "毫秒"])
+        self.comboBox_S1_TIME.setFixedWidth(64)
         g4Layout.addWidget(self.comboBox_S1_TIME, 1, 2)
 
         g4Layout.addWidget(self._make_label("段间并网等待(回压回频后):"), 2, 0)
         self.textEdit_ovuf_grid_wait = QtWidgets.QTextEdit()
         self.textEdit_ovuf_grid_wait.setObjectName("textEdit_ovuf_grid_wait")
         self.textEdit_ovuf_grid_wait.setMaximumHeight(31)
+        self.textEdit_ovuf_grid_wait.setFixedWidth(120)
         self.textEdit_ovuf_grid_wait.setHtml("5")
         self.textEdit_ovuf_grid_wait.setToolTip(
             "过压/欠压/过频扫完后先回到启机 230V/50Hz，再按此时间等待并网，然后才进下一段。"
@@ -445,7 +452,16 @@ class Ui_Dialog_thaiguoqianya_pin(object):
         self.comboBox_ovuf_grid_wait.setObjectName("comboBox_ovuf_grid_wait")
         self.comboBox_ovuf_grid_wait.addItems(["秒", "分钟", "毫秒"])
         self.comboBox_ovuf_grid_wait.setCurrentIndex(0)  # 默认秒
+        self.comboBox_ovuf_grid_wait.setFixedWidth(64)
         g4Layout.addWidget(self.comboBox_ovuf_grid_wait, 2, 2)
+
+        # 数值和单位靠左排列，剩余空间留在右侧
+        g4Layout.addItem(
+            QtWidgets.QSpacerItem(
+                0, 0, QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Minimum
+            ),
+            0, 3, 3, 1,
+        )
 
         layout.addWidget(self.groupBox_4)
         layout.addStretch()

@@ -395,12 +395,12 @@ class Ui_Dialog_thaiqianpinshengzai(object):
         gLayout.addWidget(lbl_title, 0, 2)
 
         # Row 0: AC switch + AC_VOLT1
-        gLayout.addWidget(QtWidgets.QLabel("交流电压1"), 0, 3)
+        gLayout.addWidget(QtWidgets.QLabel("交流电压1"), 0, 4)
         self.comboBox_S1_AC = QtWidgets.QComboBox()
         self.comboBox_S1_AC.setObjectName("comboBox_S1_AC")
         self.comboBox_S1_AC.addItems(["开启", "关闭"])
         self.comboBox_S1_AC.setFixedWidth(120)
-        gLayout.addWidget(self.comboBox_S1_AC, 0, 4)
+        gLayout.addWidget(self.comboBox_S1_AC, 0, 3)
 
         self.textEdit_S1_AC_VOLT = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_VOLT.setObjectName("textEdit_S1_AC_VOLT")
@@ -427,9 +427,9 @@ class Ui_Dialog_thaiqianpinshengzai(object):
         self.comboBox_S1_AC_2.setObjectName("comboBox_S1_AC_2")
         self.comboBox_S1_AC_2.addItems(["单相", "三相"])
         self.comboBox_S1_AC_2.setFixedWidth(120)
-        gLayout.addWidget(self.comboBox_S1_AC_2, 1, 4)
+        gLayout.addWidget(self.comboBox_S1_AC_2, 1, 3)
 
-        gLayout.addWidget(QtWidgets.QLabel("交流电压3"), 1, 3)
+        gLayout.addWidget(QtWidgets.QLabel("交流电压3"), 1, 4)
         self.textEdit_S1_AC_VOLT_3 = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_VOLT_3.setObjectName("textEdit_S1_AC_VOLT_3")
         self.textEdit_S1_AC_VOLT_3.setFixedSize(100, 31)

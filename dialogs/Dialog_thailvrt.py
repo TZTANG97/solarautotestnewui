@@ -243,44 +243,60 @@ class _BaseTimingProfileDialogUi(object):
         self.groupBox.setObjectName("groupBox")
         self.groupBox.setStyleSheet(_GROUP_STYLE)
         ac = QtWidgets.QGridLayout(self.groupBox)
+        ac.setSpacing(8)
+        ac.setContentsMargins(12, 20, 12, 12)
         self.checkBox_S1 = QtWidgets.QCheckBox("step1")
         self.checkBox_S1.setObjectName("checkBox_S1")
         self.checkBox_S1.setChecked(True)
         ac.addWidget(self.checkBox_S1, 0, 0)
-        ac.addWidget(QtWidgets.QLabel("交流输出"), 0, 1)
+
+        ac.addWidget(QtWidgets.QLabel("交流电源"), 0, 1)
         self.comboBox_S1_AC = self._combo(
-            "comboBox_S1_AC", ("开启", "关闭")
+            "comboBox_S1_AC", ("开启", "关闭"), width=100
         )
         ac.addWidget(self.comboBox_S1_AC, 0, 2)
+
+        ac.addWidget(QtWidgets.QLabel("相模式"), 0, 4)
+        self.comboBox_S1_AC_2 = self._combo(
+            "comboBox_S1_AC_2", ("单相", "三相"), current=1, width=100
+        )
+        ac.addWidget(self.comboBox_S1_AC_2, 0, 5)
+
+        # 电压1/2 一行，电压3 与频率一行（与快速电压变化一致）
         for index, default in enumerate(("230", "230", "230"), 1):
             attr = (
                 "textEdit_S1_AC_VOLT"
                 if index == 1
                 else "textEdit_S1_AC_VOLT_%d" % index
             )
-            edit = self._text_edit(attr, default)
+            edit = self._text_edit(attr, default, 80)
             setattr(self, attr, edit)
-            ac.addWidget(QtWidgets.QLabel("交流电压%d" % index), 1, (index - 1) * 2)
-            ac.addWidget(edit, 1, (index - 1) * 2 + 1)
-        self.textEdit_S1_AC_FR = self._text_edit("textEdit_S1_AC_FR", "50")
-        ac.addWidget(QtWidgets.QLabel("频率(Hz)"), 2, 0)
-        ac.addWidget(self.textEdit_S1_AC_FR, 2, 1)
-        self.comboBox_S1_AC_2 = self._combo(
-            "comboBox_S1_AC_2", ("单相", "三相"), current=1
+            row = 1 if index < 3 else 2
+            col = 4 if index == 2 else 0
+            ac.addWidget(QtWidgets.QLabel("交流电压%d" % index), row, col)
+            ac.addWidget(edit, row, col + 1)
+            ac.addWidget(QtWidgets.QLabel("V"), row, col + 2)
+
+        self.textEdit_S1_AC_FR = self._text_edit(
+            "textEdit_S1_AC_FR", "50", 80
         )
-        ac.addWidget(QtWidgets.QLabel("相制"), 2, 2)
-        ac.addWidget(self.comboBox_S1_AC_2, 2, 3)
+        ac.addWidget(QtWidgets.QLabel("频率"), 2, 4)
+        ac.addWidget(self.textEdit_S1_AC_FR, 2, 5)
+        ac.addWidget(QtWidgets.QLabel("Hz"), 2, 6)
         layout.addWidget(self.groupBox)
 
         self.groupBox_2 = QtWidgets.QGroupBox("直流电源设置")
         self.groupBox_2.setObjectName("groupBox_2")
         self.groupBox_2.setStyleSheet(_GROUP_STYLE)
         dc = QtWidgets.QGridLayout(self.groupBox_2)
+        dc.setSpacing(6)
+        dc.setContentsMargins(12, 20, 12, 12)
         for column, title in enumerate(
-            ("通道", "开关", "Vmp", "Imp", "Voc", "Isc", "功率(%)")
+            ("通道", "开关", "Vmp(V)", "Imp(A)", "Voc(V)", "Isc(A)", "功率(%)")
         ):
             heading = QtWidgets.QLabel(title)
             heading.setAlignment(QtCore.Qt.AlignCenter)
+            heading.setStyleSheet("font-weight: bold; color: #475569;")
             dc.addWidget(heading, 0, column)
         defaults = ("650", "12", "720", "13", "100")
         suffixes = ("VOLT", "CURR", "Voc", "Isc", "PF")
@@ -291,7 +307,7 @@ class _BaseTimingProfileDialogUi(object):
             setattr(self, checkbox.objectName(), checkbox)
             dc.addWidget(checkbox, channel, 0)
             combo = self._combo(
-                "comboBox_S1_DC%d" % channel, ("开启", "关闭"), width=78
+                "comboBox_S1_DC%d" % channel, ("开启", "关闭"), width=80
             )
             setattr(self, combo.objectName(), combo)
             dc.addWidget(combo, channel, 1)
@@ -308,15 +324,19 @@ class _BaseTimingProfileDialogUi(object):
         timing.setObjectName("groupBox_4")
         timing.setStyleSheet(_GROUP_STYLE)
         grid = QtWidgets.QGridLayout(timing)
+        grid.setSpacing(8)
+        grid.setContentsMargins(12, 20, 12, 12)
         self.textEdit_S1_ACWaitTIME = self._text_edit(
-            "textEdit_S1_ACWaitTIME", "3"
+            "textEdit_S1_ACWaitTIME", "3", 80
         )
         self.comboBox_S1_ACWaitTIME = self._combo(
-            "comboBox_S1_ACWaitTIME", ("秒", "分钟", "毫秒")
+            "comboBox_S1_ACWaitTIME", ("秒", "分钟", "毫秒"), width=100
         )
-        self.textEdit_S1_TIME = self._text_edit("textEdit_S1_TIME", "5")
+        self.textEdit_S1_TIME = self._text_edit(
+            "textEdit_S1_TIME", "5", 80
+        )
         self.comboBox_S1_TIME = self._combo(
-            "comboBox_S1_TIME", ("分钟", "秒", "毫秒"), current=0
+            "comboBox_S1_TIME", ("分钟", "秒", "毫秒"), current=0, width=100
         )
         grid.addWidget(QtWidgets.QLabel("交流输出等待"), 0, 0)
         grid.addWidget(self.textEdit_S1_ACWaitTIME, 0, 1)
