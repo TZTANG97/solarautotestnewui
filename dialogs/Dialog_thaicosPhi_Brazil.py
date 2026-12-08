@@ -346,41 +346,67 @@ class Ui_Dialog_thaicosPhi_Brazil(object):
         acGroup = QtWidgets.QGroupBox("交流电源设置")
         acGroup.setStyleSheet(_GROUPBOX_STYLE)
         acLayout = QtWidgets.QGridLayout(acGroup)
-        acLayout.setSpacing(8)
+        acLayout.setHorizontalSpacing(8)
+        acLayout.setVerticalSpacing(8)
         acLayout.setContentsMargins(12, 20, 12, 12)
 
-        row = 0
-        acLayout.addWidget(_make_label("交流电源"), row, 0)
+        def _ac_label(text):
+            lbl = _make_label(text)
+            lbl.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            return lbl
+
+        # 第 0 行：交流电源 + 相模式 + 频率（step 在组外，不占位）
+        acLayout.addWidget(_ac_label("交流电源"), 0, 0)
         self.comboBox_S1_AC = _make_combo(["开启", "关闭"])
         self.comboBox_S1_AC.setObjectName("comboBox_S1_AC")
-        acLayout.addWidget(self.comboBox_S1_AC, row, 1)
-        acLayout.addWidget(_make_label("交流电压1"), row, 2)
-        self.textEdit_S1_AC_VOLT = _make_input("220")
-        self.textEdit_S1_AC_VOLT.setObjectName("textEdit_S1_AC_VOLT")
-        acLayout.addWidget(self.textEdit_S1_AC_VOLT, row, 3)
-        acLayout.addWidget(_make_label("V"), row, 4)
-        acLayout.addWidget(_make_label("交流电压2"), row, 5)
+        self.comboBox_S1_AC.setFixedWidth(100)
+        acLayout.addWidget(self.comboBox_S1_AC, 0, 1)
+
+        acLayout.addWidget(_ac_label("相模式"), 0, 4)
         self.comboBox_S1_AC_2 = _make_combo(["单相", "三相"])
         self.comboBox_S1_AC_2.setObjectName("comboBox_S1_AC_2")
-        acLayout.addWidget(self.comboBox_S1_AC_2, row, 6)
-        self.textEdit_S1_AC_VOLT_2 = _make_input("220")
-        self.textEdit_S1_AC_VOLT_2.setObjectName("textEdit_S1_AC_VOLT_2")
-        acLayout.addWidget(self.textEdit_S1_AC_VOLT_2, row, 7)
-        acLayout.addWidget(_make_label("V"), row, 8)
-        acLayout.addWidget(_make_label("交流电压3"), row, 9)
-        self.textEdit_S1_AC_VOLT_3 = _make_input("220")
-        self.textEdit_S1_AC_VOLT_3.setObjectName("textEdit_S1_AC_VOLT_3")
-        acLayout.addWidget(self.textEdit_S1_AC_VOLT_3, row, 10)
-        acLayout.addWidget(_make_label("V"), row, 11)
+        self.comboBox_S1_AC_2.setFixedWidth(100)
+        acLayout.addWidget(self.comboBox_S1_AC_2, 0, 5)
 
-        row = 1
-        acLayout.addWidget(_make_label("频率"), row, 2)
+        acLayout.addWidget(_ac_label("频率"), 0, 8)
         self.textEdit_S1_AC_FR = _make_input("50")
         self.textEdit_S1_AC_FR.setObjectName("textEdit_S1_AC_FR")
-        acLayout.addWidget(self.textEdit_S1_AC_FR, row, 3)
-        acLayout.addWidget(_make_label("Hz"), row, 4)
+        self.textEdit_S1_AC_FR.setFixedWidth(80)
+        acLayout.addWidget(self.textEdit_S1_AC_FR, 0, 9)
+        acLayout.addWidget(_make_label("Hz"), 0, 10)
 
-        acLayout.setColumnStretch(12, 1)
+        # 第 1 行：三路交流电压（与上一行按列对齐）
+        acLayout.addWidget(_ac_label("交流电压1"), 1, 0)
+        self.textEdit_S1_AC_VOLT = _make_input("220")
+        self.textEdit_S1_AC_VOLT.setObjectName("textEdit_S1_AC_VOLT")
+        self.textEdit_S1_AC_VOLT.setFixedWidth(80)
+        acLayout.addWidget(self.textEdit_S1_AC_VOLT, 1, 1)
+        acLayout.addWidget(_make_label("V"), 1, 2)
+
+        acLayout.addWidget(_ac_label("交流电压2"), 1, 4)
+        self.textEdit_S1_AC_VOLT_2 = _make_input("220")
+        self.textEdit_S1_AC_VOLT_2.setObjectName("textEdit_S1_AC_VOLT_2")
+        self.textEdit_S1_AC_VOLT_2.setFixedWidth(80)
+        acLayout.addWidget(self.textEdit_S1_AC_VOLT_2, 1, 5)
+        acLayout.addWidget(_make_label("V"), 1, 6)
+
+        acLayout.addWidget(_ac_label("交流电压3"), 1, 8)
+        self.textEdit_S1_AC_VOLT_3 = _make_input("220")
+        self.textEdit_S1_AC_VOLT_3.setObjectName("textEdit_S1_AC_VOLT_3")
+        self.textEdit_S1_AC_VOLT_3.setFixedWidth(80)
+        acLayout.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 9)
+        acLayout.addWidget(_make_label("V"), 1, 10)
+
+        # 组间及末尾空白列吸收多余宽度
+        for gap_col in (3, 7, 11):
+            acLayout.addItem(
+                QtWidgets.QSpacerItem(
+                    0, 0, QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Minimum
+                ),
+                0, gap_col,
+            )
+            acLayout.setColumnStretch(gap_col, 1)
+
         layout.addWidget(acGroup)
 
         # ── DC 电源组（4路，每路一行） ──
@@ -454,28 +480,34 @@ class Ui_Dialog_thaicosPhi_Brazil(object):
         # ── 时序设置 ──
         seqGroup = QtWidgets.QGroupBox("时序设置")
         seqGroup.setStyleSheet(_GROUPBOX_STYLE)
-        seqLayout = QtWidgets.QGridLayout(seqGroup)
-        seqLayout.setSpacing(8)
-        seqLayout.setContentsMargins(12, 20, 12, 12)
+        seqBox = QtWidgets.QVBoxLayout(seqGroup)
+        seqBox.setSpacing(8)
+        seqBox.setContentsMargins(12, 20, 12, 12)
 
-        seqLayout.addWidget(_make_label("等待时间:"), 0, 0)
+        seqRow = QtWidgets.QHBoxLayout()
+        seqRow.setSpacing(8)
+        seqRow.addWidget(_make_label("等待时间:"))
         self.textEdit_S1_ACWaitTIME = _make_input("3")
         self.textEdit_S1_ACWaitTIME.setObjectName("textEdit_S1_ACWaitTIME")
-        seqLayout.addWidget(self.textEdit_S1_ACWaitTIME, 0, 1)
+        self.textEdit_S1_ACWaitTIME.setFixedWidth(80)
+        seqRow.addWidget(self.textEdit_S1_ACWaitTIME)
         self.comboBox_S1_ACWaitTIME = _make_combo(["秒", "分钟", "毫秒"])
         self.comboBox_S1_ACWaitTIME.setObjectName("comboBox_S1_ACWaitTIME")
-        seqLayout.addWidget(self.comboBox_S1_ACWaitTIME, 0, 2)
-
-        seqLayout.addWidget(_make_label("启机时间:"), 0, 3)
+        self.comboBox_S1_ACWaitTIME.setFixedWidth(100)
+        seqRow.addWidget(self.comboBox_S1_ACWaitTIME)
+        seqRow.addStretch(1)
+        seqRow.addWidget(_make_label("启机时间:"))
         # 默认 5 秒（勿默认「5分钟」：台架上会空等很久才开测）
         self.textEdit_S1_TIME = _make_input("5")
         self.textEdit_S1_TIME.setObjectName("textEdit_S1_TIME")
-        seqLayout.addWidget(self.textEdit_S1_TIME, 0, 4)
+        self.textEdit_S1_TIME.setFixedWidth(80)
+        seqRow.addWidget(self.textEdit_S1_TIME)
         self.comboBox_S1_TIME = _make_combo(["秒", "分钟", "毫秒"])
         self.comboBox_S1_TIME.setObjectName("comboBox_S1_TIME")
-        seqLayout.addWidget(self.comboBox_S1_TIME, 0, 5)
-
-        seqLayout.setColumnStretch(6, 1)
+        self.comboBox_S1_TIME.setFixedWidth(100)
+        seqRow.addWidget(self.comboBox_S1_TIME)
+        seqRow.addStretch(1)
+        seqBox.addLayout(seqRow)
         layout.addWidget(seqGroup)
 
         layout.addStretch()

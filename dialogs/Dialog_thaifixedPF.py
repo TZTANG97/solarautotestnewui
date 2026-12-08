@@ -229,38 +229,75 @@ class Ui_Dialog_thaifixedPF(object):
         grp_ac.setTitle("交流电源设置")
         grp_ac.setStyleSheet(self._GRP_STYLE)
         acGrid = QtWidgets.QGridLayout(grp_ac)
-        acGrid.setSpacing(8)
+        acGrid.setHorizontalSpacing(8)
+        acGrid.setVerticalSpacing(8)
         acGrid.setContentsMargins(12, 20, 12, 12)
 
+        def _ac_label(text, header=False):
+            lbl = self._make_label(text, self._HEADER_STYLE if header else None)
+            lbl.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            return lbl
+
+        # 第 1 行：step1 + 交流电源 + 相制 + 频率
         self.checkBox_S1 = self._make_checkbox("checkBox_S1", "step1", checked=True, parent=self._dialog)
         acGrid.addWidget(self.checkBox_S1, 0, 0)
+        acGrid.addItem(
+            QtWidgets.QSpacerItem(
+                16, 0, QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Minimum
+            ),
+            0, 1,
+        )
 
-        acGrid.addWidget(self._make_label("交流电源", self._HEADER_STYLE), 0, 1)
+        acGrid.addWidget(_ac_label("交流电源", header=True), 0, 2)
         self.comboBox_S1_AC = self._make_combo("comboBox_S1_AC", ["开启", "关闭"], parent=self._dialog)
-        acGrid.addWidget(self.comboBox_S1_AC, 0, 2)
+        acGrid.addWidget(self.comboBox_S1_AC, 0, 3)
 
-        acGrid.addWidget(self._make_label("交流电压1:"), 0, 3)
-        self.textEdit_S1_AC_VOLT = self._make_input("textEdit_S1_AC_VOLT", default="230", parent=self._dialog)
-        acGrid.addWidget(self.textEdit_S1_AC_VOLT, 0, 4)
-        acGrid.addWidget(self._make_label("V"), 0, 5)
-
-        acGrid.addWidget(self._make_label("交流电压2:"), 0, 6)
-        self.textEdit_S1_AC_VOLT_2 = self._make_input("textEdit_S1_AC_VOLT_2", default="230", parent=self._dialog)
-        acGrid.addWidget(self.textEdit_S1_AC_VOLT_2, 0, 7)
-        acGrid.addWidget(self._make_label("V"), 0, 8)
-
-        acGrid.addWidget(self._make_label("交流电压3:"), 1, 1)
-        self.textEdit_S1_AC_VOLT_3 = self._make_input("textEdit_S1_AC_VOLT_3", default="230", parent=self._dialog)
-        acGrid.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 2)
-        acGrid.addWidget(self._make_label("V"), 1, 3)
-
+        acGrid.addWidget(_ac_label("相制"), 0, 6)
         self.comboBox_S1_AC_2 = self._make_combo("comboBox_S1_AC_2", ["单相", "三相"], parent=self._dialog)
-        acGrid.addWidget(self.comboBox_S1_AC_2, 1, 4)
+        acGrid.addWidget(self.comboBox_S1_AC_2, 0, 7)
 
-        acGrid.addWidget(self._make_label("频率:"), 1, 5)
+        acGrid.addWidget(_ac_label("频率:"), 0, 10)
         self.textEdit_S1_AC_FR = self._make_input("textEdit_S1_AC_FR", default="50", parent=self._dialog)
-        acGrid.addWidget(self.textEdit_S1_AC_FR, 1, 6)
-        acGrid.addWidget(self._make_label("Hz"), 1, 7)
+        acGrid.addWidget(self.textEdit_S1_AC_FR, 0, 11)
+        acGrid.addWidget(self._make_label("Hz"), 0, 12)
+        acGrid.addItem(
+                    QtWidgets.QSpacerItem(
+                        400, 0, QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Minimum
+                    ),
+                    0, 13,
+                )
+
+        # 第 2 行：三路交流电压（与上一行按列对齐）
+        acGrid.addWidget(_ac_label("交流电压1:"), 1, 2)
+        self.textEdit_S1_AC_VOLT = self._make_input("textEdit_S1_AC_VOLT", default="230", parent=self._dialog)
+        acGrid.addWidget(self.textEdit_S1_AC_VOLT, 1, 3)
+        acGrid.addWidget(self._make_label("V"), 1, 4)
+
+        acGrid.addWidget(_ac_label("交流电压2:"), 1, 6)
+        self.textEdit_S1_AC_VOLT_2 = self._make_input("textEdit_S1_AC_VOLT_2", default="230", parent=self._dialog)
+        acGrid.addWidget(self.textEdit_S1_AC_VOLT_2, 1, 7)
+        acGrid.addWidget(self._make_label("V"), 1, 8)
+
+        acGrid.addWidget(_ac_label("交流电压3:"), 1, 10)
+        self.textEdit_S1_AC_VOLT_3 = self._make_input("textEdit_S1_AC_VOLT_3", default="230", parent=self._dialog)
+        acGrid.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 11)
+        acGrid.addWidget(self._make_label("V"), 1, 12)
+        acGrid.addItem(
+                            QtWidgets.QSpacerItem(
+                                400, 0, QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Minimum
+                            ),
+                            1, 13,
+                        )
+
+        # 组间空白列吸收多余宽度，保证三组横向分布、标签与控件紧贴
+        for gap_col in (5, 9, 13):
+            acGrid.addItem(
+                QtWidgets.QSpacerItem(
+                    0, 0, QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Minimum
+                ),
+                0, gap_col,
+            )
+            acGrid.setColumnStretch(gap_col, 1)
 
         layout.addWidget(grp_ac)
 
@@ -327,27 +364,35 @@ class Ui_Dialog_thaifixedPF(object):
         grp_time.setObjectName("groupBox_5")
         grp_time.setTitle("时序设置")
         grp_time.setStyleSheet(self._GRP_STYLE)
-        tGrid = QtWidgets.QGridLayout(grp_time)
-        tGrid.setSpacing(8)
-        tGrid.setContentsMargins(12, 20, 12, 12)
+        tBox = QtWidgets.QVBoxLayout(grp_time)
+        tBox.setSpacing(8)
+        tBox.setContentsMargins(12, 20, 12, 12)
 
-        tGrid.addWidget(self._make_label("等待时间:"), 0, 0)
+        tRow1 = QtWidgets.QHBoxLayout()
+        tRow1.setSpacing(8)
+        tRow1.addWidget(self._make_label("等待时间:"))
         self.textEdit_S1_ACWaitTIME = self._make_input("textEdit_S1_ACWaitTIME", default="3", parent=self._dialog)
-        tGrid.addWidget(self.textEdit_S1_ACWaitTIME, 0, 1)
+        tRow1.addWidget(self.textEdit_S1_ACWaitTIME)
         self.comboBox_S1_ACWaitTIME = self._make_combo("comboBox_S1_ACWaitTIME", ["秒", "分钟", "毫秒"], parent=self._dialog)
-        tGrid.addWidget(self.comboBox_S1_ACWaitTIME, 0, 2)
-
-        tGrid.addWidget(self._make_label("启机时间:"), 0, 3)
+        tRow1.addWidget(self.comboBox_S1_ACWaitTIME)
+        tRow1.addStretch(1)
+        tRow1.addWidget(self._make_label("启机时间:"))
         self.textEdit_S1_TIME = self._make_input("textEdit_S1_TIME", default="5", parent=self._dialog)
-        tGrid.addWidget(self.textEdit_S1_TIME, 0, 4)
+        tRow1.addWidget(self.textEdit_S1_TIME)
         self.comboBox_S1_TIME = self._make_combo("comboBox_S1_TIME", ["分钟", "秒", "毫秒"], parent=self._dialog)
-        tGrid.addWidget(self.comboBox_S1_TIME, 0, 5)
+        tRow1.addWidget(self.comboBox_S1_TIME)
+        tRow1.addStretch(1)
+        tBox.addLayout(tRow1)
 
         # 积分测试
+        tRow2 = QtWidgets.QHBoxLayout()
+        tRow2.setSpacing(8)
         self.checkBox_S1_Integral = self._make_checkbox("checkBox_S1_Integral", "积分测试", parent=self._dialog)
-        tGrid.addWidget(self.checkBox_S1_Integral, 1, 0)
+        tRow2.addWidget(self.checkBox_S1_Integral)
         self.comboBox_S1_Integral = self._make_combo("comboBox_S1_Integral", ["关闭", "开启"], parent=self._dialog)
-        tGrid.addWidget(self.comboBox_S1_Integral, 1, 1)
+        tRow2.addWidget(self.comboBox_S1_Integral)
+        tRow2.addStretch(1)
+        tBox.addLayout(tRow2)
 
         layout.addWidget(grp_time)
         layout.addStretch()
