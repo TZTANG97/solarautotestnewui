@@ -170,6 +170,39 @@ def _selected_pn_levels(ui) -> List[float]:
     return levels
 
 
+def _fill_factor_token(ui) -> Optional[str]:
+    """静态页填充因子框。空或非法时不改命令，沿用四点反算。"""
+
+    text = _plain(ui, "textEdit_BS_FF", "")
+    if not text:
+        return None
+    try:
+        from utils.bluesight_static_curve import normalize_fill_factor
+
+        normalize_fill_factor(text)
+    except (TypeError, ValueError):
+        return None
+    return text
+
+
+def _stamp_bluesight_ff(ui, iv_cmds):
+    """BLUESIGHT:STC 的第三个数用填充因子框，不用四点反算。"""
+
+    token = _fill_factor_token(ui)
+    if token is None or not iv_cmds:
+        return iv_cmds
+    stamped = []
+    for cmd in iv_cmds:
+        text = str(cmd)
+        if text.startswith("BLUESIGHT:STC "):
+            parts = text.split()
+            if len(parts) >= 4:
+                parts[3] = token
+                text = " ".join(parts)
+        stamped.append(text)
+    return stamped
+
+
 def _read_band_iv(ui, band: str):
     return (
         _plain(ui, "textEdit_BS_%s_Vmp" % band),
@@ -185,6 +218,14 @@ def _per_test_dwell_01s(ui) -> int:
     return int(round(h * 36000 + m * 600))
 
 
+def _apply_pn_order(levels: List[float], pn_order) -> List[float]:
+    """未传入顺序时保持勾选表原序。传入时按该顺序排已勾选的功率。"""
+    if not pn_order:
+        return levels
+    rank = {float(item): index for index, item in enumerate(pn_order)}
+    return sorted(levels, key=lambda pct: (rank.get(float(pct), len(rank)), float(pct)))
+
+
 def build_static_mppt_bluesight_plan(
     ui,
     *,
@@ -194,6 +235,7 @@ def build_static_mppt_bluesight_plan(
     existing_commands=None,
     dc_iv_resolver=None,
     per_dc_factor=None,
+    pn_order=None,
 ) -> Dict[str, Any]:
     """生成蓝电静态 MPPT 命令计划（普通 AC/DC/WT 行，无 MPPT_step*）。"""
     if wt_config_dict is None:
@@ -220,6 +262,8 @@ def build_static_mppt_bluesight_plan(
         getattr(ui, "checkBox_Analyzer", None)
         and ui.checkBox_Analyzer.isChecked()
     )
+    if getattr(ui, "_record_power_analyzer", True) is False:
+        analyzer_on = False
 
     if need_wt and analyzer_on:
         row = _empty_row()
@@ -281,6 +325,7 @@ def build_static_mppt_bluesight_plan(
                 if not getattr(ui, "checkBox_S1_DC%d" % ch).isChecked():
                     continue
                 code, iv_cmds = dc_iv_resolver(vmp, imp, voc, isc, 100.0, dc_num)
+                iv_cmds = _stamp_bluesight_ff(ui, iv_cmds)
                 if code == "err1":
                     dc_errors.append("%s启机赋值错误" % label)
                 elif code == "err2":
@@ -326,6 +371,7 @@ def build_static_mppt_bluesight_plan(
                 test_program.append(["12", wt_type])
 
     pn_levels = _selected_pn_levels(ui) if ui.checkBox_S2.isChecked() else []
+    pn_levels = _apply_pn_order(pn_levels, pn_order)
     if not pn_levels:
         return {
             "ok": False,
@@ -406,6 +452,7 @@ def build_static_mppt_bluesight_plan(
                 if band_cb is None or not band_cb.isChecked():
                     continue
                 code, iv_cmds = dc_iv_resolver(vmp, imp, voc, isc, pct, dc_num)
+                iv_cmds = _stamp_bluesight_ff(ui, iv_cmds)
                 if code == "err1":
                     dc_errors.append("%s@%s@%.0f%%赋值错误" % (label, band, pct))
                 elif code == "err2":

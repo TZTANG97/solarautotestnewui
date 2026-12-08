@@ -1344,7 +1344,7 @@ def build_wt5000_content(parent):
     bm.setContentsMargins(12, 12, 12, 12)
 
     bm.addWidget(_make_lbl("Element:"), 0, 0)
-    for i in range(1, 5):
+    for i in range(1, 8):
         _make_cb(parent, f"checkBox_SetElement{i}", f"Element{i}")
         bm.addWidget(getattr(parent, f"checkBox_SetElement{i}"), 0, i)
 

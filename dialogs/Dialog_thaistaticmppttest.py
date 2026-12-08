@@ -121,7 +121,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         step_titles = [
             "① AC/DC 电源",
             "② 功率分析仪",
-            "③ 测试功率段",
+            "③ 静态 MPPT",
             "④ MPPT测试",
             "⑤ 关机设置",
         ]
@@ -162,8 +162,8 @@ class Ui_Dialog_thaistaticmppttest(object):
         self._wire_dc_mode_toggle()
         self._apply_dc_mode_ui()
 
-        # 默认显示第一页
-        self._switch_step(0)
+        # 打开就停在静态 MPPT 参数页，和动态 MPPT 的第三步同一类操作
+        self._switch_step(2)
 
         # ── 隐藏提交按钮（保留 objectName 供兼容） ──
         self.pushButton_Send = QtWidgets.QPushButton()
@@ -172,6 +172,45 @@ class Ui_Dialog_thaistaticmppttest(object):
 
         self.retranslateUi(Dialog_thaistaticmppttest)
         QtCore.QMetaObject.connectSlotsByName(Dialog_thaistaticmppttest)
+        self._record_power_analyzer = False
+        self.checkBox_Analyzer.setChecked(False)
+        if self._step_labels:
+            self._step_labels[1].hide()
+        self._push_static_mppt_panel()
+        self._switch_step(2)
+
+    def _push_static_mppt_panel(self, *_args):
+        """参数页写回原来的电压、Pmpp、填充因子和功率段勾选，命令仍走这套字段。"""
+
+        panel = getattr(self, "staticMpptPanel", None)
+        if panel is None:
+            return
+        pmpp = getattr(self, "textEdit_BS_Pmpp", None)
+        if pmpp is not None:
+            pmpp.setPlainText("%.3f" % (panel.pmpp_w() / 1000.0))
+        ff = getattr(self, "textEdit_BS_FF", None)
+        if ff is not None:
+            ff.setPlainText("%.2f" % panel.fill_factor())
+        for band, edit_name in (
+            ("Vmin", "textEdit_Static_vmin"),
+            ("Vnom", "textEdit_Static_vnom"),
+            ("Vmax", "textEdit_Static_vmax"),
+        ):
+            target = getattr(self, "textEdit_BS_%s_Vmp" % band, None)
+            source = getattr(panel, edit_name, None)
+            if target is not None and source is not None:
+                target.setPlainText(source.text().strip())
+        per_m = getattr(self, "textEdit_S3_PER_M", None)
+        per_h = getattr(self, "textEdit_S3_PER_H", None)
+        if per_m is not None:
+            per_m.setPlainText("%g" % panel.measure_minutes())
+        if per_h is not None:
+            per_h.setPlainText("0")
+        enabled = set(panel.enabled_percents())
+        for pct in (100, 75, 50, 30, 25, 20, 10, 5):
+            box = getattr(self, "checkBox_S2_Pn_%s" % pct, None)
+            if box is not None:
+                box.setChecked(float(pct) in enabled)
 
 
     def set_solar_standard(self, standard_id, *, apply_defaults=False):
@@ -509,6 +548,24 @@ class Ui_Dialog_thaistaticmppttest(object):
 
         pageLayout.addWidget(self.groupBox)
 
+        # ── 多路蓝电参数相同：一次勾上，曲线仍用③里的那一套 ──
+        batch_row = QtWidgets.QHBoxLayout()
+        self.pushButton_EnableAllDc = QtWidgets.QPushButton("批量启用全部直流源")
+        self.pushButton_EnableAllDc.setObjectName("pushButton_EnableAllDc")
+        self.pushButton_EnableAllDc.setStyleSheet(
+            "QPushButton { background-color: #0f766e; color: white; border: none; "
+            "border-radius: 4px; padding: 6px 12px; font-weight: bold; }"
+        )
+        self.pushButton_EnableAllDc.clicked.connect(self._enable_all_dc_sources)
+        batch_tip = QtWidgets.QLabel(
+            "各路蓝电电压、Pmpp、填充因子相同。在③里填一次，点这里把已配置的每一路和 Vmin/Vnom/Vmax 都勾上，下发同一条曲线。"
+        )
+        batch_tip.setWordWrap(True)
+        batch_tip.setStyleSheet("color: #64748b; font-weight: normal;")
+        batch_row.addWidget(self.pushButton_EnableAllDc)
+        batch_row.addWidget(batch_tip, 1)
+        pageLayout.addLayout(batch_row)
+
         # ── 直流电源面板：路数跟首页「直流源数量」走，默认 1～4 ──
         self._static_dc_grid = QtWidgets.QGridLayout()
         self._static_dc_grid.setSpacing(10)
@@ -517,7 +574,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.sync_dc_source_panels()
 
         # ── 蓝电 IV：Vmin/Vnom/Vmax 各一套 Vmp/Imp/Voc/Isc ──
-        self.groupBox_BluesightIV = QtWidgets.QGroupBox("蓝电电压点 IV（对应 Soft Panel 的 Vnom 等曲线）")
+        self.groupBox_BluesightIV = QtWidgets.QGroupBox("蓝电静态 MPPT（Pmpp / Umpp / 填充因子）")
         self.groupBox_BluesightIV.setObjectName("groupBox_BluesightIV")
         self.groupBox_BluesightIV.setStyleSheet(
             "QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; "
@@ -551,18 +608,166 @@ class Ui_Dialog_thaistaticmppttest(object):
                     te.setTabChangesFocus(True)
                 bsLayout.addWidget(te, r, c)
                 setattr(self, te.objectName(), te)
-        bs_tip = QtWidgets.QLabel(
-            "上方直流通道勾选 Vnom/Vmin/Vmax 决定跑哪些点；"
-            "此处 IV 为各点曲线参数（功率段% 会缩放 Imp/Isc）。"
-        )
-        bs_tip.setWordWrap(True)
-        bs_tip.setStyleSheet("color: #64748b; font-weight: normal; font-size: 11px;")
-        bsLayout.addWidget(bs_tip, 4, 0, 1, 5)
+        self._mount_bluesight_static_curve(bsLayout)
         pageLayout.addWidget(self.groupBox_BluesightIV)
 
         pageLayout.addStretch()
 
         self.stackedWidget.addWidget(page)
+
+    def _mount_bluesight_static_curve(self, bsLayout):
+        """Pmpp、填充因子写回现有 Vmp/Imp/Voc/Isc，曲线上标出 MPP。"""
+
+        from components.bluesight_iv_plot import BluesightIvPlot
+        from utils.bluesight_static_curve import endpoints_from_pmpp
+
+        ff_label = QtWidgets.QLabel("填充因子")
+        self.textEdit_BS_FF = QtWidgets.QTextEdit()
+        self.textEdit_BS_FF.setObjectName("textEdit_BS_FF")
+        self.textEdit_BS_FF.setFixedSize(72, 28)
+        self.textEdit_BS_FF.setText("0.80")
+        if hasattr(self.textEdit_BS_FF, "setTabChangesFocus"):
+            self.textEdit_BS_FF.setTabChangesFocus(True)
+        self.comboBox_BS_PreviewBand = QtWidgets.QComboBox()
+        self.comboBox_BS_PreviewBand.setObjectName("comboBox_BS_PreviewBand")
+        self.comboBox_BS_PreviewBand.addItems(["Vnom", "Vmin", "Vmax"])
+        self.comboBox_BS_PreviewPercent = QtWidgets.QComboBox()
+        self.comboBox_BS_PreviewPercent.setObjectName("comboBox_BS_PreviewPercent")
+        self.comboBox_BS_PreviewPercent.addItems(["100", "75", "50", "30", "25", "20", "10", "5"])
+        preview_row = QtWidgets.QHBoxLayout()
+        preview_row.addWidget(ff_label)
+        preview_row.addWidget(self.textEdit_BS_FF)
+        preview_row.addSpacing(12)
+        preview_row.addWidget(QtWidgets.QLabel("预览电压点"))
+        preview_row.addWidget(self.comboBox_BS_PreviewBand)
+        preview_row.addWidget(QtWidgets.QLabel("功率%"))
+        preview_row.addWidget(self.comboBox_BS_PreviewPercent)
+        preview_row.addStretch()
+        bsLayout.addLayout(preview_row, 4, 0, 1, 5)
+
+        pmpp_row = QtWidgets.QHBoxLayout()
+        pmpp_row.addWidget(QtWidgets.QLabel("Pmpp(kW)"))
+        self.textEdit_BS_Pmpp = QtWidgets.QTextEdit()
+        self.textEdit_BS_Pmpp.setObjectName("textEdit_BS_Pmpp")
+        self.textEdit_BS_Pmpp.setFixedSize(80, 28)
+        if hasattr(self.textEdit_BS_Pmpp, "setTabChangesFocus"):
+            self.textEdit_BS_Pmpp.setTabChangesFocus(True)
+        pmpp_row.addWidget(self.textEdit_BS_Pmpp)
+        pmpp_row.addWidget(QtWidgets.QLabel("三个电压点同一功率，5%～100% 都按这个功率缩放"))
+        pmpp_row.addStretch()
+        bsLayout.addLayout(pmpp_row, 5, 0, 1, 5)
+        bsLayout.setColumnStretch(4, 1)
+
+        self._bluesight_iv_plot = BluesightIvPlot(self.groupBox_BluesightIV)
+        bsLayout.addWidget(self._bluesight_iv_plot, 6, 0, 1, 5)
+        bs_tip = QtWidgets.QLabel(
+            "蓝电按这条曲线做静态 MPPT：Vmin、Vnom、Vmax 共用一个 Pmpp，功率段只改百分比。"
+            "画面上的红点是最大功率点。ηMPPT = 逆变器实取的直流能量 / (Pmpp × 时间)，由蓝电计算，不用功率计。"
+        )
+        bs_tip.setWordWrap(True)
+        bs_tip.setStyleSheet("color: #64748b; font-weight: normal; font-size: 11px;")
+        bsLayout.addWidget(bs_tip, 7, 0, 1, 5)
+
+        def _read(name):
+            widget = getattr(self, name, None)
+            if widget is None:
+                return ""
+            return widget.toPlainText().strip()
+
+        def _write(name, text):
+            widget = getattr(self, name, None)
+            if widget is None:
+                return
+            widget.blockSignals(True)
+            widget.setPlainText(text)
+            widget.blockSignals(False)
+
+        self._bs_lock = False
+
+        def _apply_band(band, pmpp_kw, ff, keep_imp=False):
+            try:
+                umpp = float(_read("textEdit_BS_%s_Vmp" % band))
+                ends = endpoints_from_pmpp(umpp, pmpp_kw, ff)
+            except (TypeError, ValueError):
+                return
+            if not keep_imp:
+                _write("textEdit_BS_%s_Imp" % band, "%.8g" % ends["imp"])
+            _write("textEdit_BS_%s_Voc" % band, "%.8g" % ends["voc"])
+            _write("textEdit_BS_%s_Isc" % band, "%.8g" % ends["isc"])
+
+        def _apply_shared_pmpp():
+            if self._bs_lock:
+                return
+            try:
+                pmpp_kw = float(_read("textEdit_BS_Pmpp"))
+                ff = float(_read("textEdit_BS_FF") or "0.8")
+            except (TypeError, ValueError):
+                return
+            self._bs_lock = True
+            try:
+                for band in ("Vnom", "Vmin", "Vmax"):
+                    _apply_band(band, pmpp_kw, ff)
+                _refresh_plot()
+            finally:
+                self._bs_lock = False
+
+        def _sync_pmpp_from_imp(band):
+            if self._bs_lock:
+                return
+            try:
+                umpp = float(_read("textEdit_BS_%s_Vmp" % band))
+                imp = float(_read("textEdit_BS_%s_Imp" % band))
+                ff = float(_read("textEdit_BS_FF") or "0.8")
+                pmpp_kw = umpp * imp / 1000.0
+            except (TypeError, ValueError):
+                _refresh_plot()
+                return
+            self._bs_lock = True
+            try:
+                _write("textEdit_BS_Pmpp", "%.3f" % pmpp_kw)
+                _apply_band(band, pmpp_kw, ff, keep_imp=True)
+                for other in ("Vnom", "Vmin", "Vmax"):
+                    if other != band:
+                        _apply_band(other, pmpp_kw, ff)
+                _refresh_plot()
+            finally:
+                self._bs_lock = False
+
+        def _refresh_plot():
+            band = self.comboBox_BS_PreviewBand.currentText() or "Vnom"
+            try:
+                percent = float(self.comboBox_BS_PreviewPercent.currentText() or "100")
+            except ValueError:
+                percent = 100.0
+            self._bluesight_iv_plot.set_curve(
+                _read("textEdit_BS_%s_Vmp" % band),
+                _read("textEdit_BS_%s_Imp" % band),
+                _read("textEdit_BS_%s_Voc" % band),
+                _read("textEdit_BS_%s_Isc" % band),
+                percent,
+            )
+
+        try:
+            nom_pmpp = float(_read("textEdit_BS_Vnom_Vmp")) * float(_read("textEdit_BS_Vnom_Imp")) / 1000.0
+            _write("textEdit_BS_Pmpp", "%.3f" % nom_pmpp)
+        except (TypeError, ValueError):
+            _write("textEdit_BS_Pmpp", "8.000")
+        for band in ("Vnom", "Vmin", "Vmax"):
+            getattr(self, "textEdit_BS_%s_Vmp" % band).textChanged.connect(
+                lambda _t=None, b=band: _apply_shared_pmpp() if not self._bs_lock else None
+            )
+            getattr(self, "textEdit_BS_%s_Imp" % band).textChanged.connect(
+                lambda _t=None, b=band: _sync_pmpp_from_imp(b)
+            )
+            for suffix in ("Voc", "Isc"):
+                getattr(self, "textEdit_BS_%s_%s" % (band, suffix)).textChanged.connect(
+                    lambda _t=None: _refresh_plot()
+                )
+        self.textEdit_BS_Pmpp.textChanged.connect(lambda _t=None: _apply_shared_pmpp())
+        self.textEdit_BS_FF.textChanged.connect(lambda _t=None: _apply_shared_pmpp())
+        self.comboBox_BS_PreviewBand.currentIndexChanged.connect(lambda _i: _refresh_plot())
+        self.comboBox_BS_PreviewPercent.currentIndexChanged.connect(lambda _i: _refresh_plot())
+        _apply_shared_pmpp()
 
     # ══════════════════════════════════════════════
     # Step 2: 测试功率段
@@ -574,7 +779,13 @@ class Ui_Dialog_thaistaticmppttest(object):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        # ── 测试保存路径 ──
+        from components.bluesight_static_mppt_panel import BluesightStaticMpptPanel
+
+        self.staticMpptPanel = BluesightStaticMpptPanel()
+        self.staticMpptPanel.profile_changed.connect(self._push_static_mppt_panel)
+        layout.addWidget(self.staticMpptPanel, 1)
+
+        # ── 测试保存路径（Soft Panel 仍用；蓝电时隐藏）──
         self.groupBox_5 = QtWidgets.QGroupBox()
         self.groupBox_5.setObjectName("groupBox_5")
         self.groupBox_5.setTitle("测试功率段设置")
@@ -659,8 +870,8 @@ class Ui_Dialog_thaistaticmppttest(object):
         g5Layout.addLayout(pn_row, 6, 0, 1, 4)
 
         layout.addWidget(self.groupBox_5)
-        layout.addStretch()
         self.stackedWidget.addWidget(page)
+        self._push_static_mppt_panel()
 
     # ══════════════════════════════════════════════
     # Step 3: MPPT测试时长
@@ -738,6 +949,8 @@ class Ui_Dialog_thaistaticmppttest(object):
         tip_time = QtWidgets.QLabel(
             "按 EN 50530 静态 MPPT：Vmin、Vnom、Vmax 三个电压，功率 5%、10%、20%、25%、30%、50%、75%、100%。"
             "每个点 15 分钟。总时长 9 小时是整项上限；实际按勾选点数 × 单次时长执行。"
+            "第一步按 Pmpp、Umpp、填充因子生成 IV/PV，红点是最大功率点。"
+            "ηMPPT 由蓝电按曲线计算，不用功率计。动态 MPPT 的第三步是辐照斜坡表。"
         )
         tip_time.setWordWrap(True)
         tip_time.setStyleSheet("color: #64748b; font-weight: normal; font-size: 11px;")
@@ -798,6 +1011,18 @@ class Ui_Dialog_thaistaticmppttest(object):
         layout.addWidget(self.groupBox_11)
         layout.addStretch()
         self.stackedWidget.addWidget(page)
+
+    def _enable_all_dc_sources(self):
+        from utils.dc_channels import channel_numbers
+
+        for n in channel_numbers():
+            box = getattr(self, "checkBox_S1_DC%d" % n, None)
+            if box is not None:
+                box.setChecked(True)
+            for band in ("Vmin", "Vnom", "Vmax"):
+                band_box = getattr(self, "checkBox_S1_DC%d_%s" % (n, band), None)
+                if band_box is not None:
+                    band_box.setChecked(True)
 
     def sync_dc_source_panels(self):
         """按已配置的直流路数补面板。新加的路默认不勾，避免没连上的台子被写进试验。"""
@@ -964,7 +1189,11 @@ class Ui_Dialog_thaistaticmppttest(object):
     def _apply_dc_mode_ui(self, *_args):
         bluesight = self.radio_Mode_Bluesight.isChecked()
         if hasattr(self, "groupBox_BluesightIV"):
-            self.groupBox_BluesightIV.setVisible(bluesight)
+            self.groupBox_BluesightIV.setVisible(False)
+        if hasattr(self, "staticMpptPanel"):
+            self.staticMpptPanel.setVisible(bluesight)
+        if hasattr(self, "groupBox_5"):
+            self.groupBox_5.setVisible(not bluesight)
         from utils.dc_channels import channel_numbers
 
         for n in channel_numbers():

@@ -291,9 +291,6 @@ def test_default_standard_table_runs_to_end(qapp, tab, brand):
     actual = plan["band_duration_01s"] / 10.0
     edges = sum(int(r["repetitions"]) * 2 for r in bundle.enabled_rows_for_active_tab())
     assert actual == pytest.approx(expected, abs=edges * 0.51 + 1)
-    from utils.Open_Save_ThaiDynamicMPPT import apply_send_wt_metadata
-
-    stop = apply_send_wt_metadata(plan)
-    assert stop
-    hh, mm, ss = [int(part) for part in stop.split(":")]
-    assert hh * 3600 + mm * 60 + ss >= int(actual)
+    assert plan["wt_is_checked"] == "0"
+    assert not any(row and row[0] == "Upper_WT_Config" for row in plan["commands"])
+    assert not any(row and str(row[6]).upper() == "ASYNC_START" for row in plan["commands"] if len(row) > 6)

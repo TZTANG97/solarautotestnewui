@@ -51,6 +51,7 @@ APPROVED_APPEND_WRAPPERS = (
     ("thaireactiveQinAppend", "thaireactiveQinSend", "无功注入"),
     ("thaireactiveQaccAppend", "thaireactiveQaccSend", "无功精度"),
     ("thaiactivePAppend", "thaiactivePSend", "有功调度"),
+    ("thaiantibackflowAppend", "thaiantibackflowSend", "防逆流测试"),
     ("thaitestPUAppend", "thaitestPUSend", "Test_PU"),
     ("thaistaticcosPhiAppend", "thaistaticcosPhiSend", "静态Cos(φ)"),
     ("thaidynamiccosPhiAppend", "thaidynamiccosPhiSend", "动态Cos(φ)"),
@@ -70,6 +71,7 @@ APPROVED_APPEND_WRAPPERS = (
     ("thaidynamicmpptAppend", "thaidynamicmpptSend", "动态MPPT"),
     ("thaifixedpfAppend", "thaifixedpfSend", "固定PF=1"),
     ("thaistaticMPPTtestAppend", "thaistaticMPPTtestSend", "静态MPPT测试"),
+    ("thaiconversioneffAppend", "thaiconversioneffSend", "转换效率测试"),
 )
 
 EXCLUDED_APPEND_WRAPPERS = (

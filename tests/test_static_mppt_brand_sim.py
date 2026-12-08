@@ -323,8 +323,9 @@ def test_bluesight_each_voltage_and_power_writes_new_stc(qapp):
     assert plan["point_metas"]
     assert len(plan["point_metas"]) == 24
     assert plan["dwell_01s"] == 9000
-    assert plan["wt_continuous"] is True
-    assert plan["file_names"] == ["StaticMPPT_BR"]
+    assert plan["wt_is_checked"] == "0"
+    assert not any(row and row[0] == "Upper_WT_Config" for row in plan["commands"])
+    assert len(plan["file_names"]) == 24
     assert [m["band"] for m in plan["point_metas"]] == [
         band for band in ("Vmin", "Vnom", "Vmax") for _pct in PN
     ]
@@ -342,12 +343,20 @@ def test_bluesight_each_voltage_and_power_writes_new_stc(qapp):
         _tag, pmpp, umpp, _ff = line.split()
         parsed.append((round(float(pmpp), 5), round(float(umpp), 1)))
     assert parsed[0] == (round(650 * 12.3 / 1000.0, 5), 650.0)
+    powers = {}
+    for band in ("Vmin", "Vnom", "Vmax"):
+        vmp = float(getattr(ui, "textEdit_BS_%s_Vmp" % band).toPlainText())
+        imp = float(getattr(ui, "textEdit_BS_%s_Imp" % band).toPlainText())
+        powers[band] = vmp * imp / 1000.0
+    assert powers["Vmin"] == pytest.approx(powers["Vnom"])
+    assert powers["Vmax"] == pytest.approx(powers["Vnom"])
     expect = []
     for band in ("Vmin", "Vnom", "Vmax"):
         vmp, _voc = BANDS[band]
         for pct in PN:
-            expect.append((round(vmp * 12.3 * pct / 100.0 / 1000.0, 5), vmp))
+            expect.append((round(powers["Vnom"] * pct / 100.0, 5), vmp))
     assert parsed[1:] == expect
+    assert all(float(line.split()[3]) == pytest.approx(0.8) for line in stc)
     assert "111" not in " ".join(stc)
     stop_sec = int(round(24 * plan["dwell_01s"] / 10.0 + 90))
     assert stop_sec == 24 * 900 + 90
@@ -374,15 +383,18 @@ def test_chroma_reselects_curve_at_every_power(qapp):
         if not line.startswith("IVC:VT"):
             continue
         vocs.append(float(line.split(",")[-1]))
-    # 启机是 Vnom，随后 Vmin → Vnom → Vmax，每段 8 个功率
-    assert vocs[0] == pytest.approx(800.0, rel=0.02)
-    assert vocs[1] == pytest.approx(650.0, rel=0.02)
-    assert vocs[9] == pytest.approx(800.0, rel=0.02)
-    assert vocs[17] == pytest.approx(900.0, rel=0.02)
+    # 启机是 Vnom，随后 Vmin → Vnom → Vmax，每段 8 个功率。
+    # Voc/Isc 由填充因子 0.80 从 Vmp/Imp 拆出，三个电压点各不相同。
+    assert vocs[0] == pytest.approx(float(ui.textEdit_BS_Vnom_Voc.toPlainText()))
+    assert vocs[1] == pytest.approx(float(ui.textEdit_BS_Vmin_Voc.toPlainText()))
+    assert vocs[9] == pytest.approx(float(ui.textEdit_BS_Vnom_Voc.toPlainText()))
+    assert vocs[17] == pytest.approx(float(ui.textEdit_BS_Vmax_Voc.toPlainText()))
+    assert vocs[1] < vocs[0] < vocs[17]
+    isc_nom = float(ui.textEdit_BS_Vnom_Isc.toPlainText())
     isc = [item[3] for item in trace]
-    assert isc[0] == pytest.approx(13.5)
-    assert isc[1] == pytest.approx(13.5)
-    assert isc[8] == pytest.approx(13.5 * 0.05)
+    assert isc[0] == pytest.approx(isc_nom)
+    assert isc[1] == pytest.approx(float(ui.textEdit_BS_Vmin_Isc.toPlainText()))
+    assert isc[8] == pytest.approx(float(ui.textEdit_BS_Vmin_Isc.toPlainText()) * 0.05)
 
 
 def test_default_bluesight_screen_can_finish_without_path_boxes(qapp):

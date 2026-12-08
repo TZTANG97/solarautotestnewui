@@ -115,6 +115,7 @@ def test_project_specs_are_stable_and_exclude_ineligible_projects():
         "动态MPPT",
         "固定PF=1",
         "静态MPPT测试",
+        "转换效率测试",
     )
     assert PROJECT_SPECS["固定PF=1"].test_type == "fixed-pf"
     assert PROJECT_SPECS["静态MPPT测试"].test_type == "static-mppt"

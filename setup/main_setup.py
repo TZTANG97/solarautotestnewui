@@ -47,6 +47,7 @@ from dialogs.Dialog_thaantibackflow import Ui_Dialog_thaantibackflow
 from dialogs.Dialog_thaistaticcosPhi import Ui_Dialog_thaistaticcosPhi
 from dialogs.Dialog_thaidynamiccosPhi import Ui_Dialog_thaidynamiccosPhi
 from dialogs.Dialog_thaistaticmppttest import Ui_Dialog_thaistaticmppttest
+from dialogs.Dialog_thaiconversioneff import Ui_Dialog_thaiconversioneff
 from dialogs.Dialog_thaitestPU import Ui_Dialog_thaitestPU
 from dialogs.Dialog_thaifrequencyadaptability import Ui_Dialog_thaifrequencyadaptability
 from dialogs.Dialog_thaivoltageadaptability import Ui_Dialog_thaivoltageadaptability
@@ -604,6 +605,7 @@ class MainSetup(BaseSetup):
             ("cosPhiBrazil", Ui_Dialog_thaicosPhi_Brazil, "dialog_windowcosPhiBrazil", "uiThaiCosPhiBrazil"),
             ("guoqianpin_immun", Ui_Dialog_thaiguoqianpin_immun, "dialog_windowguoqianpin_immun", "uiThaiGuoQianPin_Immun"),
             ("staticmppttest", Ui_Dialog_thaistaticmppttest, "dialog_windowstaticmppttest", "uiThaiStaticMPPTTest"),
+            ("conversioneff", Ui_Dialog_thaiconversioneff, "dialog_windowconversioneff", "uiThaiConversionEff"),
             ("frequencyadaptability", Ui_Dialog_thaifrequencyadaptability, "dialog_windowfrequencyadaptability", "uiThaiFrequencyAdaptability"),
             ("voltageadaptability", Ui_Dialog_thaivoltageadaptability, "dialog_windowvoltageadaptability", "uiThaiVoltageAdaptability"),
             ("rocof", Ui_Dialog_thairocof, "dialog_windowrocof", "uiThaiROCOF"),

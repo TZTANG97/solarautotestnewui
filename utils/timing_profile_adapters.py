@@ -336,6 +336,9 @@ def prepare_plan_context(
     need_analyzer = str(str_add_flag) == "0" or (
         str(str_add_flag) == "1" and str(project_change) == "1"
     )
+    if getattr(ui, "_record_power_analyzer", True) is False:
+        analyzer_enabled = False
+        need_analyzer = False
     if need_analyzer:
         commands.append(
             command_row(

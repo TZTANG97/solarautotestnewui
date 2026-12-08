@@ -66,6 +66,7 @@ class WT3000Controller:
         self.handle = None
         self.connected = False
         self.resource = ''
+        self.idn = ''
         self.last_rate_ms = None
 
     def _candidate_resources(self, tcp_addr):
@@ -157,6 +158,7 @@ class WT3000Controller:
         """电源口会接受 TCP 写入。必须读到横河功率分析仪 IDN 才算连上。"""
         upper = str(idn or "").upper()
         if "WT" in upper or "YOKOGAWA" in upper:
+            self.idn = str(idn or "").strip()
             self.logger.info(f"WT3000 IDN: {idn}")
             print(f"WT3000 IDN: {idn}")
             return True
@@ -419,6 +421,7 @@ class WT3000Controller:
                 self.connected = False
                 self.handle = None
                 self.resource = ""
+                self.idn = ""
                 return None, "0"
         try:
             handle.write(":NUMERIC:FORMAT ASCII")
@@ -441,6 +444,7 @@ class WT3000Controller:
         self.handle = None
         self.connected = False
         self.resource = ''
+        self.idn = ''
         self.last_rate_ms = None
         return None, '0'
 

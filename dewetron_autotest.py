@@ -225,6 +225,11 @@ _PROJECT_SPECS: Tuple[DewetronProjectSpec, ...] = (
         aliases=("staticMPPT", "staticmppttest", "MPPT", "静态MPPT"),
     ),
     DewetronProjectSpec(
+        "转换效率测试",
+        "conversion-efficiency",
+        aliases=("conversioneff", "conversionefficiency", "转换效率"),
+    ),
+    DewetronProjectSpec(
         "谐波电流",
         "harmonic",
         profile=PROFILE_HARMONIC,

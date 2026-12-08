@@ -11,6 +11,61 @@ if ROOT not in sys.path:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def test_broadcast_copies_curve_and_skips_unconnected():
+    pytest.importorskip("PyQt5")
+    from PyQt5.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QWidget
+
+    from components import dc_brand_pages as pages
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+
+    def _panel(pmpp, umpp, ff):
+        combo = QComboBox()
+        combo.addItems(["原始负载", "SAS", "电池模拟器"])
+        combo.setCurrentIndex(1)
+        spins = []
+        for value in (pmpp, umpp, ff):
+            spin = QDoubleSpinBox()
+            spin.setRange(0, 2000)
+            spin.setValue(value)
+            spins.append(spin)
+        return {"combo_mode": combo, "sp_pmpp": spins[0], "sp_umpp": spins[1], "sp_ff": spins[2]}
+
+    host = QWidget()
+    host._dc_brand_refs = {
+        1: {"bs": _panel(8.0, 650.0, 0.8)},
+        2: {"bs": _panel(1.0, 100.0, 0.7)},
+        3: {"bs": _panel(1.0, 100.0, 0.7)},
+    }
+    sent = []
+
+    class _Ctrl:
+        def __init__(self, client):
+            self.client = client
+
+    def _controller(ch):
+        return _Ctrl(object()) if ch == 2 else _Ctrl(None)
+
+    def _writer(client, pmpp, umpp, ff):
+        sent.append((pmpp, umpp, ff))
+        return True, "ok"
+
+    saved = []
+    pages.QtWidgets.QMessageBox.information = lambda *_a, **_k: None
+    lines = pages.broadcast_bluesight_curve(
+        host,
+        1,
+        {"controller": _controller, "save_stc": lambda ch, payload: saved.append((ch, payload))},
+        writer=_writer,
+    )
+    assert host._dc_brand_refs[2]["bs"]["sp_pmpp"].value() == 8.0
+    assert host._dc_brand_refs[2]["bs"]["sp_umpp"].value() == 650.0
+    assert sent == [(8.0, 650.0, 0.8)]
+    assert saved == [(2, {"pmpp": 8.0, "umpp": 650.0, "ff": 0.8})]
+    assert any("DC3 未连接" in line for line in lines)
+
+
 def test_dc2_page_gets_bluesight_ip_panel():
     pytest.importorskip("PyQt5")
     from PyQt5.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget, QStackedWidget

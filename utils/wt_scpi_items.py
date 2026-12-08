@@ -292,6 +292,8 @@ def _is_checked(config: Mapping, key: str) -> bool:
 
 def _style_max_elements(config: Mapping) -> int:
     style = str(config.get("Style") or "")
+    if "5000" in style:
+        return 7
     if "1800" in style or "1806" in style:
         return 6
     return 4

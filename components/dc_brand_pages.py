@@ -165,6 +165,10 @@ def _build_bluesight_panel(channel: int) -> dict:
     btn_send_curve = QPushButton("下发曲线参数（已连接可反复下发）")
     apply_button_style(btn_send_curve, ButtonStyle.INFO)
     sf_lay.addWidget(btn_send_curve, 1, 2, 1, 2)
+    btn_send_all = QPushButton("同一套参数下发到全部已连接蓝电")
+    btn_send_all.setObjectName("pushButton_bluesight_DC%d_send_all" % channel)
+    apply_button_style(btn_send_all, ButtonStyle.PRIMARY)
+    sf_lay.addWidget(btn_send_all, 2, 0, 1, 4)
 
     orig_widget = QWidget()
     orig_widget.setStyleSheet("background: transparent;")
@@ -232,6 +236,7 @@ def _build_bluesight_panel(channel: int) -> dict:
         "sp_umpp": sp_umpp,
         "sp_ff": sp_ff,
         "btn_send_curve": btn_send_curve,
+        "btn_send_all": btn_send_all,
         "combo_outmode": combo_outmode,
         "btn_apply_outmode": btn_apply_outmode,
         "params_stack": params_stack,
@@ -343,6 +348,69 @@ def _build_itech_panel(channel: int) -> dict:
         "btn_off": btn_off,
         "log_edit": log_edit,
     }
+
+
+def broadcast_bluesight_curve(ui, source_channel, hooks, writer=None) -> list:
+    """把当前页的 Pmpp、Umpp、填充因子抄到每一路蓝电，并下发到已连接的台子。
+
+    IP 仍是各路自己的。未连接的只更新页面，不发命令。
+    writer(client, pmpp, umpp, ff) 返回 (ok, msg)，测试可替换。
+    """
+    refs = getattr(ui, "_dc_brand_refs", None) or {}
+    source = (refs.get(int(source_channel)) or {}).get("bs")
+    if not source:
+        QtWidgets.QMessageBox.warning(None, "批量下发", "当前页没有蓝电参数")
+        return []
+    if source["combo_mode"].currentIndex() != 1:
+        QtWidgets.QMessageBox.information(None, "批量下发", "请先把工作模式选成 SAS，再下发同一套曲线。")
+        return []
+    pmpp = float(source["sp_pmpp"].value())
+    umpp = float(source["sp_umpp"].value())
+    ff = float(source["sp_ff"].value())
+    lines = []
+
+    def _default_writer(client, pmpp_kw, umpp_v, fill):
+        from scpi_to_modbustcp import BluesightCurveSTC, BluesightTranslator
+
+        tr = BluesightTranslator(client, device_id=1)
+        mode_ok, mode_msg = tr.translate("SYST:MODE SAS")
+        curve_ok, curve_msg = tr.write_curve_block(
+            stc=BluesightCurveSTC(pmpp_stc_kw=pmpp_kw, umpp_stc_v=umpp_v, fill_factor=fill)
+        )
+        ok = bool(mode_ok and curve_ok)
+        msg = "模式 %s；曲线 %s" % (
+            "OK" if mode_ok else (mode_msg or "FAIL"),
+            "OK" if curve_ok else (curve_msg or "FAIL"),
+        )
+        return ok, msg
+
+    send = writer or _default_writer
+    for ch in sorted(int(k) for k in refs):
+        other = (refs.get(ch) or {}).get("bs")
+        if not other:
+            continue
+        other["combo_mode"].setCurrentIndex(1)
+        other["sp_pmpp"].setValue(pmpp)
+        other["sp_umpp"].setValue(umpp)
+        other["sp_ff"].setValue(ff)
+        ctrl = hooks["controller"](ch) if hooks else None
+        client = getattr(ctrl, "client", None) if ctrl is not None else None
+        if client is None:
+            lines.append("DC%d 未连接，参数已写到页面" % ch)
+            continue
+        try:
+            ok, msg = send(client, pmpp, umpp, ff)
+        except Exception as exc:
+            ok, msg = False, str(exc)
+        if ok:
+            try:
+                hooks["save_stc"](ch, {"pmpp": pmpp, "umpp": umpp, "ff": ff})
+            except Exception:
+                pass
+        lines.append("DC%d %s %s" % (ch, "OK" if ok else "FAIL", msg))
+    text = "\n".join(lines) or "没有其它直流路"
+    QtWidgets.QMessageBox.information(None, "批量下发", text[:1200])
+    return lines
 
 
 def _bind_bluesight(ui, channel, panel, hooks) -> None:
@@ -464,6 +532,9 @@ def _bind_bluesight(ui, channel, panel, hooks) -> None:
     panel["btn_connect"].clicked.connect(_toggle)
     panel["btn_apply_mode"].clicked.connect(_apply_mode)
     panel["btn_send_curve"].clicked.connect(_send_curve)
+    panel["btn_send_all"].clicked.connect(
+        lambda: broadcast_bluesight_curve(ui, channel, hooks)
+    )
     panel["btn_apply_outmode"].clicked.connect(_apply_load)
     panel["btn_on"].clicked.connect(lambda: hooks["open_output"](channel))
     panel["btn_off"].clicked.connect(lambda: hooks["close_output"](channel))

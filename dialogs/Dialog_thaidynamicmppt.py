@@ -56,6 +56,18 @@ class Ui_Dialog_thaidynamicmppt(_BaseTimingProfileDialogUi):
 
         self.stackedWidget.addWidget(page)
 
+    def setupUi(self, dialog):
+        super().setupUi(dialog)
+        self._record_power_analyzer = False
+        if getattr(self, "checkBox_S2", None) is not None:
+            self.checkBox_S2.setChecked(False)
+        if self._step_labels:
+            self._step_labels[1].hide()
+        panel = getattr(self, "en50530Panel", None)
+        hide_name = getattr(panel, "hide_wt_filename", None)
+        if callable(hide_name):
+            hide_name()
+
 
 Ui_Dialog_ThaiDynamicMPPT = Ui_Dialog_thaidynamicmppt
 

@@ -1327,6 +1327,7 @@ dewetron_coordinator = DewetronAutoTestCoordinator()
 _dewetron_active_project = None
 _dewetron_session_failed = False
 wt3000_controller = None
+wt2_controller = None
 ac_controller = None
 dc1_controller = None
 dc2_controller = None
@@ -1351,6 +1352,7 @@ app_ctx.dewetron_controller = dewetron_controller
 app_ctx.dewetron_collector = dewetron_collector
 app_ctx.dewetron_coordinator = dewetron_coordinator
 app_ctx.wt3000_controller = wt3000_controller
+app_ctx.wt2_controller = wt2_controller
 app_ctx.ac_controller = ac_controller
 app_ctx.dc1_controller = dc1_controller
 app_ctx.dc2_controller = dc2_controller
@@ -3191,6 +3193,86 @@ def DisconnectEQUWT3000():
     _set_equ_combo_locked("comboBox_WT3000", False)
     _toggle_connection_button("pushButton_ConnectEQUWT3000", False)
     _save_device_status("WT3000", False)
+
+
+def _wt2_widgets():
+    page = ui.stackedWidget.widget(7)
+    return getattr(page, "_extra_widgets_comboBox_WT3000", {}) or {}
+
+
+def DisconnectEQUWT2():
+    """断开第二台功率计。"""
+    global wt2_controller
+    if wt2_controller is not None:
+        try:
+            wt2_controller.disconnect(_safe_close_handle)
+        except Exception as exc:
+            print(f"[WT2] 断开失败: {exc}")
+    try:
+        app_ctx.wt2_controller = wt2_controller
+    except Exception:
+        pass
+    button = _wt2_widgets().get("pushButton_ConnectEQUWT2")
+    if button is not None:
+        button.setText("连接第二台")
+
+
+def ConnectEQUWT2():
+    """连接第二台功率计。转换效率里它是直流侧，不分主从。"""
+    global wt2_controller
+    button = _wt2_widgets().get("pushButton_ConnectEQUWT2")
+    if button is not None and button.text() == "取消连接":
+        DisconnectEQUWT2()
+        return
+    extras = _wt2_widgets()
+    ip_edit = extras.get("lineEdit_WT2_IP")
+    port_edit = extras.get("lineEdit_WT2_Port")
+    ip_text = ip_edit.text().strip() if ip_edit is not None else ""
+    port_text = port_edit.text().strip() if port_edit is not None else ""
+    if not ip_text:
+        print("[WT2] 未输入 IP")
+        return
+    tcp_addr = f"{ip_text}:{port_text}" if port_text else f"{ip_text}:5025"
+    if wt2_controller is None:
+        wt2_controller = WT3000Controller(logger, _show_connect_message, rm, WT3000_baud_rate)
+
+    def _work():
+        wt2_controller.connect(tcp_addr)
+        return bool(wt2_controller.connected)
+
+    try:
+        ui.textEdit_ReturnMessage.append(f"[WT2] 正在连接 {tcp_addr} …")
+        ok = _run_device_io("ConnectEQUWT2", _work)
+    except Exception as exc:
+        print(f"[WT2] 连接异常: {exc}")
+        return
+    if _device_io_is_busy_result(ok):
+        _log_device_io_busy("WT2")
+        return
+    if not ok:
+        try:
+            ui.textEdit_ReturnMessage.append(f"[WT2] 连接失败 {tcp_addr}")
+        except Exception:
+            pass
+        return
+    try:
+        app_ctx.wt2_controller = wt2_controller
+    except Exception:
+        pass
+    if button is not None:
+        button.setText("取消连接")
+    try:
+        from utils.ui_field_helpers import remember_value
+
+        remember_value("wt2.ip", ip_text)
+        if port_text:
+            remember_value("wt2.port", port_text)
+    except Exception:
+        pass
+    try:
+        ui.textEdit_ReturnMessage.append("[WT2] 已连接。转换效率用它读直流有功。")
+    except Exception:
+        pass
 
 def ShowWT3000Setting():
     global WT3000_setting_window, uiWT3000Setting
@@ -5069,6 +5151,22 @@ def ReConnectEQU():
         uiThaiStaticMPPTTest.comboBox_S1_DC3_PORT.addItems(EQUList)
         uiThaiStaticMPPTTest.comboBox_S1_DC4_PORT.clear()
         uiThaiStaticMPPTTest.comboBox_S1_DC4_PORT.addItems(EQUList)
+    try:
+        _conv_ready = (
+            not isinstance(uiThaiConversionEff, LazyDialog)
+            or uiThaiConversionEff.is_created
+        )
+    except Exception:
+        _conv_ready = False
+    if _conv_ready:
+        uiThaiConversionEff.comboBox_S1_DC1_PORT.clear()
+        uiThaiConversionEff.comboBox_S1_DC1_PORT.addItems(EQUList)
+        uiThaiConversionEff.comboBox_S1_DC2_PORT.clear()
+        uiThaiConversionEff.comboBox_S1_DC2_PORT.addItems(EQUList)
+        uiThaiConversionEff.comboBox_S1_DC3_PORT.clear()
+        uiThaiConversionEff.comboBox_S1_DC3_PORT.addItems(EQUList)
+        uiThaiConversionEff.comboBox_S1_DC4_PORT.clear()
+        uiThaiConversionEff.comboBox_S1_DC4_PORT.addItems(EQUList)
 
 #ramp解析函数
 def RampCommand(strCommand,strRampFirstValue,strRampEndValue,strRampTimes):
@@ -5102,7 +5200,7 @@ def SecondProjectSet():
             '重连','电压闪变', '谐波电流', '固定PF=1', '无功能力范围', '定无功', '无功注入', '无功精度', '有功调度', '防逆流测试', '过载能力测试',
             '直流分量', '静态QU', '动态QU', 'Test_PU', '静态Cos(φ)', '动态Cos(φ)', 'Cos(φ)_Brazil',
             '10min过压保护', '过频降载', '欠频升载', '过欠压_过欠频', '巴西过欠频稳定性',
-            '静态MPPT测试', '频率适应性', '电压适应性', 'ROCOF保护', '快速电压变化', '低电压穿越', '相角突变', '动态MPPT']
+            '静态MPPT测试', '转换效率测试', '频率适应性', '电压适应性', 'ROCOF保护', '快速电压变化', '低电压穿越', '相角突变', '动态MPPT']
     ui.comboBox_PS.addItems(projectSecondList)
 
 def _mark_dewetron_config_dirty(project_name):
@@ -5405,6 +5503,7 @@ def _dewetron_project_ui(project_name):
         '快速电压变化': uiThaiRapidVolt,
         '固定PF=1': uiThaiFixedPF,
         '静态MPPT测试': uiThaiStaticMPPTTest,
+        '转换效率测试': uiThaiConversionEff,
         '低电压穿越': uiThaiLVRT,
         '相角突变': uiThaiPhaseJump,
         '动态MPPT': uiThaiDynamicMPPT,
@@ -5864,6 +5963,8 @@ def _sync_start_end_buttons():
         if 'staticMPPTtest_append_count' not in globals():
             staticMPPTtest_append_count = 0
         count = staticMPPTtest_append_count
+    elif current == '转换效率测试':
+        count = globals().get('conversioneff_append_count', 0)
     elif current == '频率适应性':
         if 'frequencyadaptability_append_count' not in globals():
             frequencyadaptability_append_count = 0
@@ -6036,6 +6137,9 @@ def _reset_current_project_count():
     elif current == '静态MPPT测试':
         staticMPPTtest_append_count = 0
         uiThaiStaticMPPTTest.label_append_count.setText("0")
+    elif current == '转换效率测试':
+        globals()['conversioneff_append_count'] = 0
+        uiThaiConversionEff.label_append_count.setText("0")
     elif current == '频率适应性':
         frequencyadaptability_append_count = 0
         uiThaiFrequencyAdaptability.label_append_count.setText("0")
@@ -6267,6 +6371,10 @@ def chooseDetailDialog():
             uiThaiStaticMPPTTest.label_append_count.setText(str(staticMPPTtest_append_count))
             _sync_start_end_buttons()
             dialog_windowstaticmppttest.show()
+        elif currentSecond == '转换效率测试':
+            uiThaiConversionEff.label_append_count.setText(str(globals().get('conversioneff_append_count', 0)))
+            _sync_start_end_buttons()
+            dialog_windowconversioneff.show()
         elif currentSecond == '频率适应性':
             uiThaiFrequencyAdaptability.label_append_count.setText(str(frequencyadaptability_append_count))
             _sync_start_end_buttons()
@@ -6526,6 +6634,10 @@ def addtestDialog():
             uiThaiStaticMPPTTest.label_append_count.setText(str(staticMPPTtest_append_count))
             _sync_start_end_buttons()
             dialog_windowstaticmppttest.show()
+        elif currentSecond == '转换效率测试':
+            uiThaiConversionEff.label_append_count.setText(str(globals().get('conversioneff_append_count', 0)))
+            _sync_start_end_buttons()
+            dialog_windowconversioneff.show()
         elif currentSecond == '频率适应性':
             uiThaiFrequencyAdaptability.label_append_count.setText(str(frequencyadaptability_append_count))
             _sync_start_end_buttons()
@@ -22430,6 +22542,142 @@ def SaveFileDialogThaiGuoQianPin_Immun():
     }
     Open_Save_ThaiGuoQianPin_Immun.Save_File_ThaiGuoQianPin_Immun(kwargs)
 
+# 转换效率测试
+def thaiconversioneffAppend():
+    global strAddTestFlag, project_change, project_now
+    if 'conversioneff_append_count' not in globals():
+        globals()['conversioneff_append_count'] = 0
+    from utils.append_mode import apply_append_mode, begin_append_attempt, commit_append_if_success
+    count = globals()['conversioneff_append_count']
+    _flag, _chg, mode = apply_append_mode(
+        globals(), project_name='转换效率测试', local_count=count
+    )
+    strAddTestFlag, project_change = _flag, _chg
+    ui.textEdit_ReturnMessage.append(f"[转换效率测试] 第{count + 1}次{mode}模式，开始生成命令...")
+    _prev_setting = begin_append_attempt(globals())
+    snapshot = _snapshot_dewetron_append('转换效率测试')
+    if snapshot is not None:
+        snapshot['previous_setting_flag'] = _prev_setting
+    before_count = count
+    thaiconversioneffSend()
+    if not _normalize_generated_dewetron_rows('转换效率测试', snapshot):
+        globals()['conversioneff_append_count'] = before_count
+        uiThaiConversionEff.label_append_count.setText(str(before_count))
+        _sync_start_end_buttons()
+    else:
+        commit_append_if_success(globals(), '转换效率测试', _prev_setting)
+
+
+def thaiconversioneffSend():
+    global uiThaiConversionEff, dialog_windowconversioneff, strArrayTest
+    global strSettingTestFlag, strArrayTestStep
+    global strAddTestFlag, total_save_file, WT_is_checked, test_program
+    global project_change, wt_config_nums
+    global command_save_file_path
+    global wt_type
+    if 'conversioneff_append_count' not in globals():
+        globals()['conversioneff_append_count'] = 0
+    if 'wt_config_nums' not in globals():
+        wt_config_nums = 0
+
+    if is_bluesight_mode(uiThaiConversionEff):
+        wt_config_dict = {}
+        if strAddTestFlag == "0" or strAddTestFlag == "1":
+            stacked = getattr(uiThaiConversionEff, "_wtStacked", None)
+            if stacked is not None:
+                if uiThaiConversionEff.radioButton_S2_WT3000.isChecked():
+                    wt_config_dict = WT3000E_params_config(_PageWidgetFinder(stacked.widget(0)))
+                elif uiThaiConversionEff.radioButton_S2_WT1800.isChecked():
+                    wt_config_dict = WT1800_params_config(_PageWidgetFinder(stacked.widget(1)))
+                elif uiThaiConversionEff.radioButton_S2_WT1806E.isChecked():
+                    wt_config_dict = WT1806E_params_config(_PageWidgetFinder(stacked.widget(2)))
+                elif uiThaiConversionEff.radioButton_S2_WT5000.isChecked():
+                    wt_config_dict = WT5000_params_config(_PageWidgetFinder(stacked.widget(3)))
+
+        _dc_iv_bridge = make_static_mppt_iv_resolver(
+            get_iv_fn=DCGetIVValueFunction,
+            per_dc_factor=per_dc_factor,
+            command_list_dc=command_list_DC,
+        )
+        from utils.conversion_efficiency import build_conversion_efficiency_plan
+
+        existing = [] if strAddTestFlag == "0" else list(strArrayTest)
+        plan = build_conversion_efficiency_plan(
+            uiThaiConversionEff,
+            wt_config_dict=wt_config_dict,
+            str_add_flag=strAddTestFlag,
+            project_change=project_change,
+            existing_commands=existing,
+            dc_iv_resolver=_dc_iv_bridge,
+            per_dc_factor=per_dc_factor,
+        )
+        if not plan["ok"]:
+            msg = plan.get("error") or "；".join(plan.get("dc_errors") or []) or "转换效率计划失败"
+            QMessageBox.information(None, "错误提示信息", msg, QMessageBox.Ok, QMessageBox.Ok)
+            return
+
+        strArrayTest = plan["commands"]
+        strArrayTestStep = plan["steps"]
+        if plan["wt_is_checked"] == "1":
+            WT_is_checked = "1"
+        if plan.get("wt_type"):
+            wt_type = plan["wt_type"]
+        if strAddTestFlag == "0":
+            test_program = list(plan["test_program"])
+            total_save_file = 0
+        else:
+            test_program.extend(plan["test_program"])
+        if strAddTestFlag == '1' and project_change == '1':
+            wt_config_nums = _bump_wt_config_nums()
+
+        file_names = plan.get("file_names") or []
+        if plan.get("wt_is_checked") == "1" and file_names:
+            file_names = _finalize_recording_file_names(file_names)
+            file_list_text = ",".join(file_names)
+            stop_str = ""
+            if plan.get("wt_continuous"):
+                n_pts = max(1, len(plan.get("point_metas") or file_names))
+                dwell_01s = int(plan.get("dwell_01s") or 0)
+                stop_sec = int(round(n_pts * dwell_01s / 10.0 + 90))
+                if stop_sec < 20:
+                    stop_sec = 20
+                stop_str = _seconds_to_stoptime_str(stop_sec)
+            from utils.wt_recording_mode import patch_last_upper_wt_config
+            patch_last_upper_wt_config(
+                strArrayTest,
+                file_list_text=file_list_text,
+                stop_time=stop_str or None,
+            )
+            wt_rounds = int(plan.get("wt_rounds") or len(file_names) or 0)
+            total_save_file = total_save_file + wt_rounds
+            ui.textEdit_ReturnMessage.append(
+                "[转换效率] %d 个工况，存盘 %s"
+                % (len(plan.get("point_metas") or []), ",".join(file_names))
+            )
+
+        strSettingTestFlag = "1"
+        reset_wt_automation_state()
+        now_time = time.strftime(r"%Y_%m_%d_%H", time.localtime(time.time()))
+        commands_file_name = f'conversioneff_commands{now_time}.csv'
+        directory1 = [f"{command_save_file_path}/command_data/{commands_file_name}"]
+        if directory1[0]:
+            out = open(directory1[0], 'w+', newline='')
+            csv_write = csv.writer(out, dialect="excel")
+            for i in range(len(strArrayTest)):
+                csv_write.writerow(strArrayTest[i])
+            out.close()
+        dialog_windowconversioneff.close()
+        globals()['conversioneff_append_count'] = globals().get('conversioneff_append_count', 0) + 1
+        uiThaiConversionEff.label_append_count.setText(str(globals()['conversioneff_append_count']))
+        _sync_start_end_buttons()
+        ui.textEdit_ReturnMessage.append(
+            f"[转换效率] 追加完成，当前计数: {globals()['conversioneff_append_count']}，开始/结束试验按钮已启用"
+        )
+        return
+
+    QMessageBox.information(None, "错误提示信息", "转换效率目前只走直流源命令，不走 Soft Panel。", QMessageBox.Ok, QMessageBox.Ok)
+
+
 # 静态MPPT测试
 def thaistaticMPPTtestAppend():
     global strAddTestFlag, staticMPPTtest_append_count, project_change, project_now
@@ -23033,6 +23281,18 @@ def OpenFileDialogThaiStaticMPPTTest():
 def SaveFileDialogThaiStaticMPPTTest():
     global dialog_windowstaticmppttest, uiThaiStaticMPPTTest
     Open_Save_ThaiStaticMPPTTest.Save_File_ThaiStaticMPPTTest(dialog_windowstaticmppttest, uiThaiStaticMPPTTest)
+
+
+def OpenFileDialogThaiConversionEff():
+    global dialog_windowconversioneff, uiThaiConversionEff
+    from utils.open_save_conversion_eff import open_conversion_eff_file
+    open_conversion_eff_file(dialog_windowconversioneff, uiThaiConversionEff)
+
+
+def SaveFileDialogThaiConversionEff():
+    global dialog_windowconversioneff, uiThaiConversionEff
+    from utils.open_save_conversion_eff import save_conversion_eff_file
+    save_conversion_eff_file(dialog_windowconversioneff, uiThaiConversionEff)
 
 
 # 频率适应性
@@ -24411,6 +24671,7 @@ def _devices_used_in_command_queue(commands=None):
     known = {"AC", "DC1", "DC2", "DC3", "DC4", "DEWETRON", "WT3000", "DL850"}
     used = set()
     scpi_wt_needed = False
+    pair_wt_needed = False
     for cmd in commands if commands is not None else (strArrayTest or []):
         if not cmd:
             continue
@@ -24430,8 +24691,12 @@ def _devices_used_in_command_queue(commands=None):
                     cfg = {}
             if is_scpi_mode(cfg if isinstance(cfg, dict) else {}):
                 scpi_wt_needed = True
-    if scpi_wt_needed:
+            if isinstance(cfg, dict) and cfg.get("wt_pair"):
+                pair_wt_needed = True
+    if scpi_wt_needed or pair_wt_needed:
         used.add("WT3000")
+    if pair_wt_needed:
+        used.add("WT2")
     return used
 
 
@@ -24449,6 +24714,7 @@ def _check_device_connections():
         "DC4": ("直流电源4", dc4_controller),
         "DEWETRON": ("DEWETRON", dewetron_controller),
         "WT3000": ("功率分析仪(WT3000)", wt3000_controller),
+        "WT2": ("功率分析仪2（直流侧）", wt2_controller),
         "DL850": ("示波器(DL850)", dl850_controller),
     }
     used_devices = _devices_used_in_command_queue(strArrayTest)
@@ -26909,20 +27175,57 @@ def RunProject():
                 _scpi_ready = False
                 if is_scpi_mode(config_dict if isinstance(config_dict, dict) else {}):
                     _append_debug_log("[Upper_WT_Config] acquire_mode=scpi → skip WTViewer auto_config")
-                    if ui is not None:
-                        try:
-                            ui.textEdit_ReturnMessage.append(
-                                "[功率分析仪] SCPI 命令模式：跳过宏/WTViewer，使用 :RATE+NUMERIC"
+                    _pair_cfg = config_dict.get("wt_pair") if isinstance(config_dict, dict) else None
+                    if _pair_cfg:
+                        _ac = globals().get("wt3000_controller")
+                        _dc2 = globals().get("wt2_controller")
+                        _both = (
+                            _ac is not None and getattr(_ac, "connected", False)
+                            and _dc2 is not None and getattr(_dc2, "connected", False)
+                        )
+                        if _both:
+                            setting_status = "1"
+                            messure_status = "1"
+                            first_test = "1"
+                            _scpi_ready = True
+                            if ui is not None:
+                                try:
+                                    ui.textEdit_ReturnMessage.append(
+                                        "[功率分析仪] 两台同时采集，不分主从"
+                                    )
+                                except Exception:
+                                    pass
+                        else:
+                            _append_debug_log(
+                                "[Upper_WT_Config][error] pair meters not both connected"
                             )
-                        except Exception:
-                            pass
+                            if ui is not None:
+                                try:
+                                    ui.textEdit_ReturnMessage.append(
+                                        "[功率分析仪] 转换效率需要两台都连上。"
+                                        "第一台是交流三相，第二台是直流。"
+                                    )
+                                except Exception:
+                                    pass
+                            i += 1
+                            continue
+                    else:
+                        if ui is not None:
+                            try:
+                                ui.textEdit_ReturnMessage.append(
+                                    "[功率分析仪] SCPI 命令模式：跳过宏/WTViewer，使用 :RATE+NUMERIC"
+                                )
+                            except Exception:
+                                pass
                     ok, err = (False, "no session")
-                    if wt_scpi_session is not None:
+                    if not _pair_cfg and wt_scpi_session is not None:
                         wt_scpi_session.clear_stop_request()
                         ok, err = wt_scpi_session.prepare_from_config(
                             config_dict, logger=logger
                         )
-                    if ok:
+                    if _pair_cfg:
+                        pass
+                    elif ok:
                         setting_status = "1"
                         messure_status = "1"
                         first_test = "1"
@@ -29995,6 +30298,7 @@ def messure_testing():
                         "[messure_testing] SCPI release WAIT_END before export"
                     )
 
+                _csv_from = wt_scpi_session
                 if wt_scpi_session is not None:
                     from utils.wt_acquire_mode import scpi_file_slot
 
@@ -30009,18 +30313,38 @@ def messure_testing():
                             f"[messure_testing] SCPI file slot index={_slot_idx} name={_slot_name}"
                         )
                     _wt_measure_started = True
-                    ok = wt_scpi_session.run_measure_blocking(
-                        config_dict if isinstance(config_dict, dict) else {},
-                        file_index=_slot_idx,
-                        stop_event_check=lambda: globals().get("strTestStatusFlag") == "结束",
-                        async_stop_check=lambda: bool(
-                            globals().get("_wt_async_stop_requested")
-                        ),
-                        on_stopped=_release_wait_end_for_export,
-                        logger=logger,
+                    _pair = (
+                        isinstance(config_dict, dict) and bool(config_dict.get("wt_pair"))
                     )
+                    if _pair:
+                        from utils import wt_pair_session
+
+                        _csv_from = wt_pair_session
+                        ok = wt_pair_session.run_pair_blocking(
+                            config_dict,
+                            ac_controller=globals().get("wt3000_controller"),
+                            dc_controller=globals().get("wt2_controller"),
+                            file_index=_slot_idx,
+                            stop_event_check=lambda: globals().get("strTestStatusFlag") == "结束",
+                            async_stop_check=lambda: bool(
+                                globals().get("_wt_async_stop_requested")
+                            ),
+                            on_stopped=_release_wait_end_for_export,
+                            logger=logger,
+                        )
+                    else:
+                        ok = wt_scpi_session.run_measure_blocking(
+                            config_dict if isinstance(config_dict, dict) else {},
+                            file_index=_slot_idx,
+                            stop_event_check=lambda: globals().get("strTestStatusFlag") == "结束",
+                            async_stop_check=lambda: bool(
+                                globals().get("_wt_async_stop_requested")
+                            ),
+                            on_stopped=_release_wait_end_for_export,
+                            logger=logger,
+                        )
                 if ok:
-                    csv_path = wt_scpi_session.last_csv() if wt_scpi_session else ""
+                    csv_path = _csv_from.last_csv() if _csv_from else ""
                     _append_debug_log(f"[messure_testing] SCPI done csv={csv_path}")
                     try:
                         if ui is not None and csv_path:
@@ -30031,8 +30355,8 @@ def messure_testing():
                         pass
                 else:
                     err = (
-                        wt_scpi_session.last_error()
-                        if wt_scpi_session
+                        _csv_from.last_error()
+                        if _csv_from
                         else "SCPI session unavailable"
                     )
                     _append_debug_log(f"[messure_testing][error] SCPI measure failed: {err}")
@@ -32449,6 +32773,8 @@ if __name__ == "__main__":
             uiThaiGuoQianPin_Immun = setup_windows["uiThaiGuoQianPin_Immun"]
             dialog_windowstaticmppttest = setup_windows["dialog_windowstaticmppttest"]
             uiThaiStaticMPPTTest = setup_windows["uiThaiStaticMPPTTest"]
+            dialog_windowconversioneff = setup_windows["dialog_windowconversioneff"]
+            uiThaiConversionEff = setup_windows["uiThaiConversionEff"]
             dialog_windowfrequencyadaptability = setup_windows["dialog_windowfrequencyadaptability"]
             uiThaiFrequencyAdaptability = setup_windows["uiThaiFrequencyAdaptability"]
             dialog_windowvoltageadaptability = setup_windows["dialog_windowvoltageadaptability"]
@@ -32547,6 +32873,14 @@ if __name__ == "__main__":
                 {"title": "IP地址",     "widgets": ["lineEdit_WT3000_IP", "lineEdit_WT3000_Port"]},
                 {"title": "设备连接",   "widgets": "__connect_clean__"},
                 {
+                    "title": "第二台功率计（直流侧，不分主从）",
+                    "widgets": [
+                        "lineEdit_WT2_IP",
+                        "lineEdit_WT2_Port",
+                        "pushButton_ConnectEQUWT2",
+                    ],
+                },
+                {
                     "title": "比例系数下发",
                     "widgets": [
                         "pushButton_wt_scale_apply",
@@ -32563,6 +32897,8 @@ if __name__ == "__main__":
             _wt3000_page = ui.stackedWidget.widget(7)
             _wt3000_tips = QtWidgets.QLabel(
                 "提示: 网口填 IP 后连接；串口则 IP 留空、从下拉框选口。"
+                "第一台接逆变器三相交流。下面第二台单独填 IP，接各路直流。"
+                "这里只负责连上。转换效率的型号由仪器 *IDN? 读出，测量项目在试验第②步勾选。"
                 "连接不会自动改变比。填写 VT/CT 后点蓝色「下发并保存」才会写配置档并下发到仪器；"
                 "通电后可再点「开始试读」核对。"
             )
@@ -32592,6 +32928,20 @@ if __name__ == "__main__":
             _wt3000_port_edit.setObjectName("lineEdit_WT3000_Port")
             _wt3000_port_edit.setPlaceholderText("端口 (5025 或 10001)")
             _wt3000_port_edit.setMinimumWidth(100)
+
+            _wt2_ip_edit = QtWidgets.QLineEdit()
+            _wt2_ip_edit.setObjectName("lineEdit_WT2_IP")
+            _wt2_ip_edit.setPlaceholderText("第二台 IP")
+            _wt2_ip_edit.setMinimumWidth(160)
+            _wt2_port_edit = QtWidgets.QLineEdit()
+            _wt2_port_edit.setObjectName("lineEdit_WT2_Port")
+            _wt2_port_edit.setPlaceholderText("5025")
+            _wt2_port_edit.setText("5025")
+            _wt2_port_edit.setMinimumWidth(100)
+            _wt2_btn = QtWidgets.QPushButton("连接第二台")
+            _wt2_btn.setObjectName("pushButton_ConnectEQUWT2")
+            _wt2_btn.setMinimumWidth(120)
+            _wt2_btn.clicked.connect(ConnectEQUWT2)
 
             # WT3000 切换闪变页面按钮
             _flicker_btn = QtWidgets.QPushButton("切换闪变页面")
@@ -32645,6 +32995,9 @@ if __name__ == "__main__":
                      "comboBox_BaudRate": _baud_combo,
                      "lineEdit_WT3000_IP": _wt3000_ip_edit,
                      "lineEdit_WT3000_Port": _wt3000_port_edit,
+                     "lineEdit_WT2_IP": _wt2_ip_edit,
+                     "lineEdit_WT2_Port": _wt2_port_edit,
+                     "pushButton_ConnectEQUWT2": _wt2_btn,
                      "widget_wt_scale": _wt_scale_panel,
                      "pushButton_wt_scale_apply": getattr(ui, "pushButton_wt_scale_apply", None),
                      "pushButton_wt_scale_probe": getattr(ui, "pushButton_wt_scale_probe", None),
@@ -33814,6 +34167,7 @@ if __name__ == "__main__":
                 '过欠压_过欠频': (dialog_windowguoqianya_pin, uiThaiGuoQianYa_Pin),
                 '巴西过欠频稳定性': (dialog_windowguoqianpin_immun, uiThaiGuoQianPin_Immun),
                 '静态MPPT测试': (dialog_windowstaticmppttest, uiThaiStaticMPPTTest),
+                '转换效率测试': (dialog_windowconversioneff, uiThaiConversionEff),
                 '频率适应性': (dialog_windowfrequencyadaptability, uiThaiFrequencyAdaptability),
                 '电压适应性': (dialog_windowvoltageadaptability, uiThaiVoltageAdaptability),
                 'ROCOF保护': (dialog_windowrocof, uiThaiROCOF),
@@ -33883,17 +34237,18 @@ if __name__ == "__main__":
                     _scroll.setWidget(_container)
 
             def _refresh_static_mppt_ports_if_ready():
-                if isinstance(uiThaiStaticMPPTTest, _LazyDialog) and not uiThaiStaticMPPTTest.is_created:
-                    return
                 _connected = globals().get('_connected_equ_resources', set())
                 _resources = globals().get('EQUList', [])
-                for _cname in ["comboBox_S1_DC1_PORT", "comboBox_S1_DC2_PORT",
-                               "comboBox_S1_DC3_PORT", "comboBox_S1_DC4_PORT"]:
-                    _combo = getattr(uiThaiStaticMPPTTest, _cname, None)
-                    if _combo is not None:
-                        _refresh_combo_box_with_states(_combo, _resources, _connected)
-                        if _combo.count() > 0:
-                            _combo.setCurrentIndex(0)
+                for _ui in (uiThaiStaticMPPTTest, uiThaiConversionEff):
+                    if isinstance(_ui, _LazyDialog) and not _ui.is_created:
+                        continue
+                    for _cname in ["comboBox_S1_DC1_PORT", "comboBox_S1_DC2_PORT",
+                                   "comboBox_S1_DC3_PORT", "comboBox_S1_DC4_PORT"]:
+                        _combo = getattr(_ui, _cname, None)
+                        if _combo is not None:
+                            _refresh_combo_box_with_states(_combo, _resources, _connected)
+                            if _combo.count() > 0:
+                                _combo.setCurrentIndex(0)
 
             # 仅为每个试验建占位滚动页（不实例化 LazyDialog）
             _setting_pages = {}
@@ -33957,7 +34312,7 @@ if __name__ == "__main__":
                     _embed_auto_test_into_scroll(_scroll, real_dlg, real_ui)
                 _register_dewetron_section_for_project(test_name)
                 _bind_shared_dewetron_actions()
-                if test_name == '静态MPPT测试':
+                if test_name in ('静态MPPT测试', '转换效率测试'):
                     _refresh_static_mppt_ports_if_ready()
                 # 本试验参数本地恢复（与 AC/DC 设备页隔离）
                 try:
@@ -34153,6 +34508,7 @@ if __name__ == "__main__":
                 # 过载与效率
                 ('过载与效率', '过载能力测试', '过载能力测试'),
                 ('过载与效率', '静态MPPT测试', '静态MPPT测试'),
+                ('过载与效率', '转换效率测试', '转换效率测试'),
                 ('过载与效率', '动态MPPT', '动态MPPT'),
             ]
             for _cat, _item_text, _setting_key in _auto_sidebar_items:
@@ -35086,6 +35442,20 @@ if __name__ == "__main__":
             # 静态MPPT测试的配置档读取写入
             _safe_click(uiThaiStaticMPPTTest, "pushButton_ReadSettingFile", OpenFileDialogThaiStaticMPPTTest)
             _safe_click(uiThaiStaticMPPTTest, "pushButton_SaveSettingFile", SaveFileDialogThaiStaticMPPTTest)
+
+            # 转换效率测试
+            _when_ui_ready(uiThaiConversionEff, lambda u: u.pushButton_Send.clicked.connect(thaiconversioneffSend))
+            _safe_click(uiThaiConversionEff, "pushButton_TestAppend", thaiconversioneffAppend)
+
+            def reset_conversioneff_count():
+                globals()['conversioneff_append_count'] = 0
+                uiThaiConversionEff.label_append_count.setText("0")
+                _reset_dewetron_append_fingerprint('转换效率测试')
+                _sync_start_end_buttons()
+                ui.textEdit_ReturnMessage.append("[转换效率测试] 计数器已重置为0")
+            _safe_click(uiThaiConversionEff, "pushButton_ResetCount", reset_conversioneff_count)
+            _safe_click(uiThaiConversionEff, "pushButton_ReadSettingFile", OpenFileDialogThaiConversionEff)
+            _safe_click(uiThaiConversionEff, "pushButton_SaveSettingFile", SaveFileDialogThaiConversionEff)
 
             # 频率适应性
             _when_ui_ready(uiThaiFrequencyAdaptability, lambda u: u.pushButton_Send.clicked.connect(thaifrequencyadaptabilitySend))

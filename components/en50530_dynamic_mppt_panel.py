@@ -115,10 +115,12 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
 
         self.textEdit_S3_wt_filename = QtWidgets.QLineEdit("DynamicMPPT_BR")
         self.textEdit_S3_wt_filename.setObjectName("textEdit_S3_wt_filename")
-        fn_row = QtWidgets.QHBoxLayout()
+        self._wt_filename_row = QtWidgets.QWidget()
+        fn_row = QtWidgets.QHBoxLayout(self._wt_filename_row)
+        fn_row.setContentsMargins(0, 0, 0, 0)
         fn_row.addWidget(QtWidgets.QLabel("WT 连续录文件名"))
         fn_row.addWidget(self.textEdit_S3_wt_filename, 1)
-        root.addLayout(fn_row)
+        root.addWidget(self._wt_filename_row)
 
         self.label_total_duration = QtWidgets.QLabel("")
         self.label_total_duration.setObjectName("label_EN50530_total_duration")
@@ -134,6 +136,11 @@ class En50530DynamicMpptPanel(QtWidgets.QWidget):
         self.comboBox_S3_ff.currentIndexChanged.connect(lambda _i: self._emit_changed())
         self.textEdit_S3_wt_filename.textChanged.connect(lambda _t=None: self._emit_changed())
         self._refresh_total_duration()
+
+    def hide_wt_filename(self) -> None:
+        row = getattr(self, "_wt_filename_row", None)
+        if row is not None:
+            row.hide()
 
     def _emit_changed(self) -> None:
         if not self._loading:
