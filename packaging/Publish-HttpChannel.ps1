@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Prepare (and optionally upload) an HTTP update channel for Aliyun OSS / ECS nginx.
@@ -36,7 +36,9 @@ param(
     [string]$OssUtil = "",
     [switch]$UseEmkuOss,
     [string]$EmkuEnvFile = "",
-    [string]$EmkuPython = "E:\EMKU\backend_fastapi\.venv\Scripts\python.exe"
+    [string]$EmkuPython = "E:\EMKU\backend_fastapi\.venv\Scripts\python.exe",
+    [string]$ReleaseNotes = "",
+    [string]$ReleaseNotesFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -104,6 +106,16 @@ if ($StageRoot -and (Test-Path $StageRoot)) {
     Write-Host "[WARN] No StageRoot and no files-latest.json; clients will full-zip update only" -ForegroundColor Yellow
 }
 
+if (-not $ReleaseNotes.Trim() -and $ReleaseNotesFile) {
+    if (-not (Test-Path -LiteralPath $ReleaseNotesFile)) {
+        throw ("版本说明文件不存在: " + $ReleaseNotesFile)
+    }
+    $ReleaseNotes = [IO.File]::ReadAllText($ReleaseNotesFile, (New-Object System.Text.UTF8Encoding $false)).Trim()
+}
+if (-not $ReleaseNotes.Trim()) {
+    throw "发版必须写版本说明（-ReleaseNotes 或 -ReleaseNotesFile）。IOT 软件升级管理用这段文字当版本信息。"
+}
+
 $filesLatestName = "files-latest.json"
 $filesUrl = $HttpBaseUrl + "/" + $filesLatestName
 $blobsBaseUrl = $HttpBaseUrl + "/blobs"
@@ -121,6 +133,7 @@ $manifest = [ordered]@{
     channel         = "http"
     update_mode     = $(if ($hasFiles) { "incremental" } else { "zip" })
 }
+if ($ReleaseNotes) { $manifest["notes"] = $ReleaseNotes }
 if ($hasFiles) {
     $manifest["files_name"] = $filesLatestName
     $manifest["files_url"] = $filesUrl

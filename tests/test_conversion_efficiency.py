@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 import pytest
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from dialogs.Dialog_thaiconversioneff import Ui_Dialog_thaiconversioneff
 from utils.conversion_efficiency import (
@@ -19,6 +19,127 @@ def qapp():
     return app
 
 
+def test_meter_page_shows_wiring_rate_and_item_count(qapp):
+    """接线方式、更新率、项目数和别的试验在同一页，不能被藏成空白。"""
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    dialog.resize(1400, 900)
+    ui._switch_step(1)
+    dialog.show()
+    qapp.processEvents()
+    group = dialog.findChild(QtWidgets.QGroupBox, "groupBox_AnalyzerWT")
+    assert group is not None and group.isHidden() is False
+    page = ui._wtStacked.widget(0)
+    for name in (
+        "groupBox_3",
+        "comboBox_ReplaceRate",
+        "comboBox_ProjectNum",
+        "checkBox_SetElement1",
+        "checkBox_SetP",
+    ):
+        widget = page.findChild(QtWidgets.QWidget, name)
+        assert widget is not None and widget.isHidden() is False
+    save_groups = [
+        group for group in page.findChildren(QtWidgets.QGroupBox) if group.title() == "保存设置"
+    ]
+    assert save_groups and all(group.isHidden() for group in save_groups)
+    stop = page.findChild(QtWidgets.QTextEdit, "textEdit_StopTime")
+    path = page.findChild(QtWidgets.QTextEdit, "textEdit_SavePath")
+    names = page.findChild(QtWidgets.QTextEdit, "textEdit_FileNameList")
+    assert stop is not None and path is not None and names is not None
+    assert stop.isVisible() is False
+    assert path.isVisible() is False
+    assert names.isVisible() is False
+    side = page.findChild(QtWidgets.QComboBox, "comboBox_ConvM1_Side1")
+    assert side is not None and side.isHidden() is False
+    assert ui.checkBox_ConvM1_Ac1.isHidden()
+    side.setCurrentText("交流")
+    qapp.processEvents()
+    assert ui.checkBox_ConvM1_Ac1.isChecked()
+    assert page.findChild(QtWidgets.QCheckBox, "checkBox_SetElement1").isChecked()
+    assert page.findChild(QtWidgets.QCheckBox, "checkBox_SetP").isChecked()
+    tabs = dialog.findChild(QtWidgets.QTabWidget, "tabWidget_ConvMeters")
+    tabs.setCurrentIndex(1)
+    qapp.processEvents()
+    other = ui._convDcStack.widget(0)
+    for name in ("groupBox_3", "comboBox_ReplaceRate", "comboBox_ProjectNum"):
+        widget = other.findChild(QtWidgets.QWidget, name)
+        assert widget is not None and widget.isHidden() is False
+    dialog.close()
+
+
+def test_meter_channel_count_follows_the_model(qapp):
+    """WT3000 是 4 路。WT1806E 是 6 路，WT5000 是 7 路，接线方式也要列到对应元件。"""
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    dialog.resize(1400, 900)
+    ui._switch_step(1)
+    dialog.show()
+    qapp.processEvents()
+
+    def visible_elements(page):
+        found = []
+        for number in range(1, 8):
+            element = page.findChild(QtWidgets.QCheckBox, "checkBox_SetElement%d" % number)
+            if element is not None and element.isHidden() is False:
+                found.append(number)
+        return found
+
+    assert visible_elements(ui._wtStacked.widget(0)) == [1, 2, 3, 4]
+    ui.radioButton_S2_WT1806E.setChecked(True)
+    qapp.processEvents()
+    page = ui._wtStacked.currentWidget()
+    assert visible_elements(page) == [1, 2, 3, 4, 5, 6]
+    side6 = page.findChild(QtWidgets.QComboBox, "comboBox_ConvM1_Side6")
+    assert side6 is not None and side6.isHidden() is False
+    ui.radioButton_S2_WT5000.setChecked(True)
+    qapp.processEvents()
+    page = ui._wtStacked.currentWidget()
+    assert visible_elements(page) == [1, 2, 3, 4, 5, 6, 7]
+    wiring = page.findChild(QtWidgets.QComboBox, "comboBox_SigmA2")
+    assert [wiring.itemText(i) for i in range(wiring.count())] == [
+        "Element1",
+        "Element2",
+        "Element3",
+        "Element4",
+        "Element5",
+        "Element6",
+        "Element7",
+    ]
+    dialog.close()
+
+
+def test_meter_pages_can_be_checked_before_reading_the_model(qapp):
+    """两台都直接用别的试验那套勾选。没读型号时，按当前勾着的型号取测量项。"""
+    from utils.wt_pair_efficiency import pair_spec_from_ui
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    ui.checkBox_ConvM1_Ac1.setChecked(True)
+    ui.checkBox_ConvM1_Dc2.setChecked(True)
+    ac_page = ui._wtStacked.widget(0)
+    for name in ("checkBox_SetP", "checkBox_SetElement1", "checkBox_SetElement2"):
+        ac_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+    ui.radioButton_ConvMeter2_WT1806E.setChecked(True)
+    dc_page = ui._convDcStack.widget(2)
+    dc_page.findChild(QtWidgets.QCheckBox, "checkBox_SetP").setChecked(True)
+    dc_page.findChild(QtWidgets.QCheckBox, "checkBox_SetElement1").setChecked(True)
+    ui.checkBox_ConvM2_Dc1.setChecked(True)
+    spec = pair_spec_from_ui(ui)
+    meters = {meter["slot"]: meter for meter in spec["meters"]}
+    assert meters["wt1"]["model"] == "WT3000"
+    assert meters["wt1"]["ac_elements"] == [1]
+    assert meters["wt1"]["dc_elements"] == [2]
+    assert meters["wt1"]["items"]
+    assert meters["wt2"]["model"] == "WT1806E"
+    assert meters["wt2"]["dc_elements"] == [1]
+    assert meters["wt2"]["items"]
+    dialog.close()
+
+
 def test_power_points_are_the_eight_sop_levels():
     assert set(POWER_PERCENTS) == {5.0, 10.0, 20.0, 25.0, 30.0, 50.0, 75.0, 100.0}
     assert SOP_POWER_ORDER == (5.0, 10.0, 20.0, 25.0, 30.0, 50.0, 75.0, 100.0)
@@ -29,6 +150,11 @@ def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
     ui = Ui_Dialog_thaiconversioneff()
     ui.setupUi(dialog)
     assert dialog.windowTitle() == "转换效率测试"
+    assert ui._step_labels[2].text() == "③ 直流电压和功率"
+    assert ui.staticMpptPanel.label_eta.isHidden()
+    assert ui.staticMpptPanel._plot_box.isHidden()
+    assert ui._step_labels[3].isHidden()
+    assert ui._step_labels[4].text() == "④ 关机"
     assert ui.textEdit_S3_PER_M.toPlainText() == "3"
     assert ui.textEdit_S3_TOTAL_H.toPlainText() == "2"
     assert ui._record_power_analyzer is True
@@ -36,8 +162,30 @@ def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
     assert ui.comboBox_ConvDcModel.currentText() == ""
     assert "未读取" in ui.label_ConvAcModel.text()
     assert "未读取" in ui.label_ConvDcModel.text()
-    assert ui._wtStacked.isHidden()
-    assert ui._convDcStack.isHidden()
+    assert ui.checkBox_ConvM1_Ac1.isChecked() is False
+    assert ui.checkBox_ConvM2_Dc1.isChecked() is False
+    assert ui.checkBox_ConvM1_Ac4.isChecked() is False
+    assert ui.textEdit_ConvFileName.toPlainText() == "ConvEff_BR"
+    assert ui.textEdit_ConvSavePath.toPlainText().strip()
+    assert ui.textEdit_ConvSavePath.isHidden() is False
+    assert ui.textEdit_ConvFileName.isHidden() is False
+    assert ui.label_ConvAcModel.isHidden()
+    power = ui.staticMpptPanel.tableWidget_StaticPower
+    assert power.item(0, 2).flags() & QtCore.Qt.ItemIsEditable
+    assert power.item(0, 3).flags() & QtCore.Qt.ItemIsEditable
+    assert not (power.item(0, 1).flags() & QtCore.Qt.ItemIsEditable)
+    power.item(0, 3).setText("1")
+    assert ui.staticMpptPanel.point_minutes(100) == 1
+    ui.textEdit_S3_PER_M.setPlainText("10")
+    assert ui.staticMpptPanel.point_minutes(100) == 10
+    assert ui.staticMpptPanel.point_minutes(5) == 10
+    ui.textEdit_S3_PER_M.setPlainText("3")
+    browse = dialog.findChild(QtWidgets.QPushButton, "pushButton_ConvBrowseSave")
+    assert browse is not None and "选取" in browse.text()
+    assert not ui._wtStacked.isHidden()
+    assert not ui._convDcStack.isHidden()
+    assert ui.radioButton_S2_WT3000.isChecked()
+    assert ui.radioButton_ConvMeter2_WT3000.isChecked()
     assert dialog.findChild(QtWidgets.QPushButton, "pushButton_ConvReadModels") is not None
     assert ui.checkBox_S1_DC1.isChecked()
     assert not ui.checkBox_S1_DC2.isChecked()
@@ -47,7 +195,9 @@ def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
     assert not ui._step_labels[1].isHidden()
     rates = dialog.findChildren(QtWidgets.QComboBox, "comboBox_ReplaceRate")
     assert rates
-    assert all(box.currentText() == "200ms" for box in rates)
+    assert all(box.findText("200ms") < 0 for box in rates)
+    assert all(box.currentIndex() == 0 for box in rates)
+    assert ui.checkBox_ConvAutoRange.isChecked() is False
     dialog.close()
 
 
@@ -67,7 +217,7 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
     )
     plan = build_conversion_efficiency_plan(
         ui,
-        wt_config_dict={"checkBox_SetEta1": "1", "comboBox_ReplaceRate": "200ms"},
+        wt_config_dict={"checkBox_SetEta1": "1"},
         str_add_flag="0",
         project_change="0",
         dc_iv_resolver=resolver,
@@ -85,6 +235,16 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         band for band in ("Vmin", "Vnom", "Vmax") for _pct in range(8)
     ]
     assert all(str(m["file"]).startswith("ConvEff_") for m in plan["point_metas"])
+    from utils.conversion_efficiency import stop_time_for_measure
+
+    stops = [
+        row[4].get("textEdit_StopTime")
+        for row in plan["commands"]
+        if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict)
+    ]
+    assert stops
+    assert stops[-1] == stop_time_for_measure(plan["measure_01s_total"])
+    assert stops[-1] != "00:05:00"
     dc = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
     stc = [cmd for cmd in dc if cmd.startswith("BLUESIGHT:STC")]
     assert len(stc) == 25
@@ -101,6 +261,17 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         if row and row[0] == "AC" and row[1] == "query" and row[9] == 3 * 600
     ]
     assert len(dwells) == 24
+    ui.staticMpptPanel.tableWidget_StaticPower.item(0, 3).setText("1")
+    edited = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Bluesight"},
+    )
+    assert edited["ok"], edited.get("error")
+    assert edited["measure_01s_total"] == 21 * 3 * 600 + 3 * 1 * 600
     dialog.close()
 
 
@@ -144,8 +315,42 @@ def test_setting_file_keeps_curve_and_rejects_static_mppt(qapp, tmp_path):
     assert other.textEdit_S3_PER_M.toPlainText() == "3"
     assert other.comboBox_ConvAcModel.currentText() == ""
     assert other.spinBox_ConvDcElements.value() == 0
-    rates = again.findChildren(QtWidgets.QComboBox, "comboBox_ReplaceRate")
-    assert rates and all(box.currentText() == "200ms" for box in rates)
+    ui.checkBox_ConvM1_Dc2.setChecked(True)
+    ui.textEdit_ConvFileName.setPlainText("MyEff")
+    ui.textEdit_ConvSavePath.setPlainText(r"D:\EnergyTest\conv")
+    ui.checkBox_ConvAutoRange.setChecked(True)
+    ui._wtStacked.widget(0).findChild(
+        QtWidgets.QComboBox, "comboBox_ReplaceRate"
+    ).setCurrentText("100ms")
+    ui._convDcStack.widget(2).findChild(
+        QtWidgets.QComboBox, "comboBox_ReplaceRate"
+    ).setCurrentText("1s")
+    write_conversion_eff_csv(str(path), ui)
+    assert read_conversion_eff_csv(str(path), other) == ""
+    assert other.checkBox_ConvAutoRange.isChecked() is True
+    assert other.checkBox_ConvM1_Dc2.isChecked() is True
+    assert other.textEdit_ConvFileName.toPlainText() == "MyEff"
+    assert other.textEdit_ConvSavePath.toPlainText() == r"D:\EnergyTest\conv"
+    assert other._wtStacked.widget(0).findChild(
+        QtWidgets.QComboBox, "comboBox_ReplaceRate"
+    ).currentText() == "100ms"
+    assert other._convDcStack.widget(2).findChild(
+        QtWidgets.QComboBox, "comboBox_ReplaceRate"
+    ).currentText() == "1s"
+    ui._wtStacked.widget(0).findChild(QtWidgets.QCheckBox, "checkBox_SetP").setChecked(True)
+    ui._wtStacked.widget(0).findChild(QtWidgets.QCheckBox, "checkBox_SetElement1").setChecked(True)
+    ui._wtStacked.widget(0).findChild(QtWidgets.QCheckBox, "checkBox_SetSigma").setChecked(True)
+    ui._convDcStack.widget(2).findChild(QtWidgets.QCheckBox, "checkBox_SetElement6").setChecked(True)
+    write_conversion_eff_csv(str(path), ui)
+    assert read_conversion_eff_csv(str(path), other) == ""
+    restored_ac = other._wtStacked.widget(0)
+    restored_dc = other._convDcStack.widget(2)
+    assert restored_ac.findChild(QtWidgets.QCheckBox, "checkBox_SetP").isChecked()
+    assert restored_ac.findChild(QtWidgets.QCheckBox, "checkBox_SetElement1").isChecked()
+    assert restored_ac.findChild(QtWidgets.QCheckBox, "checkBox_SetSigma").isChecked()
+    assert restored_ac.findChild(QtWidgets.QCheckBox, "checkBox_SetElement2").isChecked() is True
+    assert restored_dc.findChild(QtWidgets.QCheckBox, "checkBox_SetElement6").isChecked()
+    assert restored_dc.findChild(QtWidgets.QCheckBox, "checkBox_SetP").isChecked() is False
     text = path.read_text(encoding="utf-8-sig")
     assert "ThaiConversionEff" in text
     assert "conversion-efficiency" in text
@@ -161,7 +366,7 @@ def test_setting_file_keeps_curve_and_rejects_static_mppt(qapp, tmp_path):
 def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     """多路直流只填一张蓝电电压点。勾上的每一路收到同一条 STC。
 
-    功率计只生成一份配置：两台有功、更新率 200 ms、连续录 ConvEff_BR。
+    功率计只生成一份配置：两台有功按勾选来，更新率按各台下拉框，连续录 ConvEff_BR。
     """
     from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
     from utils.guochan_sim_matrix import DC_MODE_PREAMBLE, bluesight_stc_from_iv
@@ -192,6 +397,10 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     )
     ui._apply_meter_idn("ac", "YOKOGAWA,WT3000,1,1.0")
     ui._apply_meter_idn("dc", "YOKOGAWA,WT1806E,1,1.0")
+    for number in (1, 2, 3):
+        getattr(ui, "checkBox_ConvM1_Dc%d" % number).setChecked(True)
+    for number in range(1, 7):
+        getattr(ui, "checkBox_ConvM2_Ac%d" % number).setChecked(True)
     ac_page = ui._wtStacked.widget(0)
     dc_page = ui._convDcStack.widget(2)
     for name in ("checkBox_SetP", "checkBox_SetElement1", "checkBox_SetElement2", "checkBox_SetElement3"):
@@ -199,6 +408,9 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     for name in ["checkBox_SetP"] + ["checkBox_SetElement%d" % i for i in range(1, 7)]:
         dc_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
     page = _PageWidgetFinder(ac_page)
+    ac_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
+    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("1s")
+    ui.checkBox_ConvAutoRange.setChecked(True)
     wt_config = WT3000E_params_config(page)
     plan = build_conversion_efficiency_plan(
         ui,
@@ -231,19 +443,35 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
         if row and len(row) > 6 and str(row[6]).strip().upper() == "ASYNC_START"
     )
     assert str(plan["commands"][async_at - 1][2]).startswith("BLUESIGHT:STC")
+    assert plan["commands"][async_at + 1][0] == "AC"
+    first_point_stc = [
+        index for index, row in enumerate(plan["commands"])
+        if row and str(row[0]).startswith("DC") and str(row[2]).startswith("BLUESIGHT:STC") and index < async_at
+    ]
+    assert len(first_point_stc) >= 6
     assert plan["file_names"] == ["ConvEff_BR"]
     assert plan["wt_continuous"] is True
     assert [m["pn_pct"] for m in plan["point_metas"]] == list(SOP_POWER_ORDER)
     configs = [row[4] for row in plan["commands"] if row and row[0] == "Upper_WT_Config"]
     assert len(configs) == 1
     pair = configs[0]["wt_pair"]
-    assert pair["ac"]["elements"] == 3
-    assert pair["ac"]["items"] == ["P,1,TOTAL", "P,2,TOTAL", "P,3,TOTAL"]
-    assert pair["rate"] == "200ms"
-    assert pair["dc"]["elements"] == 6
-    assert pair["dc"]["items"] == ["P,%d" % i for i in range(1, 7)]
+    meters = {meter["slot"]: meter for meter in pair["meters"]}
+    assert meters["wt2"]["ac_elements"] == [1, 2, 3, 4, 5, 6]
+    assert meters["wt2"]["items"] == ["P,%d" % i for i in range(1, 7)]
+    assert meters["wt2"]["rate"] == "1s"
+    assert meters["wt1"]["dc_elements"] == [1, 2, 3]
+    assert meters["wt1"]["rate"] == "100ms"
+    assert meters["wt1"]["items"] == ["P,1,TOTAL", "P,2,TOTAL", "P,3,TOTAL"]
+    assert pair["auto_range"] is True
+    assert "rate" not in pair
+    assert configs[0]["textEdit_FileNameList"] == "ConvEff_BR"
+    from utils.conversion_efficiency import stop_time_for_measure
+
+    assert configs[0]["textEdit_StopTime"] == stop_time_for_measure(plan["measure_01s_total"])
+    assert configs[0]["textEdit_StopTime"] != "00:05:00"
+    assert configs[0]["textEdit_SavePath"]
     assert configs[0]["wt_acquire_mode"] == "scpi"
-    assert page.comboBox_ReplaceRate.currentText() == "200ms"
+    assert page.comboBox_ReplaceRate.currentText() == "100ms"
 
     full = bluesight_stc_from_iv("600", "10", "750", "12", "100", ff="0.80")
     light = bluesight_stc_from_iv("600", "10", "750", "12", "5", ff="0.80")
@@ -261,9 +489,10 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     dc1, dc2, dc3 = stc_of("DC1"), stc_of("DC2"), stc_of("DC3")
     assert dc1 == dc2 == dc3
     assert len(dc1) == 9
-    assert dc1[0] == full_cmd
-    assert light_cmd in dc1
-    assert dc1.count(full_cmd) == 2
+    assert dc1[0] == light_cmd
+    assert full_cmd in dc1
+    assert dc1.count(light_cmd) == 2
+    assert dc1.count(full_cmd) == 1
     for device, cmds in (("DC1", dc1), ("DC2", dc2), ("DC3", dc3)):
         ok, msg = validate_dc_cmds_for_brand("Bluesight", [
             str(row[2]) for row in plan["commands"] if row and row[0] == device and row[2]
@@ -271,6 +500,402 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
         assert ok, msg
         assert cmds
     dialog.close()
+
+
+def test_sigma_stays_on_the_meter_that_checked_it(qapp):
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    ui._apply_meter_idn("ac", "YOKOGAWA,WT3000,1,1.0")
+    ui._apply_meter_idn("dc", "YOKOGAWA,WT1806E,1,1.0")
+    ui.checkBox_ConvM1_Ac1.setChecked(True)
+    ui.checkBox_ConvM2_Dc1.setChecked(True)
+    ac_page = ui._wtStacked.widget(0)
+    dc_page = ui._convDcStack.widget(2)
+    for name in ("checkBox_SetP", "checkBox_SetElement1", "checkBox_SetSigma"):
+        ac_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+    for name in ("checkBox_SetP", "checkBox_SetElement1"):
+        dc_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+    from utils.wt_pair_efficiency import pair_spec_from_ui
+
+    pair = pair_spec_from_ui(ui)
+    meters = {meter["slot"]: meter for meter in pair["meters"]}
+    assert "P,SIGMA,TOTAL" in meters["wt1"]["items"]
+    assert meters["wt1"]["ac_elements"] == [1]
+    assert all("SIGMA" not in item for item in meters["wt2"]["items"])
+    assert meters["wt2"]["dc_elements"] == [1]
+    dialog.close()
+
+
+def _execute_like_run_project(commands):
+    """跟执行器同一条规则：够两路才并行，带停留的行留在批外面，下一条等这批最慢的一路。"""
+    import threading
+    import time
+
+    from utils.dc_channels import parse_dc_token
+    from utils.dc_parallel_batch import run_dc_write_groups, take_parallel_dc_writes
+
+    events = []
+    index = 0
+    clock = 0.0
+    step = 0.01
+    while index < len(commands):
+        batch = take_parallel_dc_writes(commands[index:])
+        if batch is not None:
+            groups, count = batch
+            base = clock
+            local = {}
+            lock = threading.Lock()
+
+            def write_one(channel, command, _base=base):
+                with lock:
+                    start = local.get(channel, _base)
+                time.sleep(step)
+                with lock:
+                    local[channel] = start + step
+                    events.append(
+                        {
+                            "kind": "dc",
+                            "ch": channel,
+                            "cmd": command,
+                            "t0": start,
+                            "t1": start + step,
+                        }
+                    )
+                return True
+
+            run_dc_write_groups(groups, write_one)
+            clock = max(local.values()) if local else clock
+            index += count
+            continue
+        row = commands[index]
+        wait = 0.0
+        for slot in (8, 9):
+            if slot < len(row) and str(row[slot] or "").strip().lstrip("-").isdigit():
+                wait = max(wait, int(float(row[slot])) * 0.1)
+        marker = str(row[6]).strip().upper() if len(row) > 6 else ""
+        if marker in ("ASYNC_START", "WAIT_END"):
+            wait = 0.0
+        channel = parse_dc_token(row[0]) if row else 0
+        events.append(
+            {
+                "kind": "dc" if channel else str(row[0] if row else ""),
+                "ch": channel,
+                "cmd": str(row[2] if row and len(row) > 2 else ""),
+                "marker": marker,
+                "t0": clock,
+                "t1": clock + wait,
+            }
+        )
+        clock += wait
+        index += 1
+    return events
+
+
+def test_three_dc_and_two_meters_wait_for_the_slowest_channel(qapp):
+    """三路直流同一工步一起写，停留和功率计触发都在三路都写完之后。"""
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.Open_Save_ThaiWT3000_Config import WT3000E_params_config
+    from utils.Open_Save_ThaiXieBoDianLiu import _PageWidgetFinder
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    for number in (1, 2, 3):
+        getattr(ui, "checkBox_S1_DC%d" % number).setChecked(True)
+    ui.textEdit_BS_Vnom_Vmp.setPlainText("600")
+    ui.textEdit_BS_Vnom_Imp.setPlainText("10")
+    ui.textEdit_BS_Vnom_Voc.setPlainText("750")
+    ui.textEdit_BS_Vnom_Isc.setPlainText("12")
+    for band in ("Vmin", "Vmax"):
+        for suffix in ("Vmp", "Imp", "Voc", "Isc"):
+            getattr(ui, "textEdit_BS_%s_%s" % (band, suffix)).setPlainText("")
+        for number in (1, 2, 3):
+            getattr(ui, "checkBox_S1_DC%d_%s" % (number, band)).setChecked(False)
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=lambda *_args: ["BLUESIGHT:STC 0 0 0"],
+        per_dc_factor={"0": "Bluesight", "1": "Bluesight", "2": "Bluesight"},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    ui._apply_meter_idn("ac", "YOKOGAWA,WT3000,1,1.0")
+    ui._apply_meter_idn("dc", "YOKOGAWA,WT1806E,1,1.0")
+    ui.checkBox_ConvM1_Ac1.setChecked(True)
+    ui.checkBox_ConvM2_Dc1.setChecked(True)
+    ac_page = ui._wtStacked.widget(0)
+    dc_page = ui._convDcStack.widget(2)
+    for name in ("checkBox_SetP", "checkBox_SetElement1"):
+        ac_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+        dc_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+    ac_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
+    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict=WT3000E_params_config(_PageWidgetFinder(ac_page)),
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Bluesight", "1": "Bluesight", "2": "Bluesight"},
+    )
+    assert plan["ok"], plan.get("error")
+    commands = plan["commands"]
+    async_index = next(
+        index
+        for index, row in enumerate(commands)
+        if row and len(row) > 6 and str(row[6]).strip().upper() == "ASYNC_START"
+    )
+    startup = commands[:async_index]
+    gaps = [
+        index
+        for index, row in enumerate(startup)
+        if row and str(row[0]) == "AC" and str(row[8] or "").strip()
+    ]
+    assert len(gaps) >= 2
+    first_stc = [
+        index
+        for index, row in enumerate(startup)
+        if row and str(row[2]).startswith("BLUESIGHT:STC")
+    ]
+    assert len(first_stc) >= 3
+    assert any(first_stc[0] < gap < first_stc[1] for gap in gaps)
+
+    events = _execute_like_run_project(commands)
+    async_at = next(event for event in events if event.get("marker") == "ASYNC_START")
+    before = [
+        event
+        for event in events
+        if event["kind"] == "dc" and event["t1"] <= async_at["t0"] + 1e-9
+    ]
+    shared = [
+        event
+        for event in before
+        if any(
+            other["ch"] != event["ch"] and abs(other["t0"] - event["t0"]) < 1e-6
+            for other in before
+        )
+    ]
+    assert shared
+    batch_start = min(event["t0"] for event in shared)
+    batched = [event for event in before if event["t0"] + 1e-9 >= batch_start]
+    assert {event["ch"] for event in batched} == {1, 2, 3}
+    for channel in (1, 2, 3):
+        ordered = [event["cmd"] for event in batched if event["ch"] == channel]
+        mode_at = next((index for index, cmd in enumerate(ordered) if cmd.startswith("SYST:MODE")), None)
+        stc_at = next((index for index, cmd in enumerate(ordered) if cmd.startswith("BLUESIGHT:STC")), None)
+        assert stc_at is not None
+        if mode_at is not None:
+            assert mode_at < stc_at
+    assert async_at["t0"] + 1e-9 >= max(event["t1"] for event in batched)
+    dwell = next(
+        event
+        for event in events
+        if event["t0"] + 1e-9 >= async_at["t0"] and event["t1"] > event["t0"]
+    )
+    assert dwell["t0"] + 1e-9 >= max(event["t1"] for event in batched)
+    startup_stc = {}
+    for event in events:
+        if event["kind"] != "dc" or not str(event["cmd"]).startswith("BLUESIGHT:STC"):
+            continue
+        if event["t0"] >= batch_start:
+            continue
+        startup_stc.setdefault(event["ch"], event)
+    assert set(startup_stc) == {1, 2, 3}
+    assert startup_stc[1]["t1"] <= startup_stc[2]["t0"]
+    assert startup_stc[2]["t1"] <= startup_stc[3]["t0"]
+    dialog.close()
+
+
+def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
+    """现场：6 路直流各发同一条曲线，功率计 1 测三相交流，功率计 2 测 6 路直流，合成一个文件。"""
+    from utils.dc_channels import config_path, set_channel_count
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+    from utils.wt_acquire_mode import resolve_csv_path
+    from utils.wt_pair_efficiency import (
+        build_wired_table,
+        pair_connection_problems,
+        pair_spec_from_ui,
+        write_paired_csv,
+    )
+
+    path = config_path()
+    existed = path.is_file()
+    previous = path.read_text(encoding="utf-8") if existed else None
+    set_channel_count(6)
+    dialog = QtWidgets.QDialog()
+    try:
+        ui = Ui_Dialog_thaiconversioneff()
+        ui.setupUi(dialog)
+        assert [ui.checkBox_S1_DC1, ui.checkBox_S1_DC6]
+        ui.pushButton_EnableAllDc.click()
+        for number in range(1, 7):
+            assert ui.__dict__["checkBox_S1_DC%d" % number].isChecked()
+        panel = ui.staticMpptPanel
+        panel.textEdit_Static_pmpp_w.setText("7995")
+        panel.textEdit_Static_vmin.setText("500")
+        panel.textEdit_Static_vnom.setText("650")
+        panel.textEdit_Static_vmax.setText("750")
+        panel.set_measure_minutes("3")
+        ui.textEdit_ConvSavePath.setPlainText(str(tmp_path))
+        ui.textEdit_ConvFileName.setPlainText("ConvEff_6DC")
+        ui._apply_meter_idn("ac", "YOKOGAWA,WT3000,1,1.0")
+        ui._apply_meter_idn("dc", "YOKOGAWA,WT1806E,1,1.0")
+        ac_page = ui._wtStacked.widget(0)
+        dc_page = ui._convDcStack.widget(2)
+        for number in (1, 2, 3):
+            ac_page.findChild(QtWidgets.QComboBox, "comboBox_ConvM1_Side%d" % number).setCurrentText("交流")
+        for number in range(1, 7):
+            dc_page.findChild(QtWidgets.QComboBox, "comboBox_ConvM2_Side%d" % number).setCurrentText("直流")
+        qapp.processEvents()
+        ac_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
+        dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("1s")
+
+        spec = pair_spec_from_ui(ui)
+        meters = {meter["slot"]: meter for meter in spec["meters"]}
+        assert meters["wt1"]["ac_elements"] == [1, 2, 3]
+        assert meters["wt1"]["dc_elements"] == []
+        assert meters["wt2"]["ac_elements"] == []
+        assert meters["wt2"]["dc_elements"] == [1, 2, 3, 4, 5, 6]
+        assert meters["wt2"]["items"] == ["P,%d" % i for i in range(1, 7)]
+        assert meters["wt1"]["rate"] == "100ms"
+        assert meters["wt2"]["rate"] == "1s"
+
+        class _Connected:
+            connected = True
+
+        assert pair_connection_problems(spec, {"wt1": _Connected(), "wt2": _Connected()}) == ""
+
+        resolver = make_static_mppt_iv_resolver(
+            get_iv_fn=lambda *_args: ["BLUESIGHT:STC 0 0 0"],
+            per_dc_factor={str(i): "Bluesight" for i in range(6)},
+            command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+        )
+        plan = build_conversion_efficiency_plan(
+            ui,
+            wt_config_dict={"checkBox_SetEta1": "1"},
+            str_add_flag="0",
+            project_change="0",
+            dc_iv_resolver=resolver,
+            per_dc_factor={str(i): "Bluesight" for i in range(6)},
+        )
+        assert plan["ok"], plan.get("error")
+        assert len(plan["point_metas"]) == 24
+        assert [m["pn_pct"] for m in plan["point_metas"][:8]] == list(SOP_POWER_ORDER)
+        assert plan["file_names"] == ["ConvEff_BR"]
+        assert plan["measure_01s_total"] == 24 * 3 * 600
+        configs = [
+            row[4]
+            for row in plan["commands"]
+            if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict)
+        ]
+        assert len(configs) == 1
+        assert configs[0]["textEdit_SavePath"] == str(tmp_path)
+        assert configs[0]["textEdit_FileNameList"] == "ConvEff_6DC"
+        from utils.conversion_efficiency import stop_time_for_measure
+
+        stop = configs[0]["textEdit_StopTime"]
+        hours, minutes, seconds = [int(part) for part in stop.split(":")]
+        stop_sec = hours * 3600 + minutes * 60 + seconds
+        assert stop == stop_time_for_measure(plan["measure_01s_total"])
+        assert stop_sec >= 24 * 3 * 60
+        assert stop != "00:05:00"
+        csv_path = resolve_csv_path(configs[0], 0)
+        assert csv_path.endswith("ConvEff_6DC.csv")
+        assert str(tmp_path) in csv_path
+
+        stc = [
+            (str(row[0]), str(row[2]))
+            for row in plan["commands"]
+            if row and str(row[2]).startswith("BLUESIGHT:STC")
+        ]
+        assert len(stc) == 6 * 25
+        by_channel = {}
+        for device, cmd in stc:
+            by_channel.setdefault(device, []).append(cmd)
+        assert set(by_channel) == {"DC%d" % n for n in range(1, 7)}
+        assert by_channel["DC1"] == by_channel["DC6"]
+        powers = [float(cmd.split()[1]) for cmd in by_channel["DC1"]]
+        full = max(powers)
+        assert full == pytest.approx(7.995, rel=0.02)
+        assert powers[0] == pytest.approx(full * 0.05, rel=0.02)
+        assert powers[-1] == pytest.approx(full, rel=1e-6)
+        on_count = {}
+        off_count = {}
+        for row in plan["commands"]:
+            if not row or str(row[2]) not in ("OUTP ON", "OUTP OFF"):
+                continue
+            bucket = on_count if row[2] == "OUTP ON" else off_count
+            bucket[str(row[0])] = bucket.get(str(row[0]), 0) + 1
+        assert {key: on_count.get(key) for key in ["DC%d" % n for n in range(1, 7)]} == {
+            "DC%d" % n: 1 for n in range(1, 7)
+        }
+        assert on_count.get("AC") == 1
+        assert {key: off_count.get(key) for key in ["DC%d" % n for n in range(1, 7)]} == {
+            "DC%d" % n: 1 for n in range(1, 7)
+        }
+        assert off_count.get("AC") == 1
+
+        events = _execute_like_run_project(plan["commands"])
+        async_at = next(event for event in events if event.get("marker") == "ASYNC_START")
+        first_curve = [
+            event
+            for event in events
+            if str(event.get("cmd", "")).startswith("BLUESIGHT:STC") and event["t1"] <= async_at["t0"] + 1e-9
+        ]
+        assert {event["ch"] for event in first_curve} == set(range(1, 7))
+        grouped = {}
+        for event in events:
+            if not str(event.get("cmd", "")).startswith("BLUESIGHT:STC"):
+                continue
+            grouped.setdefault(round(event["t0"], 6), set()).add(event["ch"])
+        alone = [channels for channels in grouped.values() if len(channels) == 1]
+        together = [channels for channels in grouped.values() if channels == set(range(1, 7))]
+        assert {channel for channels in alone for channel in channels} == set(range(1, 7))
+        assert together
+
+        ac_rows = [(index / 10.0, [1000.0, 1000.0, 1000.0]) for index in range(601)]
+        dc_rows = [(float(index), [600.0] * 6) for index in range(61)]
+        header, table, eta = build_wired_table(
+            [
+                {
+                    "slot": "wt1",
+                    "label": "功率计1",
+                    "items": meters["wt1"]["items"],
+                    "ac_elements": [1, 2, 3],
+                    "dc_elements": [],
+                    "rows": ac_rows,
+                },
+                {
+                    "slot": "wt2",
+                    "label": "功率计2",
+                    "items": meters["wt2"]["items"],
+                    "ac_elements": [],
+                    "dc_elements": [1, 2, 3, 4, 5, 6],
+                    "rows": dc_rows,
+                },
+            ]
+        )
+        assert header[0] == "Time [s]"
+        assert header[-3:] == ["Pac_sum", "Pdc_sum", "Eta"]
+        assert any(name.startswith("功率计1_") for name in header)
+        assert any(name.startswith("功率计2_") for name in header)
+        assert abs(eta - (3000.0 / 3600.0)) / (3000.0 / 3600.0) < 0.02
+        saved = write_paired_csv(csv_path, header, table)
+        assert saved == csv_path
+        lines = [
+            line
+            for line in tmp_path.joinpath("ConvEff_6DC.csv").read_text(encoding="utf-8-sig").splitlines()
+            if line.strip()
+        ]
+        assert len(lines) == 1 + len(table)
+        assert list(tmp_path.glob("*.csv")) == [tmp_path / "ConvEff_6DC.csv"]
+    finally:
+        dialog.close()
+        if previous is None:
+            if path.is_file():
+                path.unlink()
+        else:
+            path.write_text(previous, encoding="utf-8")
 
 
 def test_retag_keeps_the_original_plan():

@@ -58,10 +58,19 @@ def test_static_dialog_previews_curve_from_pmpp(qapp):
     isc = float(ui.textEdit_BS_Vnom_Isc.toPlainText())
     assert (vmp * imp) / (voc * isc) == pytest.approx(0.8, abs=1e-6)
     ui.textEdit_BS_Pmpp.setPlainText("8")
-    assert float(ui.textEdit_BS_Vnom_Imp.toPlainText()) == pytest.approx(8000 / 650, rel=1e-3)
+    vnom = float(ui.textEdit_BS_Vnom_Vmp.toPlainText())
+    assert float(ui.textEdit_BS_Vnom_Imp.toPlainText()) == pytest.approx(8000 / vnom, rel=1e-3)
     voc = float(ui.textEdit_BS_Vnom_Voc.toPlainText())
     isc = float(ui.textEdit_BS_Vnom_Isc.toPlainText())
     imp = float(ui.textEdit_BS_Vnom_Imp.toPlainText())
-    assert (650 * imp) / (voc * isc) == pytest.approx(0.8, abs=1e-6)
-    assert ui._bluesight_iv_plot._volts
-    assert "ηMPPT" in ui._bluesight_iv_plot._caption
+    assert (vnom * imp) / (voc * isc) == pytest.approx(0.8, abs=1e-6)
+    panel = ui.staticMpptPanel
+    assert panel.ivPlot._volts
+    assert "ηMPPT" in panel.ivPlot._caption
+    assert panel.ivPlot._vmp == pytest.approx(float(panel.textEdit_MpptUmax.text()))
+    panel.textEdit_MpptUmax.setText("1480")
+    assert panel.ivPlot._vmp == pytest.approx(1480)
+    panel.comboBox_MpptMaterial.setCurrentText("Thin Film")
+    assert "Thin Film" in panel.label_eta.text()
+    panel._select_preview(4, 100)
+    assert panel.ivPlot._vmp == pytest.approx(float(panel.textEdit_MpptUmin.text()))

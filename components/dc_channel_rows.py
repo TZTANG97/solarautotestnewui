@@ -10,6 +10,7 @@ from PyQt5 import QtCore, QtWidgets
 from utils.dc_channels import channel_numbers, dc_token
 
 _KNOWN_UIS: List[object] = []
+_ADOPTING = False
 _FAMILIES = (
     "checkBox_S1_DC%d",
     "checkBox_S3_DC%d",
@@ -17,6 +18,7 @@ _FAMILIES = (
     "checkBox_S_END_DC%d",
     "checkBox_DC%d",
 )
+_DC_NUM = re.compile(r"DC(\d+)(?!\d)")
 
 
 def remember_ui(ui) -> None:
@@ -30,70 +32,172 @@ def ensure_dc_channels(ui) -> None:
     if ui is None:
         return
     remember_ui(ui)
+    _adopt_visible_home_spin()
     _fill_dc_select(getattr(ui, "comboBox_DC_Select", None))
     # 静态 MPPT 按台数自己画整块卡片。这里再克隆，会把直流电源5～8 塞进直流电源1。
     if callable(getattr(ui, "sync_dc_source_panels", None)):
+        try:
+            ui.sync_dc_source_panels()
+        except Exception as exc:
+            print("[直流路] 静态页同步台数失败: %s" % exc, flush=True)
         return
     for n in channel_numbers():
         if n <= 1:
             continue
         for fmt in _FAMILIES:
             _ensure_family(ui, fmt, n)
+    _apply_cloned_visibility(ui)
 
 
 def refresh_known_uis() -> None:
     for ui in list(_KNOWN_UIS):
         try:
             ensure_dc_channels(ui)
-            _hide_removed_channels(ui)
         except Exception as exc:
             print("[直流路] 刷新试验页失败: %s" % exc, flush=True)
 
 
-def _hide_removed_channels(ui) -> None:
-    """配置里已删的路：试验页对应控件隐藏并取消勾选。"""
+def bind_dialog_show(dialog, ui) -> None:
+    """每次打开试验页，按首页当前的直流源数量再藏一次多余路。"""
+    if dialog is None or getattr(dialog, "_dc_show_bound", False):
+        return
+    dialog._dc_show_bound = True
+    orig = dialog.show
+
+    def _show(*args, **kwargs):
+        try:
+            ensure_dc_channels(ui)
+        except Exception as exc:
+            print("[直流路] 打开试验页时同步台数失败: %s" % exc, flush=True)
+        return orig(*args, **kwargs)
+
+    dialog.show = _show
+
+
+def _visible_home_spin():
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return None
+    for top in app.topLevelWidgets():
+        try:
+            if not top.isVisible():
+                continue
+            spin = top.findChild(QtWidgets.QSpinBox, "spinBox_DcSourceCount")
+        except Exception:
+            continue
+        if spin is not None:
+            return spin
+    return None
+
+
+def _adopt_visible_home_spin() -> None:
+    """首页数量和配置文件不一致时，以首页上看到的数字为准。"""
+    global _ADOPTING
+    if _ADOPTING:
+        return
+    spin = _visible_home_spin()
+    if spin is None:
+        return
+    try:
+        wanted = int(spin.value())
+    except (TypeError, ValueError):
+        return
+    if list(channel_numbers()) == list(range(1, wanted + 1)):
+        return
+    _ADOPTING = True
+    try:
+        host = getattr(spin, "_dc_host", None)
+        if host is not None:
+            from components.extra_dc_pages import apply_dc_source_count
+
+            apply_dc_source_count(host, wanted)
+        else:
+            from utils.dc_channels import set_channel_count
+
+            set_channel_count(wanted)
+    except Exception as exc:
+        print("[直流路] 按首页台数回写失败: %s" % exc, flush=True)
+    finally:
+        _ADOPTING = False
+
+
+def _channel_of(name: str) -> int:
+    found = _DC_NUM.findall(str(name or ""))
+    if not found:
+        return 0
+    return int(found[-1])
+
+
+def _row_widgets(widget):
+    parent = widget.parentWidget() if widget is not None else None
+    layout = parent.layout() if parent is not None else None
+    if not isinstance(layout, QtWidgets.QGridLayout):
+        return [widget]
+    row = None
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        if item is not None and item.widget() is widget:
+            row = layout.getItemPosition(i)[0]
+            break
+    if row is None:
+        return [widget]
+    out = []
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        child = item.widget() if item is not None else None
+        if child is None:
+            continue
+        if layout.getItemPosition(i)[0] == row:
+            out.append(child)
+    return out or [widget]
+
+
+def _mark_hidden(widget) -> None:
+    try:
+        widget.setProperty("_hidden_by_dc_count", True)
+        if isinstance(widget, QtWidgets.QCheckBox):
+            widget.setChecked(False)
+        widget.hide()
+    except Exception:
+        pass
+
+
+def _mark_shown(widget) -> None:
+    try:
+        if not widget.property("_hidden_by_dc_count"):
+            return
+        widget.setProperty("_hidden_by_dc_count", False)
+        widget.show()
+    except Exception:
+        pass
+
+
+def _apply_cloned_visibility(ui) -> None:
+    """第 5 路及以后：首页台数里没有的藏掉，加回来再显示。1～4 路不动。"""
     keep = set(channel_numbers())
-    for fmt in _FAMILIES:
-        for attr, widget in list(vars(ui).items()):
-            if not re.fullmatch(r".*DC\d+$", str(attr or "")):
-                continue
-            m = re.search(r"DC(\d+)$", str(attr))
-            if not m:
-                continue
-            n = int(m.group(1))
-            if n <= 4 or n in keep:
-                continue
-            if not isinstance(widget, QtWidgets.QWidget):
-                continue
-            try:
-                if isinstance(widget, QtWidgets.QCheckBox):
-                    widget.setChecked(False)
-                widget.hide()
-            except Exception:
-                pass
-            # 同排克隆出来的输入框也藏掉
-            parent = widget.parentWidget()
-            layout = parent.layout() if parent is not None else None
-            if not isinstance(layout, QtWidgets.QGridLayout):
-                continue
-            row = None
-            for i in range(layout.count()):
-                item = layout.itemAt(i)
-                if item is not None and item.widget() is widget:
-                    row = layout.getItemPosition(i)[0]
-                    break
-            if row is None:
-                continue
-            for i in range(layout.count()):
-                item = layout.itemAt(i)
-                w = item.widget() if item is not None else None
-                if w is None:
-                    continue
-                if layout.getItemPosition(i)[0] == row:
-                    try:
-                        w.hide()
-                    except Exception:
-                        pass
+    widgets = []
+    for attr, widget in list(vars(ui).items()):
+        if isinstance(widget, QtWidgets.QWidget):
+            widgets.append((str(attr), widget))
+    for _attr, widget in widgets:
+        try:
+            marked = bool(widget.property("_hidden_by_dc_count"))
+        except Exception:
+            continue
+        if not marked:
+            continue
+        n = _channel_of(widget.objectName())
+        if n in keep:
+            for child in _row_widgets(widget):
+                _mark_shown(child)
+    for attr, widget in widgets:
+        if not re.fullmatch(r".*DC\d+$", attr):
+            continue
+        n = _channel_of(attr)
+        if n <= 4 or n in keep:
+            continue
+        for child in _row_widgets(widget):
+            _mark_hidden(child)
 
 
 def _fill_dc_select(combo) -> None:

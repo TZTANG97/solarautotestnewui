@@ -114,9 +114,10 @@ class LazyDialog:
             self._real_ui = self._ui_cls()
             self._real_ui.setupUi(self._real_dialog)
             try:
-                from components.dc_channel_rows import ensure_dc_channels
+                from components.dc_channel_rows import bind_dialog_show, ensure_dc_channels
 
                 ensure_dc_channels(self._real_ui)
+                bind_dialog_show(self._real_dialog, self._real_ui)
             except Exception as exc:
                 print(f"[WARN] dc_channels({self._name}): {exc}", flush=True)
             try:
@@ -174,9 +175,10 @@ class MainSetup(BaseSetup):
         ui = ui_cls()
         ui.setupUi(container)
         try:
-            from components.dc_channel_rows import ensure_dc_channels
+            from components.dc_channel_rows import bind_dialog_show, ensure_dc_channels
 
             ensure_dc_channels(ui)
+            bind_dialog_show(container, ui)
         except Exception as exc:
             print(f"[WARN] dc_channels: {exc}", flush=True)
         return container, ui

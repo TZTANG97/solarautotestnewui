@@ -1,5 +1,14 @@
 # -*- coding: utf-8 -*-
-from utils.live_measure_chart import group_series, short_label, y_range
+from utils.live_measure_chart import (
+    format_clock,
+    format_tick,
+    group_series,
+    indices_between,
+    range_stats,
+    short_label,
+    y_range,
+)
+from utils.live_measure_read import DEW_LIVE_GROUPS
 
 
 def test_group_series_by_quantity():
@@ -39,3 +48,33 @@ def test_short_label_and_y_range():
     low, high = y_range([229.0, 231.0])
     assert low < 229.0
     assert high > 231.0
+    assert "e" not in format_tick(1984).lower()
+
+
+def test_indices_between_uses_time_not_shifting_slots():
+    times = [100.0, 100.4, 100.8, 101.2]
+    assert indices_between(times, 100.4, 100.8) == (1, 2)
+    assert indices_between(times, 90.0, 99.0) is None
+    assert format_clock(100.46).count(":") == 2
+
+
+def test_range_stats_average_of_dragged_window():
+    series = {"U1_tRMS": [230.0, 232.0, float("nan"), 234.0], "I1_tRMS": [8.0, 10.0]}
+    rows = {row["name"]: row for row in range_stats(series, 0, 2)}
+    assert rows["U1_tRMS"]["avg"] == 231.0
+    assert rows["U1_tRMS"]["min"] == 230.0
+    assert rows["U1_tRMS"]["max"] == 232.0
+    assert rows["I1_tRMS"]["n"] == 2.0
+
+
+def test_dewetron_catalog_includes_common_power_items():
+    names = [name for _title, rows in DEW_LIVE_GROUPS for name, _checked in rows]
+    for required in ("U1_tRMS", "U2_tRMS", "U3_tRMS", "I1_tRMS", "P_t", "Q_t", "S_t", "PF_t", "F_fund"):
+        assert required in names
+    assert len(names) > 20
+    groups = dict(group_series(["U1_tRMS", "P_t", "PF_t", "F_fund", "W_t"]))
+    assert "U1_tRMS" in groups["电压 U"]
+    assert "P_t" in groups["功率 P/S/Q"]
+    assert "PF_t" in groups["功率因数 / 相位"]
+    assert "F_fund" in groups["频率"]
+    assert "W_t" in groups["电能"]

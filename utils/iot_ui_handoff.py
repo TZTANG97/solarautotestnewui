@@ -2323,6 +2323,7 @@ class IotUiHandoffService(QObject):
                         from utils.blockly_command_profile import (
                             CommandProfileStore,
                             bind_blockly,
+                            bind_report,
                             solar_profile_fetch,
                         )
 
@@ -2333,19 +2334,26 @@ class IotUiHandoffService(QObject):
                             fetch=solar_profile_fetch(),
                             store=profile_store,
                         )
+                        report = bind_report(mapped)
                         sends = [
                             item for item in mapped if item.get("op") in ("write", "query")
                         ]
                         self._log(
-                            f"Blockly 配置档映射 {len(sends)} 条，未命中 "
-                            f"{sum(1 for item in mapped if item.get('op') == 'unmapped')}"
+                            f"Blockly 绑定 {len(sends)} 条仪器命令，等待 "
+                            f"{sum(1 for item in mapped if item.get('op') == 'wait')}，比较 "
+                            f"{sum(1 for item in mapped if item.get('op') == 'compare')}，"
+                            f"缺仪器命令 {len(report['missing'])}，"
+                            f"非仪器 {len(report['notInstrument'])}"
                         )
                         for err in profile_store.last_errors:
-                            self._log(f"  配置档获取失败: {err}")
+                            self._log(f"  配置档: {err}")
                         for item in sends[:12]:
                             self._log(
-                                f"  {item.get('equId')} {item.get('key')} -> {item.get('comContent')}"
+                                f"  {item.get('equId')} {item.get('key')} -> {item.get('command')}"
                             )
+                        for item in report["missing"][:8]:
+                            self._log(f"  缺命令 {item.get('equId')} {item.get('key')}")
+                        self._log("  本次仍按原对话框执行")
                     except Exception as map_exc:
                         self._log(f"Blockly 配置档映射跳过: {map_exc}")
                 # 影子对照只打日志，不改变执行路径

@@ -345,7 +345,7 @@ class ACController:
 
         设备断电重启或 STANDBY 后设定会丢失；连接成功 / 开输出前应调用本方法。
         volt_b / volt_c：三相时 B/C 相电压，空则与 A 相同。
-        返回 True 表示已尝试下发（字段齐全），False 表示电压/频率为空跳过。
+        返回 True 表示命令都已写下。电压/频率为空、未连接，或任一条写失败时返回 False。
         """
         chroma = self.is_chroma_61800()
         if chroma:
@@ -414,24 +414,88 @@ class ACController:
             else:
                 command_list = []
 
-        for command in command_list:
+        if not command_list:
+            return False
+        ok = self._send_commands(command_list, log_sink)
+        if ok and chroma and self._itech is None:
+            self._log_chroma_setpoint_verify(_log)
+        return ok
+
+    def write_phase_volts(self, phase_mode, frequency, volts, log_sink=None):
+        """按相写当前电压。三相各写各的。
+
+        Chroma 61800 走已验证的 EDIT EACH / VOLT:AC。
+        其他源（含爱科）同压一次 EDIT ALL；异压才 EACH+NSEL，最后回到 EDIT ALL。
+        任一条写失败返回 False。
+        """
+        freq = str(frequency or "").strip() or "50"
+        mode = "三相" if str(phase_mode or "") == "三相" else "单相"
+        table = {}
+        for element in (1, 2, 3):
+            raw = ""
+            if isinstance(volts, dict):
+                raw = volts.get(element, "")
+            text = str(raw or "").strip()
+            if text:
+                table[element] = _fmt_ac_volt_value(text)
+        if 1 not in table:
+            return False
+        if mode != "三相":
+            return self.apply_setpoints(table[1], freq, "单相", log_sink=log_sink)
+        if self.is_chroma_61800():
+            return self.apply_setpoints(
+                table[1],
+                freq,
+                "三相",
+                log_sink=log_sink,
+                volt_b=table.get(2, table[1]),
+                volt_c=table.get(3, table[1]),
+            )
+        from utils.ac_scpi_commands import append_legacy_three_phase_setpoints
+
+        rows = []
+        append_legacy_three_phase_setpoints(
+            rows,
+            table[1],
+            table.get(2, table[1]),
+            table.get(3, table[1]),
+            freq,
+        )
+        commands = [str(row[2]) for row in rows if len(row) > 2 and row[2]]
+        if not commands:
+            return False
+        return self._send_commands(commands, log_sink)
+
+    def _send_commands(self, commands, log_sink=None):
+        if self.handle is None:
+            return False
+
+        def _log(msg):
+            self.logger.info(msg)
+            print(f"{self.now_to_datenow()} {msg}")
+            if log_sink is not None:
+                try:
+                    log_sink.append(msg)
+                except Exception:
+                    pass
+
+        for command in commands:
             if self._itech is not None:
                 ok, _ = self._itech.translate(command)
                 if ok:
-                    _log('SendCommandToAC:' + command)
+                    _log("SendCommandToAC:" + command)
                 else:
-                    _log(f'Send command {command} to AC failed (Modbus)')
+                    _log(f"Send command {command} to AC failed (Modbus)")
+                    return False
             else:
                 try:
                     self.handle.write(command)
                     if self.uses_scpi_socket():
                         time.sleep(0.05)
-                except Exception as e:
-                    _log(f'Send command {command} to AC error :{e}')
-                else:
-                    _log('SendCommandToAC:' + command)
-        if chroma and self._itech is None:
-            self._log_chroma_setpoint_verify(_log)
+                except Exception as exc:
+                    _log(f"Send command {command} to AC error :{exc}")
+                    return False
+                _log("SendCommandToAC:" + command)
         return True
 
     def _log_chroma_setpoint_verify(self, log_sink=None):

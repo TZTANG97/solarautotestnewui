@@ -2,8 +2,10 @@
 """两台功率计的转换效率。
 
 同步线已经在仪器侧接好，软件不分主从。
-交流台读三相有功，直流台读各路有功。
-每个功率点先把各路加总，再对总数取平均，然后相除。
+交流、直流按元件分。同一台可以两种都接，不按整台固定。
+更新率用各台测量页上的选择。自动量程只在勾选后才下发。
+每一行先把这一侧勾选的有功加总。整段效率是交流总量除以直流总量。
+两台更新率不同时，各自用全部采样，并按相邻两点的时间间隔加权，不把快的那台截短。
 """
 from __future__ import annotations
 
@@ -19,9 +21,6 @@ MAX_ELEMENTS = {
     "WT1806E": 6,
     "WT5000": 7,
 }
-AC_ELEMENTS = 3
-DC_ELEMENTS = 6
-RATE = "200ms"
 
 
 def normalize_model(model: Any) -> str:
@@ -67,11 +66,11 @@ def elements_in_items(items: Sequence[str]) -> List[int]:
 
 
 def auto_range_commands(model: Any, items: Sequence[str]) -> List[str]:
-    """指导书：每个要用的通道在开测前改为自动量程。"""
+    """只给测量项里出现的元件改自动量程。没写元件号就不补全。"""
     name = normalize_model(model) if model else ""
     elements = elements_in_items(items)
-    if not elements and name:
-        elements = list(range(1, max_elements(name) + 1))
+    if not elements:
+        return []
     commands: List[str] = []
     for number in elements:
         if name == "WT3000":
@@ -141,40 +140,75 @@ def finite_sum(values: Sequence[Any]) -> Optional[float]:
     return total
 
 
-def mean(values: Sequence[float]) -> Optional[float]:
-    if not values:
-        return None
-    return sum(values) / float(len(values))
-
-
 def efficiency_from_sums(ac_sums: Sequence[float], dc_sums: Sequence[float]) -> Optional[float]:
-    """η = 交流总有功的平均 / 直流总有功的平均。"""
-    ac_avg = mean(list(ac_sums))
-    dc_avg = mean(list(dc_sums))
-    if ac_avg is None or dc_avg is None or dc_avg == 0:
+    """η = 交流总量 / 直流总量。按同一行对齐后再把两边分别相加。"""
+    ac_total = 0.0
+    dc_total = 0.0
+    paired = 0
+    for ac_value, dc_value in zip(ac_sums, dc_sums):
+        try:
+            ac_number = float(ac_value)
+            dc_number = float(dc_value)
+        except (TypeError, ValueError):
+            continue
+        if ac_number != ac_number or dc_number != dc_number:
+            continue
+        ac_total += ac_number
+        dc_total += dc_number
+        paired += 1
+    if paired == 0 or dc_total == 0:
         return None
-    return ac_avg / dc_avg
+    return ac_total / dc_total
 
 
-def pair_spec(ac_model: Any, ac_count: Any, dc_model: Any, dc_count: Any, rate: str = RATE) -> Dict[str, Any]:
-    ac_name = normalize_model(ac_model)
-    dc_name = normalize_model(dc_model)
-    ac_n = clamp_elements(ac_name, ac_count, AC_ELEMENTS)
-    dc_n = clamp_elements(dc_name, dc_count, DC_ELEMENTS)
+def _named_model(model: Any) -> str:
+    text = str(model or "").strip()
+    if text in MAX_ELEMENTS:
+        return text
+    return ""
+
+
+def _requested_count(model: str, count: Any) -> int:
+    if model not in MAX_ELEMENTS:
+        return 0
+    try:
+        number = int(count)
+    except (TypeError, ValueError):
+        return 0
+    if number <= 0:
+        return 0
+    return min(number, MAX_ELEMENTS[model])
+
+
+def pair_spec(
+    ac_model: Any,
+    ac_count: Any,
+    dc_model: Any,
+    dc_count: Any,
+    rate: str = "",
+    dc_rate: str = "",
+) -> Dict[str, Any]:
+    ac_name = _named_model(ac_model)
+    dc_name = _named_model(dc_model)
+    ac_n = _requested_count(ac_name, ac_count)
+    dc_n = _requested_count(dc_name, dc_count)
+    ac_rate = str(rate or "").strip()
     return {
         "ac": {
             "model": ac_name,
             "elements": ac_n,
-            "items": power_tokens(ac_name, ac_n),
+            "items": power_tokens(ac_name, ac_n) if ac_n else [],
             "role": "ac",
+            "rate": ac_rate,
         },
         "dc": {
             "model": dc_name,
             "elements": dc_n,
-            "items": power_tokens(dc_name, dc_n),
+            "items": power_tokens(dc_name, dc_n) if dc_n else [],
             "role": "dc",
+            "rate": str(dc_rate or rate or "").strip(),
         },
-        "rate": str(rate or RATE),
+        "auto_range": False,
     }
 
 
@@ -247,10 +281,25 @@ def _config_from_page(page, model_name: str) -> Dict[str, str]:
     return cfg
 
 
-def side_measurement(ui, role: str):
-    """读这一台当前型号页上勾选的测量项。型号为空或没勾，就返回空列表。"""
-    from utils.wt_scpi_items import items_from_wt_config
+def _checked_model(ui, role: str) -> str:
+    """页面上勾着的型号。没读过仪器时，也按这个型号取测量项。"""
+    if role == "ac":
+        names = (
+            ("radioButton_S2_WT3000", "WT3000"),
+            ("radioButton_S2_WT1800", "WT1800"),
+            ("radioButton_S2_WT1806E", "WT1806E"),
+            ("radioButton_S2_WT5000", "WT5000"),
+        )
+    else:
+        names = tuple(("radioButton_ConvMeter2_%s" % model, model) for model in MODELS)
+    for name, model in names:
+        radio = getattr(ui, name, None)
+        if radio is not None and radio.isChecked():
+            return model
+    return ""
 
+
+def _side_page(ui, role: str):
     if role == "ac":
         combo = getattr(ui, "comboBox_ConvAcModel", None)
         stack = getattr(ui, "_wtStacked", None)
@@ -258,9 +307,31 @@ def side_measurement(ui, role: str):
         combo = getattr(ui, "comboBox_ConvDcModel", None)
         stack = getattr(ui, "_convDcStack", None)
     model = combo.currentText().strip() if combo is not None else ""
+    if model not in MODEL_PAGE:
+        model = _checked_model(ui, role)
     if model not in MODEL_PAGE or stack is None:
+        return model, None
+    return model, stack.widget(MODEL_PAGE[model])
+
+
+def _page_rate(page) -> str:
+    from PyQt5 import QtWidgets
+
+    if page is None:
+        return ""
+    combo = page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate")
+    if combo is None:
+        return ""
+    return combo.currentText().strip()
+
+
+def side_measurement(ui, role: str):
+    """读这一台当前型号页上勾选的测量项。型号为空或没勾，就返回空列表。"""
+    from utils.wt_scpi_items import items_from_wt_config
+
+    model, page = _side_page(ui, role)
+    if page is None:
         return "", []
-    page = stack.widget(MODEL_PAGE[model])
     cfg = _config_from_page(page, model)
     if not any(
         key.startswith("checkBox_Set") and value == "1" for key, value in cfg.items()
@@ -270,24 +341,172 @@ def side_measurement(ui, role: str):
     return model, items
 
 
-def pair_spec_from_ui(ui) -> Dict[str, Any]:
-    ac_model, ac_items = side_measurement(ui, "ac")
-    dc_model, dc_items = side_measurement(ui, "dc")
+def _wiring_lists(ui, slot: str, model: str):
+    """勾选的元件就是测量通道。超出该型号路数的勾选不算。"""
+    key = "ConvM1" if slot == "wt1" else "ConvM2"
+    limit = MAX_ELEMENTS.get(model, 0)
+    ac_elements: List[int] = []
+    dc_elements: List[int] = []
+    for number in range(1, limit + 1):
+        ac_box = getattr(ui, "checkBox_%s_Ac%d" % (key, number), None)
+        dc_box = getattr(ui, "checkBox_%s_Dc%d" % (key, number), None)
+        if ac_box is not None and ac_box.isChecked():
+            ac_elements.append(number)
+        elif dc_box is not None and dc_box.isChecked():
+            dc_elements.append(number)
+    return ac_elements, dc_elements
+
+
+def _meter_from_slot(ui, slot: str, stack_key: str) -> Dict[str, Any]:
+    model, items = side_measurement(ui, stack_key)
+    _model, page = _side_page(ui, stack_key)
+    ac_elements, dc_elements = _wiring_lists(ui, slot, model)
     return {
-        "ac": {
-            "model": ac_model,
-            "elements": len(ac_items),
-            "items": ac_items,
-            "role": "ac",
-        },
-        "dc": {
-            "model": dc_model,
-            "elements": len(dc_items),
-            "items": dc_items,
-            "role": "dc",
-        },
-        "rate": RATE,
+        "slot": slot,
+        "model": model,
+        "elements": len(ac_elements) + len(dc_elements),
+        "items": items,
+        "rate": _page_rate(page),
+        "ac_elements": ac_elements,
+        "dc_elements": dc_elements,
     }
+
+
+def pair_spec_from_ui(ui) -> Dict[str, Any]:
+    meters = [
+        _meter_from_slot(ui, "wt1", "ac"),
+        _meter_from_slot(ui, "wt2", "dc"),
+    ]
+    auto_box = getattr(ui, "checkBox_ConvAutoRange", None)
+    return {
+        "meters": meters,
+        "auto_range": bool(auto_box is not None and auto_box.isChecked()),
+    }
+
+
+def _plain_text(widget) -> str:
+    if widget is None:
+        return ""
+    reader = getattr(widget, "toPlainText", None)
+    if reader is None:
+        return ""
+    return str(reader() or "").strip()
+
+
+def _meter_page_text(ui, object_name: str) -> str:
+    """保存目录和文件名用功率计页上那一套，不另做一块。"""
+    stack = getattr(ui, "_wtStacked", None)
+    page = stack.currentWidget() if stack is not None else None
+    if page is None:
+        return ""
+    from PyQt5 import QtWidgets
+
+    box = page.findChild(QtWidgets.QTextEdit, object_name)
+    text = _plain_text(box)
+    if object_name == "textEdit_FileNameList" and text:
+        return text.split(",")[0].strip()
+    return text
+
+
+def save_target_from_ui(ui) -> Dict[str, str]:
+    """两台合成一个文件，只认第②步上面那一个目录和文件名。"""
+    folder = _plain_text(getattr(ui, "textEdit_ConvSavePath", None))
+    name = _plain_text(getattr(ui, "textEdit_ConvFileName", None))
+    if not folder:
+        folder = _meter_page_text(ui, "textEdit_SavePath")
+    if not name:
+        name = _meter_page_text(ui, "textEdit_FileNameList")
+    return {"textEdit_SavePath": folder, "textEdit_FileNameList": name}
+
+
+def saved_csv_label(commands: Sequence[Sequence[Any]], fallback: str = "") -> str:
+    """提示里写真正落盘的目录和文件名。第②步的名字盖过自动加的时分秒。"""
+    for row in reversed(list(commands or [])):
+        if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict):
+            name = str(row[4].get("textEdit_FileNameList") or "").strip()
+            folder = str(row[4].get("textEdit_SavePath") or "").strip().rstrip("\\/")
+            chosen = name or fallback
+            if folder and chosen:
+                return folder + "\\" + chosen
+            return chosen or fallback
+    return fallback
+
+
+def apply_user_save_target(commands: Sequence[Sequence[Any]], ui) -> None:
+    """第②步写的目录和文件名覆盖自动生成的录波名。"""
+    target = save_target_from_ui(ui)
+    for row in reversed(list(commands or [])):
+        if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict):
+            if target.get("textEdit_SavePath"):
+                row[4]["textEdit_SavePath"] = target["textEdit_SavePath"]
+            if target.get("textEdit_FileNameList"):
+                row[4]["textEdit_FileNameList"] = target["textEdit_FileNameList"]
+            return
+
+
+def _meter_label(slot: str) -> str:
+    return "功率计 1" if slot == "wt1" else "功率计 2"
+
+
+def _active_wired_meters(pair: Mapping) -> Optional[List[Mapping]]:
+    """有元件接线表时返回全部功率计。没有这张表就返回 None，走原来的两侧配置。"""
+    meters = pair.get("meters") if isinstance(pair, Mapping) else None
+    if not isinstance(meters, list):
+        return None
+    return [meter for meter in meters if isinstance(meter, Mapping)]
+
+
+def pair_connection_problems(pair: Mapping, by_slot: Mapping) -> str:
+    """空字符串表示可以开测。交流、直流按元件，不要求一台只能是一侧。"""
+    meters = _active_wired_meters(pair)
+    if meters is None:
+        return _legacy_side_problems(pair, by_slot)
+    active = [
+        meter for meter in meters
+        if list(meter.get("ac_elements") or []) or list(meter.get("dc_elements") or [])
+    ]
+    ac_count = sum(len(list(meter.get("ac_elements") or [])) for meter in active)
+    dc_count = sum(len(list(meter.get("dc_elements") or [])) for meter in active)
+    if ac_count == 0 or dc_count == 0:
+        return "请勾选交流元件和直流元件。同一台可以两种都勾。"
+    missing = []
+    for meter in active:
+        slot = str(meter.get("slot") or "")
+        label = _meter_label(slot)
+        ctrl = by_slot.get(slot)
+        if ctrl is None or not bool(getattr(ctrl, "connected", False)):
+            missing.append(label)
+            continue
+        items = list(meter.get("items") or [])
+        tagged = list(meter.get("ac_elements") or []) + list(meter.get("dc_elements") or [])
+        have = set(elements_in_items(items))
+        bare = [number for number in tagged if number not in have]
+        if bare:
+            return "%s的元件%s标了接线，测量项里没有这一路有功。" % (
+                label,
+                "、".join(str(number) for number in bare),
+            )
+        if not str(meter.get("rate") or "").strip():
+            return "请为%s选择更新率。" % label
+    if missing:
+        return "还没连上：" + "、".join(missing) + "。请到设备管理连接对应的 IP。"
+    return ""
+
+
+def _legacy_side_problems(pair: Mapping, by_slot: Mapping) -> str:
+    """旧配置仍按整台一侧。新页面不再生成这种配置。"""
+    ac_side = pair.get("ac") if isinstance(pair.get("ac"), Mapping) else {}
+    dc_side = pair.get("dc") if isinstance(pair.get("dc"), Mapping) else {}
+    if not ac_side.get("items") or not dc_side.get("items"):
+        return "交流或直流测量项为空"
+    missing = []
+    for side, label in ((ac_side, "交流侧"), (dc_side, "直流侧")):
+        ctrl = by_slot.get(side.get("slot"))
+        if ctrl is None or not bool(getattr(ctrl, "connected", False)):
+            missing.append(label)
+    if missing:
+        return "还没连上：" + "、".join(missing) + "。"
+    return ""
 
 
 def merge_pair_into_config(config: Optional[Mapping], ui) -> Dict[str, Any]:
@@ -296,6 +515,11 @@ def merge_pair_into_config(config: Optional[Mapping], ui) -> Dict[str, Any]:
     out["wt_acquire_mode"] = "scpi"
     out["comboBox_wt_acquire_mode"] = 1
     out["wt_pair"] = pair_spec_from_ui(ui)
+    target = save_target_from_ui(ui)
+    if target.get("textEdit_SavePath"):
+        out["textEdit_SavePath"] = target["textEdit_SavePath"]
+    if target.get("textEdit_FileNameList"):
+        out["textEdit_FileNameList"] = target["textEdit_FileNameList"]
     return out
 
 
@@ -323,7 +547,7 @@ def build_paired_table(
     ac_items: Optional[Sequence[str]] = None,
     dc_items: Optional[Sequence[str]] = None,
 ):
-    """左右拼成一张表。Eta 是整段平均数之比，每一行都写同一个值。"""
+    """左右拼成一张表。Eta 是整段交流总量 / 直流总量，每一行都写同一个值。"""
     width = min(len(ac_rows), len(dc_rows))
     ac_names = list(ac_items) if ac_items else ["P%d" % i for i in range(1, ac_count + 1)]
     dc_names = list(dc_items) if dc_items else ["P%d" % i for i in range(1, dc_count + 1)]
@@ -351,9 +575,8 @@ def build_paired_table(
         else:
             picked = _active_power_indexes(dc_names)
             pdc = finite_sum([dc_vals[i] for i in picked]) if picked else None
-        if pac is not None:
+        if pac is not None and pdc is not None:
             ac_sums.append(pac)
-        if pdc is not None:
             dc_sums.append(pdc)
         staged.append((ac_time, ac_vals, dc_vals, pac, pdc))
     eta = efficiency_from_sums(ac_sums, dc_sums)
@@ -363,6 +586,110 @@ def build_paired_table(
             ["%.3f" % float(ac_time)]
             + [_cell(v) for v in ac_vals]
             + [_cell(v) for v in dc_vals]
+            + [_cell(pac), _cell(pdc), _cell(eta)]
+        )
+    return header, rows, eta
+
+
+def _element_of_power(name: str) -> Optional[int]:
+    parts = [part.strip().upper() for part in str(name).split(",") if part.strip()]
+    if len(parts) < 2 or parts[0] != "P" or not parts[1].isdigit():
+        return None
+    return int(parts[1])
+
+
+def _side_power(names: Sequence[str], values: Sequence[Any], elements: Sequence[int]) -> Optional[float]:
+    wanted = {int(number) for number in elements}
+    if not wanted:
+        return None
+    picked = []
+    for index, name in enumerate(names):
+        number = _element_of_power(name)
+        if number in wanted and index < len(values):
+            picked.append(values[index])
+    return finite_sum(picked)
+
+
+def _sample_seconds(rows: Sequence[Any], index: int) -> float:
+    """这一拍代表多长。最后一拍沿用前一拍的间隔，单点按 1 秒，比例不变。"""
+    count = len(rows)
+    if count <= 1:
+        return 1.0
+    if index + 1 < count:
+        gap = float(rows[index + 1][0]) - float(rows[index][0])
+    else:
+        gap = float(rows[index][0]) - float(rows[index - 1][0])
+    return gap if gap > 0 else 0.0
+
+
+def _side_energy(rows: Sequence[Any], names: Sequence[str], elements: Sequence[int]) -> Optional[float]:
+    if not rows or not elements:
+        return None
+    total = 0.0
+    seen = 0
+    for index, (_stamp, values) in enumerate(rows):
+        power = _side_power(names, _pad(values, len(names)), elements)
+        if power is None:
+            continue
+        total += power * _sample_seconds(rows, index)
+        seen += 1
+    if seen == 0:
+        return None
+    return total
+
+
+def build_wired_table(recordings: Sequence[Mapping]):
+    """按元件把有功分进交流总量、直流总量。同一台的两侧来自同一次读数。
+
+    每台用自己的全部采样。效率是整段交流能量除以整段直流能量，不按行号截短。
+    """
+    usable = [dict(item) for item in recordings if item.get("rows")]
+    if not usable:
+        return [], [], None
+    header = ["Time [s]"]
+    for item in usable:
+        label = str(item.get("label") or item.get("slot") or "功率计")
+        names = list(item.get("items") or [])
+        item["names"] = names
+        header.extend("%s_%s" % (label, name) for name in names)
+    header.extend(["Pac_sum", "Pdc_sum", "Eta"])
+    ac_energy = 0.0
+    dc_energy = 0.0
+    saw_ac = False
+    saw_dc = False
+    for item in usable:
+        names = item["names"]
+        pac = _side_energy(item["rows"], names, list(item.get("ac_elements") or []))
+        pdc = _side_energy(item["rows"], names, list(item.get("dc_elements") or []))
+        if pac is not None:
+            ac_energy += pac
+            saw_ac = True
+        if pdc is not None:
+            dc_energy += pdc
+            saw_dc = True
+    eta = ac_energy / dc_energy if saw_ac and saw_dc and dc_energy else None
+    events = []
+    for meter_index, item in enumerate(usable):
+        for stamp, values in item["rows"]:
+            events.append((float(stamp), meter_index, values))
+    events.sort(key=lambda event: (event[0], event[1]))
+    rows = []
+    for stamp, meter_index, values in events:
+        cells: List[Any] = []
+        pac = None
+        pdc = None
+        for index, item in enumerate(usable):
+            names = item["names"]
+            if index != meter_index:
+                cells.extend([None] * len(names))
+                continue
+            padded = _pad(values, len(names))
+            cells.extend(padded)
+            pac = _side_power(names, padded, list(item.get("ac_elements") or []))
+            pdc = _side_power(names, padded, list(item.get("dc_elements") or []))
+        rows.append(
+            ["%.3f" % stamp]
+            + [_cell(value) for value in cells]
             + [_cell(pac), _cell(pdc), _cell(eta)]
         )
     return header, rows, eta

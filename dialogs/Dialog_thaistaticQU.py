@@ -110,6 +110,9 @@ class Ui_Dialog_thaiStaticQU(object):
         self.comboBox_SolarStandard.currentIndexChanged.connect(self._on_solar_standard_changed)
         topLayout.addWidget(self.comboBox_SolarStandard)
 
+        from components.ac_volt_calibrate_button import place_repair_button
+
+        place_repair_button(topLayout, self, "静态QU")
         topLayout.addStretch()
 
         self._step_labels = []

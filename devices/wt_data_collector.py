@@ -72,11 +72,25 @@ class WtScpiCollector:
         self._thread.start()
 
     def stop(self):
+        self.release_for_setup()
+        thread = self._thread
+        if thread is not None and not thread.is_alive():
+            self._thread = None
+
+    def release_for_setup(self, timeout: float = 12.0) -> bool:
+        """停采并等读线程离开这条连接。还在读数就返回 False，调用方不要接着写。
+
+        一次 VALUE? 最长按仪器超时约 10 秒。更新率再长，停采后也会马上结束等待。
+        """
         self.stop_gathering()
         self._stop_event.set()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
-        self._thread = None
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+        if thread is not None and not thread.is_alive():
+            self._thread = None
+        alive = self._thread is not None and self._thread.is_alive()
+        return not alive
 
     def prepare(
         self,
@@ -180,6 +194,15 @@ class WtScpiCollector:
             if not self._rows:
                 return None
             return self._rows[-1]
+
+    def latest_sample_wall_time(self) -> Optional[float]:
+        """正在录波时，最新一点的墙上时间。停录后的旧行不返回。"""
+        if not self.is_gather.is_set():
+            return None
+        row = self.latest_row()
+        if not row or not self._gather_start:
+            return None
+        return float(self._gather_start) + float(row[0])
 
     def latest_item_map(self) -> Dict[str, float]:
         """最新一行按 NUMERIC item 名映射（如 URMS,1）。"""
@@ -442,7 +465,15 @@ class WtScpiCollector:
                     with self._rows_lock:
                         self._rows.append((elapsed, values))
             slept = interval_s - (time.time() - t0)
-            time.sleep(max(slept, 0.001))
+            self._pause(max(slept, 0.0))
+
+    def _pause(self, seconds: float) -> None:
+        """间隔可以是好几秒。停采或结束时马上返回，不等满这一拍。"""
+        deadline = time.monotonic() + max(0.0, seconds)
+        while time.monotonic() < deadline:
+            if self._stop_event.is_set() or not self.is_gather.is_set():
+                return
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
     def _parse_values(self, raw: str) -> Optional[List[float]]:
         text = raw

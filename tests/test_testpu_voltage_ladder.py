@@ -202,12 +202,11 @@ def test_send_three_phase_scales_all_phases(qapp, monkeypatch, tmp_path):
     ui.textEdit_VoltageLadder_Un.setText("230")
     sw.thaitestPUSend()
 
-    nsel = [r[2] for r in sw.strArrayTest if r and r[0] == "AC" and str(r[2]).startswith("INST:NSEL")]
-    assert nsel.count("INST:NSEL 1") >= 2
-    assert nsel.count("INST:NSEL 2") >= 2
-    assert nsel.count("INST:NSEL 3") >= 2
-    volts = [r[2] for r in sw.strArrayTest if r and r[0] == "AC" and str(r[2]).startswith("VOLT ")]
-    assert volts.count("VOLT 230.0") + volts.count("VOLT 230") >= 3
+    cmds = [r[2] for r in sw.strArrayTest if r and r[0] == "AC" and r[1] == "write"]
+    assert not any(str(cmd).startswith("INST:NSEL") for cmd in cmds)
+    assert cmds.count("INST:EDIT ALL") >= 2
+    volts = [cmd for cmd in cmds if str(cmd).startswith("VOLT ")]
+    assert any(v.startswith("VOLT 230") for v in volts)
     assert any(v.startswith("VOLT 253") for v in volts)
     assert sw.total_save_file == 1
 
@@ -291,6 +290,33 @@ def test_send_each_power_then_voltage_still_one_recording(qapp, monkeypatch, tmp
     # 先改 50% 直流，再出现该档的第二遍电压
     idx_half = cmds.index("IVC:IT 5.000")
     assert cmds.index("VOLT 253.0", idx_half) > idx_half
+
+
+def test_three_phase_unequal_uses_edit_each(qapp):
+    from dialogs.Dialog_thaitestPU import Ui_Dialog_thaitestPU
+    from utils.test_pu_commands import build_pu_voltage_power_rows
+
+    ui = Ui_Dialog_thaitestPU()
+    dialog = QDialog()
+    ui.setupUi(dialog)
+    ui.textEdit_VoltageLadder.setPlainText("100")
+    ui.textEdit_PowerLadder.setPlainText("")
+    ui.textEdit_VoltageLadder_Un.setPlainText("230")
+    ui.textEdit_S1_AC_VOLT.setPlainText("230")
+    ui.textEdit_S1_AC_VOLT_2.setPlainText("220")
+    ui.textEdit_S1_AC_VOLT_3.setPlainText("210")
+    ui.textEdit_VoltageLadder_FR.setPlainText("50")
+    ui.textEdit_VoltageLadder_TIME.setPlainText("1")
+    ui.comboBox_VoltageLadder_TIME.setCurrentText("秒")
+    plan = build_pu_voltage_power_rows(
+        ui, phase_mode="三相", dc_iv_resolver=None, record_meter=True
+    )
+    cmds = [r[2] for r in plan["rows"] if r and r[1] == "write"]
+    assert "INST:PHAS THREE" in cmds
+    assert "INST:EDIT EACH" in cmds
+    assert "INST:NSEL 1" in cmds and "INST:NSEL 2" in cmds and "INST:NSEL 3" in cmds
+    assert cmds[-1] == "INST:EDIT ALL"
+    assert any(r[1] == "volt_check" for r in plan["rows"])
 
 
 def test_empty_power_ladder_does_not_rewrite_dc(qapp):

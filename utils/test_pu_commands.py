@@ -63,7 +63,7 @@ def _read_text(widget, fallback=""):
     return widget.toPlainText()
 
 
-def build_pu_voltage_power_rows(ui, *, phase_mode, dc_iv_resolver):
+def build_pu_voltage_power_rows(ui, *, phase_mode, dc_iv_resolver, record_meter=False):
     """电压 list 非空时生成功率×电压命令。
 
     功率名单留空：不改直流，只扫电压（保持步骤①）。
@@ -144,11 +144,16 @@ def build_pu_voltage_power_rows(ui, *, phase_mode, dc_iv_resolver):
         if phase_mode == "单相":
             for cmd in ("VOLT %s" % volt1, "FREQ %s" % ladder_fr):
                 point.append(_row_ac_write(cmd))
+        elif abs(volt1 - volt2) < 1e-9 and abs(volt1 - volt3) < 1e-9:
+            # 同压：EDIT ALL + 一次 VOLT。NSEL 逐相会在联动模式下写不进 B/C，还会掉回启机电压。
+            from utils.ac_scpi_commands import append_freq_set, append_volt_set
+
+            append_volt_set(point, "三相", volt1, edit_all=True)
+            append_freq_set(point, "三相", ladder_fr, edit_all=True)
         else:
-            for nsel, vv in ((1, volt1), (2, volt2), (3, volt3)):
-                point.append(_row_ac_write("INST:NSEL %d" % nsel))
-                point.append(_row_ac_write("VOLT %s" % vv))
-                point.append(_row_ac_write("FREQ %s" % ladder_fr))
+            from utils.ac_scpi_commands import append_legacy_three_phase_setpoints
+
+            append_legacy_three_phase_setpoints(point, volt1, volt2, volt3, ladder_fr)
         return point
 
     for p_idx, power_pct in enumerate(power_groups):
@@ -179,6 +184,16 @@ def build_pu_voltage_power_rows(ui, *, phase_mode, dc_iv_resolver):
             wait[2] = ""
             wait[9] = dwell_01s
             point_rows.append(wait)
+            if record_meter:
+                from utils.ac_voltage_guard import make_volt_check_row
+
+                volt1 = round(base_un * pct / 100.0, 2)
+                volt2 = round(base_un2 * pct / 100.0, 2)
+                volt3 = round(base_un3 * pct / 100.0, 2)
+                targets = {1: volt1} if phase_mode == "单相" else {1: volt1, 2: volt2, 3: volt3}
+                point_rows.append(
+                    make_volt_check_row("Test_PU", power_pct, pct, phase_mode, ladder_fr, targets)
+                )
             rows.extend(point_rows)
             steps.append(point_rows)
 

@@ -210,6 +210,88 @@ def _read_dewetron(ctx, items: Sequence[str]) -> Tuple[Dict[str, float], str]:
     return zip_items(wanted, values), "德威创实时"
 
 
+# Oxygen 电力组里试验员常用的项。没连上仪器时先列出这些，接上后再换成设备实际项。
+# 元组是 (通道名, 默认是否勾选)。默认勾选和导出预设一致，其余在列表里可勾。
+DEW_LIVE_GROUPS = (
+    (
+        "电压",
+        (
+            ("U1_tRMS", True),
+            ("U2_tRMS", True),
+            ("U3_tRMS", True),
+            ("U_tRMS", False),
+            ("U12_tRMS", False),
+            ("U23_tRMS", False),
+            ("U31_tRMS", False),
+            ("U1_fundRMS", False),
+            ("U2_fundRMS", False),
+            ("U3_fundRMS", False),
+            ("U1_THD", False),
+            ("U2_THD", False),
+            ("U3_THD", False),
+            ("U1_fluc_Pst", False),
+            ("U2_fluc_Pst", False),
+            ("U3_fluc_Pst", False),
+        ),
+    ),
+    (
+        "电流",
+        (
+            ("I1_tRMS", True),
+            ("I2_tRMS", True),
+            ("I3_tRMS", True),
+            ("I_tRMS", False),
+            ("I1_fundRMS", False),
+            ("I2_fundRMS", False),
+            ("I3_fundRMS", False),
+            ("I1_THD", False),
+            ("I2_THD", False),
+            ("I3_THD", False),
+        ),
+    ),
+    (
+        "功率",
+        (
+            ("P1_t", True),
+            ("P2_t", True),
+            ("P3_t", True),
+            ("P_t", True),
+            ("Q1_t", False),
+            ("Q2_t", False),
+            ("Q3_t", False),
+            ("Q_t", True),
+            ("Q_fund", False),
+            ("S1_t", False),
+            ("S2_t", False),
+            ("S3_t", False),
+            ("S_t", True),
+        ),
+    ),
+    (
+        "功率因数",
+        (
+            ("PF1_t", False),
+            ("PF2_t", False),
+            ("PF3_t", False),
+            ("PF_t", True),
+        ),
+    ),
+    (
+        "频率",
+        (("F_fund", True),),
+    ),
+    (
+        "电能",
+        (
+            ("W1_t", False),
+            ("W2_t", False),
+            ("W3_t", False),
+            ("W_t", False),
+        ),
+    ),
+)
+
+
 def read_dewetron_item_names() -> Tuple[List[str], str]:
     from app.context import get_app_context
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from utils.blockly_command_profile import CommandProfileStore, bind_blockly
+from utils.blockly_command_profile import CommandProfileStore, bind_blockly, bind_report
 
 PROFILE = {
     "equId": "AC1",
@@ -99,3 +99,76 @@ def test_instrument_slot_maps_onto_blockly_equ_id():
         store=store,
     )
     assert actions[0]["comContent"] == "VOLT 230"
+
+
+def test_catalog_verb_keeps_the_blockly_value():
+    store = CommandProfileStore()
+    store.replace(
+        {
+            "equId": "AC1",
+            "equFirmName": "CHROMA",
+            "equNum": "61800",
+            "matched": True,
+            "commands": [
+                {"key": "VOLT", "comContent": "VOLT:AC", "mode": "write"},
+                {"key": "FREQ", "comContent": "FREQ {1}", "mode": "write"},
+            ],
+        }
+    )
+    actions = bind_blockly(
+        "EQID^AC1,write^VOLT^230^;EQID^AC1,write^FREQ^50^;",
+        store=store,
+    )
+    by_key = {item["key"]: item["command"] for item in actions if item.get("key")}
+    assert by_key["VOLT"] == "VOLT:AC 230"
+    assert by_key["FREQ"] == "FREQ 50"
+
+
+def test_compare_wait_and_missing_are_separate_ops():
+    store = CommandProfileStore()
+    store.replace(
+        {
+            "equId": "AC1",
+            "equFirmName": "CHROMA",
+            "equNum": "61800",
+            "matched": True,
+            "commands": [{"key": "VOLT", "comContent": "VOLT:AC {1}", "mode": "write"}],
+        }
+    )
+    actions = bind_blockly(
+        "MEAS^BOX.temp,<,50;EQID^AC1,write^VOLT^230^;WaitTime^5^min^;"
+        "EQID^AC1,write^FREQ^50^;EQID^B1,write^solar_overload^;",
+        store=store,
+    )
+    compare = next(item for item in actions if item["op"] == "compare")
+    assert compare["equId"] == "BOX"
+    assert compare["key"] == "temp"
+    assert compare["cmp"] == "<"
+    assert compare["value"] == "50"
+    assert actions[1]["command"] == "VOLT:AC 230"
+    assert actions[1]["args"] == ["230"]
+    report = bind_report(actions)
+    assert [item["key"] for item in report["missing"]] == ["FREQ"]
+    assert [item["key"] for item in report["notInstrument"]] == ["solar_overload"]
+    assert report["ready"] is False
+
+
+def test_chroma_ip_brand_maps_to_chroma_profile():
+    store = CommandProfileStore()
+
+    def fetch(**kwargs):
+        assert kwargs["equ_firm_name"] == "CHROMA"
+        return {
+            "equFirmName": "CHROMA",
+            "equNum": "61800",
+            "matched": True,
+            "commands": [{"key": "VOLT", "comContent": "VOLT:AC {1}", "mode": "write"}],
+        }
+
+    actions = bind_blockly(
+        "EQID^AC1,write^VOLT^230^;",
+        {"instruments": [{"slot": "ac", "brand": "chroma_ip", "model": "61800"}]},
+        fetch=fetch,
+        store=store,
+    )
+    assert actions[0]["command"] == "VOLT:AC 230"

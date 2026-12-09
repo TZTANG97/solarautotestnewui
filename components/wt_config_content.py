@@ -1221,7 +1221,7 @@ def build_wt1806e_content(parent):
 # WT5000 配置内容
 # ═══════════════════════════════════════════════════════════════════════════
 def build_wt5000_content(parent):
-    """构建 WT5000 配置内容（不含顶部按钮栏），返回 QScrollArea。元素 1–4。"""
+    """构建 WT5000 配置内容（不含顶部按钮栏），返回 QScrollArea。元素 1–7。"""
     scroll = QtWidgets.QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setStyleSheet(
@@ -1256,7 +1256,11 @@ def build_wt5000_content(parent):
         wg.addWidget(_make_lbl(lbl_text), r, 0)
         _make_combo(parent, f"comboBox_Sigm{prefix}1", ["---", "1P3W", "3P3W", "3P4W", "3V3A"])
         wg.addWidget(getattr(parent, f"comboBox_Sigm{prefix}1"), r, 1)
-        _make_combo(parent, f"comboBox_Sigm{prefix}2", ["Element1", "Element2", "Element3", "Element4"])
+        _make_combo(
+            parent,
+            f"comboBox_Sigm{prefix}2",
+            ["Element1", "Element2", "Element3", "Element4", "Element5", "Element6", "Element7"],
+        )
         wg.addWidget(getattr(parent, f"comboBox_Sigm{prefix}2"), r, 2)
 
     g12 = QtWidgets.QGroupBox(wireGrp)

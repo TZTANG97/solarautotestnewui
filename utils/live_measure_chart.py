@@ -2,7 +2,8 @@
 """实时测量曲线分组：按量纲分栏，避免 U/I/P/λ/F 挤在同一纵轴。"""
 from __future__ import annotations
 
-from typing import Dict, List, Sequence, Tuple
+import time
+from typing import Dict, List, Optional, Sequence, Tuple
 
 # Soft Panel / Oxygen 习惯：同类量一栏，各自量程
 _GROUP_ORDER = (
@@ -11,6 +12,7 @@ _GROUP_ORDER = (
     ("功率 P/S/Q", ("P", "S", "Q", "PC", "PK", "SK", "QK", "WP", "WS", "WQ", "PFND", "PTHD")),
     ("功率因数 / 相位", ("LAMBDA", "PHI", "PF", "PFK", "LAMBDAFND")),
     ("频率", ("FU", "FI", "FREQ", "F")),
+    ("电能", ("W", "WH")),
     ("其它", ()),
 )
 
@@ -23,6 +25,14 @@ _COLORS = (
     "#0891b2",
     "#be123c",
     "#4d7c0f",
+    "#0f766e",
+    "#c026d3",
+    "#ea580c",
+    "#1d4ed8",
+    "#b45309",
+    "#047857",
+    "#9333ea",
+    "#0369a1",
 )
 
 
@@ -80,6 +90,8 @@ def _match_group(root: str) -> str:
         return "电压 U"
     if upper[:1] == "I" or "CURR" in upper:
         return "电流 I"
+    if upper[:1] == "W" or upper.startswith("WH"):
+        return "电能"
     if upper[:1] in ("P", "S", "Q") or "POWER" in upper or "WATT" in upper:
         return "功率 P/S/Q"
     if upper[:1] == "F" or "FREQ" in upper or "HZ" in upper:
@@ -98,6 +110,68 @@ def group_series(names: Sequence[str]) -> List[Tuple[str, List[str]]]:
         if rows:
             out.append((title, rows))
     return out
+
+
+def format_clock(timestamp: float) -> str:
+    """曲线和区间用的钟点，精确到 0.1 秒。"""
+    local = time.localtime(timestamp)
+    tenth = int(timestamp * 10) % 10
+    return time.strftime("%H:%M:%S", local) + f".{tenth}"
+
+
+def indices_between(
+    times: Sequence[float],
+    start: float,
+    end: float,
+) -> Optional[Tuple[int, int]]:
+    """时间区间对应的样本下标。区间外的点不算。"""
+    if not times:
+        return None
+    lo_t, hi_t = (start, end) if start <= end else (end, start)
+    found = [index for index, stamp in enumerate(times) if lo_t <= float(stamp) <= hi_t]
+    if not found:
+        return None
+    return found[0], found[-1]
+
+
+def format_tick(value: float) -> str:
+    """纵轴用普通数字。功率 1980 不要写成 1.98e+03。"""
+    if value != value:
+        return ""
+    magnitude = abs(value)
+    if magnitude >= 1_000_000 or (0 < magnitude < 0.001):
+        return f"{value:.4g}"
+    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def range_stats(
+    series: Dict[str, Sequence[float]],
+    start: int,
+    end: int,
+) -> List[Dict[str, float]]:
+    """拖拽区间里每个通道的平均、最小、最大。空点和 NaN 不进统计。"""
+    lo = max(0, min(int(start), int(end)))
+    hi = max(int(start), int(end))
+    rows: List[Dict[str, float]] = []
+    for name, values in series.items():
+        window = [
+            float(value)
+            for value in list(values)[lo : hi + 1]
+            if value == value
+        ]
+        if not window:
+            continue
+        rows.append(
+            {
+                "name": name,
+                "avg": sum(window) / len(window),
+                "min": min(window),
+                "max": max(window),
+                "n": float(len(window)),
+            }
+        )
+    return rows
 
 
 def y_range(values: Sequence[float], *, pad_ratio: float = 0.08) -> Tuple[float, float]:

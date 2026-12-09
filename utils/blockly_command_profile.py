@@ -54,6 +54,22 @@ _SLOT_EQU = {
     "bench": "B1",
 }
 
+# 台上品牌写法不统一。取配置档前收成命令库里的厂商名。
+_FIRM_ALIAS = {
+    "chroma": "CHROMA",
+    "chroma_ip": "CHROMA",
+    "致茂": "CHROMA",
+    "itech": "ITECH",
+    "爱科": "ITECH",
+    "yokogawa": "YOKOGAWA",
+    "横河": "YOKOGAWA",
+    "bluesight": "Bluesight",
+    "蓝点": "Bluesight",
+    "keysight": "Keysight",
+    "是德": "Keysight",
+    "dewetron": "DEWETRON",
+}
+
 
 def blockly_equ_ids(item: Dict[str, Any]) -> List[str]:
     """仪器槽位和业务号都挂到同一套配置档上，Blockly 里的 EQID 才能查到。"""
@@ -139,10 +155,17 @@ STORE = CommandProfileStore()
 
 
 def fill_template(template: str, params: Iterable[str]) -> str:
+    values = [str(item) for item in params if str(item) != ""]
     out = str(template or "")
-    for index, value in enumerate(params, start=1):
-        out = out.replace("{" + str(index) + "}", str(value))
-    return out
+    used = False
+    for index, value in enumerate(values, start=1):
+        token = "{" + str(index) + "}"
+        if token in out:
+            out = out.replace(token, value)
+            used = True
+    if used or not values:
+        return out
+    return (out + " " + " ".join(values)).strip()
 
 
 def _devices_from_params(params: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -160,15 +183,46 @@ def _devices_from_params(params: Dict[str, Any]) -> List[Dict[str, Any]]:
     return found
 
 
+def canonical_firm_name(name: str) -> str:
+    text = _text(name)
+    if not text:
+        return ""
+    return _FIRM_ALIAS.get(text.lower(), text)
+
+
 def device_identity(item: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "equId": _text(item.get("equId") or item.get("equ_id") or item.get("id")),
         "equFirmId": item.get("equFirmId", item.get("equ_firm_id", item.get("firmId"))),
-        "equFirmName": _text(
+        "equFirmName": canonical_firm_name(
             item.get("equFirmName") or item.get("firm") or item.get("firmName") or item.get("brand")
         ),
         "equNum": _text(item.get("equNum") or item.get("equ_num") or item.get("model")),
         "deviceType": _text(item.get("deviceType") or item.get("device_type") or item.get("slot")),
+    }
+
+
+def _not_instrument_key(key: str) -> bool:
+    """试验块和界面控件不是发给仪器的命令。"""
+    name = _text(key)
+    low = name.lower()
+    return low.startswith("solar_") or low.startswith(("textedit_", "checkbox_", "combobox_"))
+
+
+def _parse_meas(stmt: str) -> Dict[str, Any]:
+    """MEAS^{箱}.{项},{比较符},{值} → compare。结构词不留在操作里。"""
+    body = stmt.split("^", 1)[1] if "^" in stmt else ""
+    bits = [part for part in body.split(",") if part != ""]
+    target = bits[0] if bits else ""
+    equ_id, key = "", target
+    if "." in target:
+        equ_id, key = target.split(".", 1)
+    return {
+        "op": "compare",
+        "equId": equ_id,
+        "key": key,
+        "cmp": bits[1] if len(bits) > 1 else "",
+        "value": bits[2] if len(bits) > 2 else "",
     }
 
 
@@ -187,8 +241,15 @@ def refresh_profiles(
                 updated += 1
             continue
         ident = device_identity(item)
-        mark = (str(ident.get("equFirmId") or ident["equFirmName"]), ident["equNum"], ident["equId"])
-        if mark in seen or not (ident["equNum"] or ident["equId"]):
+        firm_mark = ident["equFirmName"]
+        if ident.get("equFirmId") is not None and str(ident.get("equFirmId")).strip() != "":
+            firm_mark = str(ident.get("equFirmId"))
+        mark = (firm_mark, ident["equNum"], ident["equId"])
+        if not ident["equNum"] and not ident["equId"]:
+            if ident["equFirmName"]:
+                target.last_errors.append(f"{ident['equFirmName']} 没有型号，对不上配置档")
+            continue
+        if mark in seen:
             continue
         seen.add(mark)
         if fetch is None:
@@ -234,7 +295,7 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
             )
             continue
         if low.startswith("meas^"):
-            actions.append({"op": "meas", "text": stmt})
+            actions.append(_parse_meas(stmt))
             continue
         for field in stmt.split(","):
             if not field:
@@ -254,22 +315,52 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
             else:
                 key = head
                 params = parts[1:]
+            if key.lower() == "waittime":
+                actions.append(
+                    {
+                        "op": "wait",
+                        "equId": equ_id,
+                        "amount": params[0] if params else "",
+                        "unit": params[1] if len(params) > 1 else "",
+                    }
+                )
+                continue
             if key.lower() in _STRUCTURAL:
                 continue
             row = target.lookup(equ_id, key)
             if not row:
-                actions.append({"op": "unmapped", "equId": equ_id, "key": key, "params": params})
+                actions.append(
+                    {
+                        "op": "unmapped",
+                        "equId": equ_id,
+                        "key": key,
+                        "args": params,
+                        "role": "not_instrument" if _not_instrument_key(key) else "missing",
+                    }
+                )
                 continue
+            command = fill_template(_text(row.get("comContent")), params)
             actions.append(
                 {
                     "op": _text(row.get("mode")) or "write",
                     "equId": equ_id,
                     "key": key,
-                    "comContent": fill_template(_text(row.get("comContent")), params),
-                    "params": params,
+                    "args": params,
+                    "command": command,
+                    "comContent": command,
                 }
             )
     return actions
+
+
+def bind_report(actions: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+    """开跑前检查。缺仪器命令与试验块、界面控件分开。"""
+    rows = [item for item in actions if isinstance(item, dict)]
+    missing = [item for item in rows if item.get("op") == "unmapped" and item.get("role") == "missing"]
+    skipped = [
+        item for item in rows if item.get("op") == "unmapped" and item.get("role") == "not_instrument"
+    ]
+    return {"ready": not missing, "missing": missing, "notInstrument": skipped}
 
 
 def bind_blockly(

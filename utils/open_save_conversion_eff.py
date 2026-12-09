@@ -66,6 +66,9 @@ _FIXED_NAMES = (
     "spinBox_ConvAcElements",
     "comboBox_ConvDcModel",
     "spinBox_ConvDcElements",
+    "checkBox_ConvAutoRange",
+    "textEdit_ConvSavePath",
+    "textEdit_ConvFileName",
 )
 
 
@@ -88,8 +91,17 @@ def _iv_names() -> List[str]:
     return names
 
 
+def _wiring_names() -> List[str]:
+    names = []
+    for key in ("ConvM1", "ConvM2"):
+        for side in ("Ac", "Dc"):
+            for number in range(1, 8):
+                names.append("checkBox_%s_%s%d" % (key, side, number))
+    return names
+
+
 def _control_names() -> List[str]:
-    return list(_FIXED_NAMES) + _channel_names() + _iv_names()
+    return list(_FIXED_NAMES) + _wiring_names() + _channel_names() + _iv_names()
 
 
 def _read_value(widget) -> str:
@@ -127,6 +139,31 @@ def _write_value(widget, value: str) -> None:
         widget.setPlainText(str(value))
 
 
+def _meter_rate_fields(stack, prefix: str) -> List[tuple]:
+    if stack is None:
+        return []
+    fields = []
+    for index in range(stack.count()):
+        page = stack.widget(index)
+        rate = page.findChild(QComboBox, "comboBox_ReplaceRate")
+        fields.append(("%s%d_rate" % (prefix, index), rate))
+    return fields
+
+
+def _meter_item_fields(stack, prefix: str) -> List[tuple]:
+    """每一页上的元件、有功、Sigma 都要进设定档，重新打开还在。"""
+    if stack is None:
+        return []
+    fields = []
+    for index in range(stack.count()):
+        page = stack.widget(index)
+        for box in page.findChildren(QCheckBox):
+            name = box.objectName()
+            if name.startswith("checkBox_Set"):
+                fields.append(("%s%d_%s" % (prefix, index, name), box))
+    return fields
+
+
 def _wt_fields(ui) -> List[tuple]:
     stacked = getattr(ui, "_wtStacked", None)
     if stacked is None:
@@ -135,10 +172,25 @@ def _wt_fields(ui) -> List[tuple]:
     for index in range(stacked.count()):
         page = stacked.widget(index)
         eta = page.findChild(QCheckBox, "checkBox_SetEta1")
-        rate = page.findChild(QComboBox, "comboBox_ReplaceRate")
         fields.append(("wt%d_eta1" % index, eta))
-        fields.append(("wt%d_rate" % index, rate))
+    fields.extend(_meter_rate_fields(stacked, "wt"))
+    fields.extend(_meter_item_fields(stacked, "wt"))
+    dc_stack = getattr(ui, "_convDcStack", None)
+    fields.extend(_meter_rate_fields(dc_stack, "dcwt"))
+    fields.extend(_meter_item_fields(dc_stack, "dcwt"))
     return fields
+
+
+def _write_rate(widget, value: str) -> None:
+    text = str(value or "").strip()
+    if widget is None or not text:
+        return
+    index = widget.findText(text)
+    if index < 0:
+        widget.addItem(text)
+        index = widget.findText(text)
+    if index >= 0:
+        widget.setCurrentIndex(index)
 
 
 def _rows(ui):
@@ -193,12 +245,16 @@ def read_conversion_eff_csv(path: str, ui) -> str:
         for index, header in enumerate(headers)
     }
     for name, value in paired.items():
-        if name in {"Style"} or name.startswith("wt"):
+        if name in {"Style"} or name.startswith("wt") or name.startswith("dcwt"):
             continue
         _write_value(getattr(ui, name, None), value)
     widgets = {key: widget for key, widget in _wt_fields(ui)}
     for key, widget in widgets.items():
-        if key in paired:
+        if key not in paired:
+            continue
+        if key.endswith("_rate"):
+            _write_rate(widget, paired[key])
+        else:
             _write_value(widget, paired[key])
     try:
         mode, config = read_dewetron_tail_columns(headers, values)

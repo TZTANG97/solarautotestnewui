@@ -218,6 +218,32 @@ def _per_test_dwell_01s(ui) -> int:
     return int(round(h * 36000 + m * 600))
 
 
+def _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, error):
+    return {
+        "ok": False,
+        "error": error,
+        "dc_errors": dc_errors,
+        "commands": commands,
+        "steps": steps,
+        "wt_type": wt_type,
+        "test_program": test_program,
+        "wt_is_checked": wt_is_checked,
+        "file_names": [],
+        "dwell_01s": 0,
+        "wt_rounds": 0,
+        "wt_continuous": False,
+        "point_metas": [],
+    }
+
+
+def _panel_schedule(ui) -> Optional[List[dict]]:
+    panel = getattr(ui, "staticMpptPanel", None)
+    if panel is None or not bool(getattr(panel, "en50530_active", lambda: False)()):
+        return None
+    points = panel.schedule_points()
+    return list(points)
+
+
 def _apply_pn_order(levels: List[float], pn_order) -> List[float]:
     """未传入顺序时保持勾选表原序。传入时按该顺序排已勾选的功率。"""
     if not pn_order:
@@ -236,6 +262,7 @@ def build_static_mppt_bluesight_plan(
     dc_iv_resolver=None,
     per_dc_factor=None,
     pn_order=None,
+    boot_at_first_point=False,
 ) -> Dict[str, Any]:
     """生成蓝电静态 MPPT 命令计划（普通 AC/DC/WT 行，无 MPPT_step*）。"""
     if wt_config_dict is None:
@@ -276,6 +303,8 @@ def build_static_mppt_bluesight_plan(
         from utils.wt_recording_mode import insert_project_gap_before_last_wt_config
         commands[:] = insert_project_gap_before_last_wt_config(commands)
 
+    schedule = _panel_schedule(ui)
+
     if ui.checkBox_S1.isChecked():
         step_rows = []
         try:
@@ -311,20 +340,41 @@ def build_static_mppt_bluesight_plan(
         commands.append(row)
         step_rows.append(row)
 
-        # 启机：用第一个启用电压点的 IV @100% 把 DC 拉起来
+        # 启机：EN 50530 用第一个功率点的曲线；否则用第一个启用电压点 @100%。
         startup_band = None
-        for band in ("Vnom", "Vmin", "Vmax"):
-            if _band_enabled_on_any_dc(ui, band):
-                startup_band = band
-                break
-        if startup_band is None:
+        startup_iv = None
+        startup_pf = 100.0
+        if schedule:
+            startup_iv = schedule[0]
+        elif boot_at_first_point:
+            preview_bands = [band for band in VOLTAGE_BANDS if _band_enabled_on_any_dc(ui, band)]
+            preview_levels = _apply_pn_order(
+                _selected_pn_levels(ui) if ui.checkBox_S2.isChecked() else [],
+                pn_order,
+            )
+            if preview_bands and preview_levels:
+                startup_band = preview_bands[0]
+                startup_pf = preview_levels[0]
+        else:
+            for band in ("Vnom", "Vmin", "Vmax"):
+                if _band_enabled_on_any_dc(ui, band):
+                    startup_band = band
+                    break
+        if startup_iv is None and startup_band is None:
             dc_errors.append("请至少勾选一个电压点（建议 Vnom）")
         else:
-            vmp, imp, voc, isc = _read_band_iv(ui, startup_band)
+            if startup_iv is not None:
+                vmp = startup_iv["vmp"]
+                imp = startup_iv["imp"]
+                voc = startup_iv["voc"]
+                isc = startup_iv["isc"]
+                startup_pf = 100.0
+            else:
+                vmp, imp, voc, isc = _read_band_iv(ui, startup_band)
             for ch, device, dc_num, label in s1_dc_slots(ui):
                 if not getattr(ui, "checkBox_S1_DC%d" % ch).isChecked():
                     continue
-                code, iv_cmds = dc_iv_resolver(vmp, imp, voc, isc, 100.0, dc_num)
+                code, iv_cmds = dc_iv_resolver(vmp, imp, voc, isc, startup_pf, dc_num)
                 iv_cmds = _stamp_bluesight_ff(ui, iv_cmds)
                 if code == "err1":
                     dc_errors.append("%s启机赋值错误" % label)
@@ -370,109 +420,139 @@ def build_static_mppt_bluesight_plan(
             if wt_type:
                 test_program.append(["12", wt_type])
 
-    pn_levels = _selected_pn_levels(ui) if ui.checkBox_S2.isChecked() else []
-    pn_levels = _apply_pn_order(pn_levels, pn_order)
-    if not pn_levels:
-        return {
-            "ok": False,
-            "error": "请至少勾选一个测试功率段（建议 100%）",
-            "dc_errors": dc_errors,
-            "commands": commands,
-            "steps": steps,
-            "wt_type": wt_type,
-            "test_program": test_program,
-            "wt_is_checked": wt_is_checked,
-            "file_names": [],
-            "dwell_01s": 0,
-            "wt_rounds": 0,
-            "wt_continuous": False,
-            "point_metas": [],
-        }
-
-    bands = [b for b in VOLTAGE_BANDS if _band_enabled_on_any_dc(ui, b)]
-    if not bands:
-        return {
-            "ok": False,
-            "error": "请至少勾选一个电压点（Vmin/Vnom/Vmax）",
-            "dc_errors": dc_errors,
-            "commands": commands,
-            "steps": steps,
-            "wt_type": wt_type,
-            "test_program": test_program,
-            "wt_is_checked": wt_is_checked,
-            "file_names": [],
-            "dwell_01s": 0,
-            "wt_rounds": 0,
-            "wt_continuous": False,
-            "point_metas": [],
-        }
-
-    try:
-        dwell_01s = _per_test_dwell_01s(ui)
+    jobs: List[dict] = []
+    wait_01s = 0
+    bands = []
+    pn_levels = []
+    if schedule is not None:
+        if not schedule:
+            return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "请至少勾选一个功率点")
+        panel = ui.staticMpptPanel
+        try:
+            dwell_01s = int(panel.point_dwell_01s())
+            wait_01s = int(panel.wait_dwell_01s())
+        except (TypeError, ValueError):
+            dwell_01s = 0
         if dwell_01s <= 0:
-            raise ValueError("dwell")
-    except (TypeError, ValueError):
-        return {
-            "ok": False,
-            "error": "单次测试时长无效（请填 小时/分钟）",
-            "dc_errors": dc_errors,
-            "commands": commands,
-            "steps": steps,
-            "wt_type": wt_type,
-            "test_program": test_program,
-            "wt_is_checked": wt_is_checked,
-            "file_names": [],
-            "dwell_01s": 0,
-            "wt_rounds": 0,
-            "wt_continuous": False,
-            "point_metas": [],
-        }
+            return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "单个功率点测试时间无效")
+        for point in schedule:
+            jobs.append({
+                "band": point["band"],
+                "pct": float(point["percent"]),
+                "iv": (point["vmp"], point["imp"], point["voc"], point["isc"]),
+                "pf": 100.0,
+                "any_channel": True,
+                "label": point["label"],
+                "p_w": point["p_w"],
+                "vmp": point["vmp"],
+                "imp": point["imp"],
+            })
+    else:
+        pn_levels = _selected_pn_levels(ui) if ui.checkBox_S2.isChecked() else []
+        pn_levels = _apply_pn_order(pn_levels, pn_order)
+        if not pn_levels:
+            return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "请至少勾选一个测试功率段（建议 100%）")
+        bands = [b for b in VOLTAGE_BANDS if _band_enabled_on_any_dc(ui, b)]
+        if not bands:
+            return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "请至少勾选一个电压点（Vmin/Vnom/Vmax）")
+        try:
+            dwell_01s = _per_test_dwell_01s(ui)
+            if dwell_01s <= 0:
+                raise ValueError("dwell")
+        except (TypeError, ValueError):
+            return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "单次测试时长无效（请填 小时/分钟）")
+        panel_for_points = getattr(ui, "staticMpptPanel", None)
+        use_table = panel_for_points is not None and not panel_for_points.en50530_active()
+        for band in bands:
+            vmp, imp, voc, isc = _read_band_iv(ui, band)
+            for pct in pn_levels:
+                pf = pct
+                p_w = 0.0
+                job_dwell = dwell_01s
+                if use_table:
+                    p_w = float(panel_for_points.point_power_w(pct))
+                    base_w = float(panel_for_points.pmpp_w())
+                    if panel_for_points.power_is_custom(pct) and base_w > 0:
+                        pf = p_w / base_w * 100.0
+                    job_dwell = int(round(float(panel_for_points.point_minutes(pct)) * 600))
+                    if job_dwell <= 0:
+                        job_dwell = dwell_01s
+                jobs.append({
+                    "band": band,
+                    "pct": pct,
+                    "iv": (vmp, imp, voc, isc),
+                    "pf": pf,
+                    "any_channel": False,
+                    "label": band,
+                    "p_w": p_w,
+                    "vmp": vmp,
+                    "imp": imp,
+                    "dwell_01s": job_dwell,
+                })
 
     record_mode = get_record_mode(ui)
     wt_continuous = record_mode == MODE_CONTINUOUS
     point_index = 0
-    total_points = len(bands) * len(pn_levels)
+    total_points = len(jobs)
     split_names: List[str] = []
+    measure_01s_total = 0
 
-    for band in bands:
-        vmp, imp, voc, isc = _read_band_iv(ui, band)
-        for pct in pn_levels:
-            point_rows: List[Any] = []
-            maybe_async_start(
-                commands,
-                point_rows,
-                wt_continuous=wt_continuous,
-                wt_is_checked=wt_is_checked,
-                point_index=point_index,
-            )
-            for ch, device, dc_num, label in s1_dc_slots(ui):
-                if not getattr(ui, "checkBox_S1_DC%d" % ch).isChecked():
-                    continue
+    for job in jobs:
+        band = job["band"]
+        pct = job["pct"]
+        vmp, imp, voc, isc = job["iv"]
+        point_rows: List[Any] = []
+        maybe_async_start(
+            commands,
+            point_rows,
+            wt_continuous=wt_continuous,
+            wt_is_checked=wt_is_checked,
+            point_index=point_index,
+        )
+        for ch, device, dc_num, label in s1_dc_slots(ui):
+            if not getattr(ui, "checkBox_S1_DC%d" % ch).isChecked():
+                continue
+            if not job["any_channel"]:
                 band_cb = getattr(ui, "checkBox_S1_DC%d_%s" % (ch, band), None)
                 if band_cb is None or not band_cb.isChecked():
                     continue
-                code, iv_cmds = dc_iv_resolver(vmp, imp, voc, isc, pct, dc_num)
-                iv_cmds = _stamp_bluesight_ff(ui, iv_cmds)
-                if code == "err1":
-                    dc_errors.append("%s@%s@%.0f%%赋值错误" % (label, band, pct))
-                elif code == "err2":
-                    dc_errors.append("%s@%s@%.0f%%Isc超范围" % (label, band, pct))
-                elif code == "err_brand":
-                    dc_errors.append("%sDC命令与厂家不匹配" % label)
-                elif code == "ok" and iv_cmds:
-                    for cmd in iv_cmds:
-                        if point_index > 0 and any(token in cmd for token in _MODE_ONCE_TOKENS):
-                            continue
-                        row = _row_device_write(device, cmd)
-                        commands.append(row)
-                        point_rows.append(row)
-            append_matrix_dwell(
-                commands, point_rows, dwell_01s, wt_continuous=wt_continuous
-            )
-            tag = "StaticMPPT_%s_P%s" % (band, ("%g" % pct).replace(".", "p"))
-            split_names.append(tag)
-            point_metas.append({"band": band, "pn_pct": pct, "file": tag})
-            point_index += 1
+            code, iv_cmds = dc_iv_resolver(vmp, imp, voc, isc, job["pf"], dc_num)
+            iv_cmds = _stamp_bluesight_ff(ui, iv_cmds)
+            if code == "err1":
+                dc_errors.append("%s@%s@%.0f%%赋值错误" % (label, band, pct))
+            elif code == "err2":
+                dc_errors.append("%s@%s@%.0f%%Isc超范围" % (label, band, pct))
+            elif code == "err_brand":
+                dc_errors.append("%sDC命令与厂家不匹配" % label)
+            elif code == "ok" and iv_cmds:
+                for cmd in iv_cmds:
+                    if point_index > 0 and any(token in cmd for token in _MODE_ONCE_TOKENS):
+                        continue
+                    row = _row_device_write(device, cmd)
+                    commands.append(row)
+                    point_rows.append(row)
+        if wait_01s > 0:
+            settle = _row_ac_wait_idn(wait_01s, slot=9 if wt_continuous else 6)
+            commands.append(settle)
+            point_rows.append(settle)
+        this_dwell = int(job.get("dwell_01s") or dwell_01s)
+        measure_01s_total += this_dwell
+        append_matrix_dwell(
+            commands, point_rows, this_dwell, wt_continuous=wt_continuous
+        )
+        tag = "StaticMPPT_%s_P%s" % (band, ("%g" % pct).replace(".", "p"))
+        split_names.append(tag)
+        point_metas.append({
+            "band": band,
+            "label": job["label"],
+            "pn_pct": pct,
+            "file": tag,
+            "vmp": job["vmp"],
+            "imp": job["imp"],
+            "p_w": job["p_w"],
+            "progress": "0%",
+        })
+        point_index += 1
 
     maybe_async_end(
         commands,
@@ -530,6 +610,7 @@ def build_static_mppt_bluesight_plan(
         "wt_is_checked": wt_is_checked,
         "file_names": file_names,
         "dwell_01s": dwell_01s,
+        "measure_01s_total": measure_01s_total,
         "wt_rounds": wt_rounds,
         "wt_continuous": wt_continuous,
         "point_metas": point_metas,

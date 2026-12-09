@@ -53,28 +53,30 @@ def _add_next(ui) -> None:
 
 
 def apply_dc_source_count(ui, count: int) -> int:
-    """按首页选择的台数补齐或去掉第 5 路及以后的配置页。"""
+    """按首页选择的台数补齐或去掉第 5 路及以后的配置页，并刷新已经打开的试验页。"""
     from utils.dc_channels import channel_numbers, set_channel_count
 
     set_channel_count(count)
-    if not getattr(ui, "_extra_dc_installed", False):
-        return max(channel_numbers() or [4])
-    wanted = set(channel_numbers())
-    for n in sorted(wanted):
-        if n > 4:
-            _ensure_page(ui, n)
-    for n in sorted(list(getattr(ui, "_extra_dc_pages", {}) or {}), reverse=True):
-        if n not in wanted:
-            _remove_page(ui, n, confirm=False)
-    _sync_count_spin(ui)
-    _sync_static_mppt_dialogs()
+    if getattr(ui, "_extra_dc_installed", False):
+        try:
+            wanted = set(channel_numbers())
+            for n in sorted(wanted):
+                if n > 4:
+                    _ensure_page(ui, n)
+            for n in sorted(list(getattr(ui, "_extra_dc_pages", {}) or {}), reverse=True):
+                if n not in wanted:
+                    _remove_page(ui, n, confirm=False)
+            _sync_count_spin(ui)
+            _sync_static_mppt_dialogs()
+        except Exception as exc:
+            print("[直流路] 按台数调整菜单失败: %s" % exc, flush=True)
     try:
         from components.dc_channel_rows import refresh_known_uis
 
         refresh_known_uis()
     except Exception as exc:
         print("[直流路] 试验页刷新失败: %s" % exc, flush=True)
-    return max(wanted or {4})
+    return max(channel_numbers() or [4])
 
 
 def _sync_count_spin(ui) -> None:

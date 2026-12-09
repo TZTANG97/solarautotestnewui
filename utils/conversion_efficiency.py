@@ -52,7 +52,8 @@ def _measure_after_first_curve(commands: List[Any]) -> List[Any]:
         row = commands[index]
         if not row:
             continue
-        if str(row[2]).startswith("BLUESIGHT:STC"):
+        # 同一功率点会先给每一路写曲线。中间夹着 SYST:MODE，不能在第一路 STC 处停下。
+        if str(row[0]).startswith("DC"):
             end = index
             continue
         if end is not None:
@@ -69,6 +70,8 @@ def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
     """功率从 5% 走到 100%。功率计配置带上两台有功，供开测时左右拼表。"""
     if "pn_order" not in kwargs:
         kwargs["pn_order"] = SOP_POWER_ORDER
+    # 静态 MPPT 启机用额定 100%。转换效率要从 5% 轻载走起，不能先打满。
+    kwargs["boot_at_first_point"] = True
     from utils.wt_pair_efficiency import merge_pair_into_config
 
     config = merge_pair_into_config(kwargs.get("wt_config_dict"), ui)
@@ -76,4 +79,26 @@ def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
     plan = build_static_mppt_bluesight_plan(ui, **kwargs)
     plan = retag_static_mppt_plan(plan)
     plan["commands"] = _measure_after_first_curve(list(plan.get("commands") or []))
+    from utils.wt_pair_efficiency import apply_user_save_target
+    from utils.wt_recording_mode import patch_last_upper_wt_config
+
+    apply_user_save_target(plan["commands"], ui)
+    if plan.get("ok") and plan.get("wt_continuous"):
+        # 页面上的停机时间是单台模板默认 5 分钟。到点会停表，后面的功率点驻留也会被跳过。
+        patch_last_upper_wt_config(
+            plan["commands"],
+            stop_time=stop_time_for_measure(plan.get("measure_01s_total")),
+        )
     return plan
+
+
+def stop_time_for_measure(measure_01s) -> str:
+    """按各功率点测量时长合计，再留 90 秒给启停。不用操作员填的停机时间。"""
+    try:
+        total_01s = int(measure_01s or 0)
+    except (TypeError, ValueError):
+        total_01s = 0
+    stop_sec = max(20, int(round(total_01s / 10.0 + 90)))
+    hours, rem = divmod(stop_sec, 3600)
+    minutes, seconds = divmod(rem, 60)
+    return "%02d:%02d:%02d" % (hours, minutes, seconds)

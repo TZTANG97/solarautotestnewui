@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Build a distributable SolarAutoTest setup zip for other PCs.
@@ -12,6 +12,8 @@ param(
     [string]$OssPrefix = "solarautotest/updates",
     [string]$OssEndpoint = "",
     [string]$Version = "",
+    [string]$ReleaseNotes = "",
+    [string]$ReleaseNotesFile = "",
     [switch]$PublishEmkuOss,
     [switch]$PublishGitLab,
     [switch]$SkipBundleUv
@@ -40,6 +42,12 @@ if (-not $Version) {
     $Version = Get-Date -Format "yyyyMMdd.HHmm"
 }
 $pkgVersion = $Version.Trim()
+if (-not $ReleaseNotes.Trim() -and $ReleaseNotesFile) {
+    if (-not (Test-Path -LiteralPath $ReleaseNotesFile)) {
+        throw ("版本说明文件不存在: " + $ReleaseNotesFile)
+    }
+    $ReleaseNotes = [IO.File]::ReadAllText($ReleaseNotesFile, (New-Object System.Text.UTF8Encoding $false)).Trim()
+}
 $zipPath = Join-Path $OutDir ("SolarAutoTest-Setup-" + $pkgVersion + ".zip")
 
 Write-Host "Repo:  $repoRoot"
@@ -204,11 +212,15 @@ if ($PublishDir) {
     }
     $destZip = Join-Path $PublishDir ("SolarAutoTest-Setup-" + $pkgVersion + ".zip")
     Copy-Item -Force $zipPath $destZip
+    if (-not $ReleaseNotes.Trim()) {
+        throw "发版必须写版本说明（-ReleaseNotes 或 -ReleaseNotesFile）。IOT 软件升级管理用这段文字当版本信息。"
+    }
     $manifest = [ordered]@{
         version  = $pkgVersion
         zip_name = [IO.Path]::GetFileName($destZip)
         built    = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         size_mb  = $sizeMb
+        notes    = $ReleaseNotes.Trim()
     }
     $jsonPath = Join-Path $PublishDir "latest.json"
     ($manifest | ConvertTo-Json) | Set-Content -Path $jsonPath -Encoding UTF8
@@ -265,6 +277,9 @@ if ($httpBaseForManifest) { $mfArgs += @("-HttpBaseUrl", $httpBaseForManifest) }
 if ($LASTEXITCODE -ne 0) { throw "Build-FileManifest failed: $LASTEXITCODE" }
 
 if ($PublishHttpBaseUrl -or $PublishEmkuOss) {
+    if (-not $ReleaseNotes.Trim()) {
+        throw "发版必须写版本说明（-ReleaseNotes 或 -ReleaseNotesFile）。IOT 软件升级管理用这段文字当版本信息。"
+    }
     $httpPub = Join-Path $PSScriptRoot "Publish-HttpChannel.ps1"
     $argList = @(
         "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -274,6 +289,9 @@ if ($PublishHttpBaseUrl -or $PublishEmkuOss) {
         "-OutDir", $channelPrep,
         "-StageRoot", $stage
     )
+    $notesFile = Join-Path $OutDir "release-notes.txt"
+    [IO.File]::WriteAllText($notesFile, $ReleaseNotes.Trim(), (New-Object System.Text.UTF8Encoding $false))
+    $argList += @("-ReleaseNotesFile", $notesFile)
     if ($PublishHttpBaseUrl) { $argList += @("-HttpBaseUrl", $PublishHttpBaseUrl) }
     if ($PublishEmkuOss) {
         $argList += @("-UseEmkuOss")

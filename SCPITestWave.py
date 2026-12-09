@@ -606,6 +606,83 @@ def _dc_controller_for(channel):
     return _extra_dc_controllers.get(n)
 
 
+def _take_parallel_dc_batch(rows):
+    from utils.dc_parallel_batch import take_parallel_dc_writes
+
+    return take_parallel_dc_writes(rows)
+
+
+def _dc_ready_for_batch(channel, label):
+    """开写前在主线程上把掉线的这一路接回来。写本身不在这里发。"""
+    controller = _dc_controller_for(channel)
+    if controller is None:
+        return None
+    if getattr(controller, "handle", None) is None:
+        try:
+            controller.try_reconnect(label)
+        except Exception as exc:
+            print(exc)
+    return controller
+
+
+def _run_parallel_dc_batch(groups) -> str:
+    """多路同时写。全部回完才返回，调用方再进入后面的停留。返回 end 表示试验已结束。"""
+    from utils.dc_parallel_batch import recover_channel_order, run_dc_write_groups
+
+    ready = {}
+    for channel, _items in groups:
+        label = "DC%d" % channel
+        ready[channel] = _dc_ready_for_batch(channel, label)
+
+    def _stopped():
+        return strTestStatusFlag == "结束"
+
+    def _write_one(channel, command):
+        controller = ready.get(channel)
+        label = "DC%d" % channel
+        if controller is None or getattr(controller, "handle", None) is None:
+            raise RuntimeError("%s未连接，跳过该命令" % label)
+        # 重连留在主线程。这里只写这一路自己的连接，避免多路一起抢重连。
+        return controller.write_command(command, label=label, auto_reconnect=False)
+
+    print("[直流] %d 路同时写" % len(groups), flush=True)
+    results = run_dc_write_groups(groups, _write_one, _stopped)
+
+    def _retry_one(channel, command):
+        controller = ready.get(channel)
+        label = "DC%d" % channel
+        if controller is None:
+            raise RuntimeError("%s未连接，跳过该命令" % label)
+        return controller.write_command(command, label=label, auto_reconnect=True)
+
+    results = recover_channel_order(results, _retry_one, _stopped)
+    for offset, channel, command, ok, error in results:
+        label = "DC%d" % channel
+        if not ok:
+            if error not in ("未写",):
+                print("%s %s" % (label, error or "写失败"))
+                try:
+                    logger.error("%s %s: %s" % (label, error or "写失败", _format_dc_cmd_for_log(command)))
+                except Exception:
+                    pass
+            continue
+        try:
+            _note_live_supply_command("直流电源%d" % channel, command)
+        except Exception:
+            pass
+        try:
+            logger.info(now_to_datenow() + label + " " + _format_dc_cmd_for_log(command))
+        except Exception:
+            pass
+        if not _hook_output_on_health_check(label, command):
+            return "end"
+        if strTestStatusFlag == "结束":
+            return "end"
+    if strTestStatusFlag == "结束":
+        return "end"
+    return "ok"
+
+
 def toggle_extra_dc_connection(channel, page):
     """左侧菜单里第 5 路及以后的配置页：连接或断开这一路主机。"""
     channel = int(channel)
@@ -3218,7 +3295,7 @@ def DisconnectEQUWT2():
 
 
 def ConnectEQUWT2():
-    """连接第二台功率计。转换效率里它是直流侧，不分主从。"""
+    """连接第二台功率计。元件接交流还是直流，到转换效率里选。"""
     global wt2_controller
     button = _wt2_widgets().get("pushButton_ConnectEQUWT2")
     if button is not None and button.text() == "取消连接":
@@ -3270,7 +3347,7 @@ def ConnectEQUWT2():
     except Exception:
         pass
     try:
-        ui.textEdit_ReturnMessage.append("[WT2] 已连接。转换效率用它读直流有功。")
+        ui.textEdit_ReturnMessage.append("[WT2] 已连接。元件接交流还是直流，到转换效率第②步选。")
     except Exception:
         pass
 
@@ -15154,6 +15231,18 @@ def thaistaticQUSend():
             row[9] = f_ladder_dwell
             strArrayTest.append(row)
             strArrayTestStepSingle.append(row)
+            if uiThaiStaticQU.checkBox_S2.isChecked():
+                from utils.ac_voltage_guard import make_volt_check_row
+
+                _v1 = round(base_un * pct / 100.0, 2)
+                _v2 = round(base_un2 * pct / 100.0, 2)
+                _v3 = round(base_un3 * pct / 100.0, 2)
+                _targets = {1: _v1} if S1ACEACHStatus == "单相" else {1: _v1, 2: _v2, 3: _v3}
+                _check = make_volt_check_row(
+                    "静态QU", power_pct, pct, S1ACEACHStatus, ladder_fr, _targets
+                )
+                strArrayTest.append(_check)
+                strArrayTestStepSingle.append(_check)
             strArrayTestStep.append(strArrayTestStepSingle)
         if dc_errors_static:
             ui.textEdit_ReturnMessage.append(
@@ -19487,6 +19576,7 @@ def thaitestPUSend():
         uiThaiTestPU,
         phase_mode=S1ACEACHStatus,
         dc_iv_resolver=_pu_dc_iv_bridge,
+        record_meter=bool(uiThaiTestPU.checkBox_S2.isChecked()),
     )
     use_voltage_ladder = bool(_pu_ladder.get("use_voltage_ladder"))
     if not _pu_ladder.get("ok", True):
@@ -22637,8 +22727,10 @@ def thaiconversioneffSend():
             stop_str = ""
             if plan.get("wt_continuous"):
                 n_pts = max(1, len(plan.get("point_metas") or file_names))
-                dwell_01s = int(plan.get("dwell_01s") or 0)
-                stop_sec = int(round(n_pts * dwell_01s / 10.0 + 90))
+                total_01s = int(plan.get("measure_01s_total") or 0)
+                if total_01s <= 0:
+                    total_01s = n_pts * int(plan.get("dwell_01s") or 0)
+                stop_sec = int(round(total_01s / 10.0 + 90))
                 if stop_sec < 20:
                     stop_sec = 20
                 stop_str = _seconds_to_stoptime_str(stop_sec)
@@ -22648,11 +22740,17 @@ def thaiconversioneffSend():
                 file_list_text=file_list_text,
                 stop_time=stop_str or None,
             )
+            from utils.wt_pair_efficiency import apply_user_save_target, saved_csv_label
+
+            apply_user_save_target(strArrayTest, uiThaiConversionEff)
             wt_rounds = int(plan.get("wt_rounds") or len(file_names) or 0)
             total_save_file = total_save_file + wt_rounds
             ui.textEdit_ReturnMessage.append(
                 "[转换效率] %d 个工况，存盘 %s"
-                % (len(plan.get("point_metas") or []), ",".join(file_names))
+                % (
+                    len(plan.get("point_metas") or []),
+                    saved_csv_label(strArrayTest, ",".join(file_names)),
+                )
             )
 
         strSettingTestFlag = "1"
@@ -22754,6 +22852,24 @@ def thaistaticMPPTtestSend():
             return
 
         strArrayTest = plan["commands"]
+        panel = getattr(uiThaiStaticMPPTTest, "staticMpptPanel", None)
+        if panel is not None and panel.en50530_active():
+            info = panel.report_info()
+            report_path = str(info.get("path") or "").strip()
+            if report_path and panel.record_local():
+                from utils.en50530_static_mppt import try_write_report
+
+                reason = try_write_report(
+                    report_path, info, plan.get("point_metas") or [], panel.selected_measures()
+                )
+                if reason:
+                    ui.textEdit_ReturnMessage.append("[静态MPPT] " + reason)
+                else:
+                    ui.textEdit_ReturnMessage.append(
+                        "[静态MPPT] 报告已写入 %s。每个功率点记下设定的 Umpp、Impp、Pmpp；"
+                        "电压、电流、功率和效率留空，蓝电协议读不回这些数。"
+                        % report_path
+                    )
         strArrayTestStep = plan["steps"]
         if plan["wt_is_checked"] == "1":
             WT_is_checked = "1"
@@ -24714,7 +24830,7 @@ def _check_device_connections():
         "DC4": ("直流电源4", dc4_controller),
         "DEWETRON": ("DEWETRON", dewetron_controller),
         "WT3000": ("功率分析仪(WT3000)", wt3000_controller),
-        "WT2": ("功率分析仪2（直流侧）", wt2_controller),
+        "WT2": ("功率分析仪2", wt2_controller),
         "DL850": ("示波器(DL850)", dl850_controller),
     }
     used_devices = _devices_used_in_command_queue(strArrayTest)
@@ -25014,6 +25130,16 @@ def _prepare_dewetron_collector(project_name):
 def RunProjectPush():
     global strTestFlag,strSettingTestFlag, WT_is_checked, test_program, heading_handle, flicker_is_test
     global strArrayTest, flicker_append_count
+
+    if _device_io_active:
+        active = ", ".join(sorted(str(item) for item in _device_io_active))
+        msg = "设备通信进行中（%s），请稍候再开始试验" % active
+        try:
+            ui.textEdit_ReturnMessage.append("[开始试验] " + msg)
+        except Exception:
+            pass
+        QMessageBox.warning(None, "提示", msg)
+        return
 
     currentSecond = ui.comboBox_PS.currentText()
     is_dewetron = _is_dewetron_project_mode(currentSecond)
@@ -26599,6 +26725,13 @@ def RunProject():
         strTestFlag = "0"
         # 进入执行态（可被暂停/结束按钮改变）
         strTestStatusFlag = "运行"
+        _volt_dwell_mark = None
+        try:
+            from utils.ac_voltage_guard import clear_projects_in_rows
+
+            clear_projects_in_rows(strArrayTest)
+        except Exception:
+            pass
         # 当前保存文件索引（给 WT 自动测量流程使用）
         now_save_file = 0
         # 结束试验会留下 test_status='0'。不清掉的话，首轮 col7 会立刻当成录波已结束。
@@ -26715,6 +26848,31 @@ def RunProject():
             )
             # ---------------- AC 分支 ----------------
             if strArrayTest[i][0] == "AC":
+                if strArrayTest[i][1] == "volt_check":
+                    try:
+                        from utils.ac_voltage_guard import note_check
+                        from utils.wt_scpi_session import ensure_collector
+
+                        collector = ensure_collector()
+                        item_map = None
+                        fresh = False
+                        sample_at = (
+                            collector.latest_sample_wall_time()
+                            if collector is not None
+                            else None
+                        )
+                        if (
+                            sample_at is not None
+                            and _volt_dwell_mark is not None
+                            and sample_at + 0.05 >= _volt_dwell_mark
+                        ):
+                            item_map = collector.latest_item_map()
+                            fresh = True
+                        line = note_check(strArrayTest[i][2], item_map, fresh=fresh)
+                        if line:
+                            _append_return_message(line)
+                    except Exception as exc:
+                        _append_return_message("[电压检查] %s" % exc)
                 if strArrayTest[i][1] == "write":
                     try:
                         if strTestStatusFlag == "结束":
@@ -26997,6 +27155,12 @@ def RunProject():
 
                 if strArrayTest[i][1] == "wait":
                     # AC + wait：不发设备命令，仅作为流程编排等待
+                    if (
+                        i + 1 < len(strArrayTest)
+                        and strArrayTest[i + 1][0] == "AC"
+                        and strArrayTest[i + 1][1] == "volt_check"
+                    ):
+                        _volt_dwell_mark = time.time()
                     if strTestStatusFlag == "结束":
                         break
                     strtimenow = now_to_datenow()
@@ -27177,13 +27341,16 @@ def RunProject():
                     _append_debug_log("[Upper_WT_Config] acquire_mode=scpi → skip WTViewer auto_config")
                     _pair_cfg = config_dict.get("wt_pair") if isinstance(config_dict, dict) else None
                     if _pair_cfg:
-                        _ac = globals().get("wt3000_controller")
-                        _dc2 = globals().get("wt2_controller")
-                        _both = (
-                            _ac is not None and getattr(_ac, "connected", False)
-                            and _dc2 is not None and getattr(_dc2, "connected", False)
+                        from utils.wt_pair_efficiency import pair_connection_problems
+
+                        _problem = pair_connection_problems(
+                            _pair_cfg,
+                            {
+                                "wt1": globals().get("wt3000_controller"),
+                                "wt2": globals().get("wt2_controller"),
+                            },
                         )
-                        if _both:
+                        if not _problem:
                             setting_status = "1"
                             messure_status = "1"
                             first_test = "1"
@@ -27191,19 +27358,18 @@ def RunProject():
                             if ui is not None:
                                 try:
                                     ui.textEdit_ReturnMessage.append(
-                                        "[功率分析仪] 两台同时采集，不分主从"
+                                        "[功率分析仪] 按第②步的元件接线采集"
                                     )
                                 except Exception:
                                     pass
                         else:
                             _append_debug_log(
-                                "[Upper_WT_Config][error] pair meters not both connected"
+                                "[Upper_WT_Config][error] %s" % _problem
                             )
                             if ui is not None:
                                 try:
                                     ui.textEdit_ReturnMessage.append(
-                                        "[功率分析仪] 转换效率需要两台都连上。"
-                                        "第一台是交流三相，第二台是直流。"
+                                        "[功率分析仪] " + _problem
                                     )
                                 except Exception:
                                     pass
@@ -27284,6 +27450,13 @@ def RunProject():
                     break
             # ---------------- 直流路（路号不写死） ----------------
             elif _dc_write_token(strArrayTest[i][0]):
+                _dc_batch = _take_parallel_dc_batch(strArrayTest[i:])
+                if _dc_batch is not None:
+                    _dc_groups, _dc_count = _dc_batch
+                    if _run_parallel_dc_batch(_dc_groups) == "end":
+                        break
+                    i += _dc_count
+                    continue
                 _dc_label = str(strArrayTest[i][0]).strip().upper()
                 _dc_ch = int(_dc_label[2:])
                 _dc_ctrl = _dc_controller_for(_dc_ch)
@@ -27899,6 +28072,15 @@ def RunProject():
             print(strtimenow + "    实验完成")
             _finish_run_progress(aborted=False)
             _update_project_status(currentSecond, "已结束")
+        try:
+            from utils.ac_voltage_guard import end_prompt_for_rows
+
+            _volt_text = end_prompt_for_rows(strArrayTest)
+            if _volt_text:
+                _append_return_message(_volt_text)
+                _show_connect_message(_volt_text)
+        except Exception:
+            pass
         strArrayTest = []
         # 退出执行态，确保下次追加可重置 WT 门闩并重新跑配置脚本
         strTestStatusFlag = ""
@@ -32873,7 +33055,7 @@ if __name__ == "__main__":
                 {"title": "IP地址",     "widgets": ["lineEdit_WT3000_IP", "lineEdit_WT3000_Port"]},
                 {"title": "设备连接",   "widgets": "__connect_clean__"},
                 {
-                    "title": "第二台功率计（直流侧，不分主从）",
+                    "title": "功率计 2",
                     "widgets": [
                         "lineEdit_WT2_IP",
                         "lineEdit_WT2_Port",
@@ -32897,8 +33079,9 @@ if __name__ == "__main__":
             _wt3000_page = ui.stackedWidget.widget(7)
             _wt3000_tips = QtWidgets.QLabel(
                 "提示: 网口填 IP 后连接；串口则 IP 留空、从下拉框选口。"
-                "第一台接逆变器三相交流。下面第二台单独填 IP，接各路直流。"
-                "这里只负责连上。转换效率的型号由仪器 *IDN? 读出，测量项目在试验第②步勾选。"
+                "上面、下面各是一个连接位，分别填 IP。这里只负责连上。"
+                "交流还是直流不按整台分。到转换效率第②步，每个元件自己选。"
+                "每台的测量项和 ALL（Sigma）分开勾。保存目录和文件名也在第②步写。"
                 "连接不会自动改变比。填写 VT/CT 后点蓝色「下发并保存」才会写配置档并下发到仪器；"
                 "通电后可再点「开始试读」核对。"
             )

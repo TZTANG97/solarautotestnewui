@@ -121,7 +121,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         step_titles = [
             "① AC/DC 电源",
             "② 功率分析仪",
-            "③ 静态 MPPT",
+            "③ GF035 静态 MPPT",
             "④ MPPT测试",
             "⑤ 关机设置",
         ]
@@ -176,6 +176,8 @@ class Ui_Dialog_thaistaticmppttest(object):
         self.checkBox_Analyzer.setChecked(False)
         if self._step_labels:
             self._step_labels[1].hide()
+            # 等待时间和单点 3 分钟已在 GF035 参数页。这一步是旧的 9 小时时长表，不再单开。
+            self._step_labels[3].hide()
         self._push_static_mppt_panel()
         self._switch_step(2)
 

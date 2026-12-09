@@ -451,6 +451,17 @@ def build_dynamic_qu_plan(
             wait = _row_ac_wait_empty(int(dwell_01s))
             commands.append(wait)
             point_rows.append(wait)
+            if wt_is_checked == "1":
+                from utils.ac_voltage_guard import make_volt_check_row
+
+                targets = {1: volt1}
+                if phase_mode == "三相":
+                    targets = {1: volt1, 2: volt2, 3: volt3}
+                check = make_volt_check_row(
+                    "动态QU", power_pct, pct, phase_mode, ladder_fr, targets
+                )
+                commands.append(check)
+                point_rows.append(check)
             steps.append(point_rows)
 
         if u_pct_list and wt_is_checked == "1":

@@ -769,6 +769,7 @@ class Ui_Dialog(object):
         self.spinBox_DcSourceCount.setToolTip(
             "1～4 路始终保留。选 8 会在左侧多出直流电源5～8，每台单独填地址再连接。"
         )
+        self.spinBox_DcSourceCount._dc_host = self
         self.spinBox_DcSourceCount.valueChanged.connect(self._on_dc_source_count_changed)
         _dcCountRow.addWidget(self.spinBox_DcSourceCount)
         _dcCountHint = QtWidgets.QLabel("每台到左侧「直流电源N」填自己的地址，点连接设备。")
@@ -1349,7 +1350,10 @@ class Ui_Dialog(object):
     def _on_dc_source_count_changed(self, value):
         from components.extra_dc_pages import apply_dc_source_count
 
-        apply_dc_source_count(self, int(value))
+        try:
+            apply_dc_source_count(self, int(value))
+        except Exception as exc:
+            print("[直流路] 直流源数量没有写进去: %s" % exc, flush=True)
 
     def retranslateUi(self, Dialog):
         _translate = QtCore.QCoreApplication.translate

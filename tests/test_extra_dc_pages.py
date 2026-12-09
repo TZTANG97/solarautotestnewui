@@ -160,3 +160,57 @@ def test_set_nav_active_skips_deleted_button():
     ui.set_nav_active_by_key("首页")
     ui.set_nav_active(None)
     assert app is not None
+
+
+def test_home_spin_4_hides_dc6_on_overload_and_static(monkeypatch, tmp_path):
+    """首页显示 4 台时，配置文件里残留的第 6 路不能继续出现在过载和静态页。"""
+    monkeypatch.setattr("utils.dc_channels._CONFIG", tmp_path / "dc_channels.json")
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from components.dc_channel_rows import ensure_dc_channels
+    from dialogs.Dialog_thaioverloads import Ui_Dialog_thaioverloads
+    from dialogs.Dialog_thaistaticmppttest import Ui_Dialog_thaistaticmppttest
+    from utils.dc_channels import channel_numbers, set_channel_count
+
+    set_channel_count(6)
+    kept = []
+
+    def make(cls):
+        ui = cls()
+        dialog = QtWidgets.QDialog()
+        ui.setupUi(dialog)
+        ensure_dc_channels(ui)
+        kept.append((ui, dialog))
+        return ui
+
+    overload = make(Ui_Dialog_thaioverloads)
+    static = make(Ui_Dialog_thaistaticmppttest)
+    assert overload.checkBox_S1_DC6.isHidden() is False
+    assert static._static_dc_groups[6].isHidden() is False
+
+    home = QtWidgets.QWidget()
+    home._extra_dc_installed = False
+    spin = QtWidgets.QSpinBox(home)
+    spin.setObjectName("spinBox_DcSourceCount")
+    spin.setRange(4, 16)
+    spin.setValue(4)
+    spin._dc_host = home
+    home.show()
+    app.processEvents()
+    try:
+        ensure_dc_channels(overload)
+        assert channel_numbers() == [1, 2, 3, 4]
+        assert overload.checkBox_S1_DC1.isHidden() is False
+        assert overload.checkBox_S1_DC6.isHidden()
+        assert overload.textEdit_S1_DC6_VOLT.isHidden()
+        assert static._static_dc_groups[1].isHidden() is False
+        assert static._static_dc_groups[6].isHidden()
+
+        spin.setValue(6)
+        ensure_dc_channels(overload)
+        assert channel_numbers() == [1, 2, 3, 4, 5, 6]
+        assert overload.checkBox_S1_DC6.isHidden() is False
+        assert overload.textEdit_S1_DC6_VOLT.isHidden() is False
+        assert static._static_dc_groups[6].isHidden() is False
+    finally:
+        home.hide()
+        home.close()

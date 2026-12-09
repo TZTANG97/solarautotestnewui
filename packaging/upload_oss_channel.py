@@ -240,6 +240,9 @@ def main() -> int:
             continue
         meta = bucket.head_object(key)
         print(f"  head {key}: {meta.content_length} bytes")
+    from notify_iot_soft_upgrade import notify_iot_soft_upgrade
+
+    notify_iot_soft_upgrade(channel_dir, public_base)
     return 0
 
 
