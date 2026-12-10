@@ -315,11 +315,18 @@ class Ui_Dialog_thaichonglian(object):
         self.checkBox_S1 = QtWidgets.QCheckBox("step1")
         self.checkBox_S1.setChecked(True)
         self.checkBox_S1.setObjectName("checkBox_S1")
-        gLayout.addWidget(self.checkBox_S1, 0, 0, 1, 2)
+        gLayout.addWidget(self.checkBox_S1, 0, 0)
+        gLayout.addItem(
+            QtWidgets.QSpacerItem(
+                16, 0, QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Minimum
+            ),
+            0, 1,
+        )
 
         lbl_ac_src = QtWidgets.QLabel("交流电源")
         lbl_ac_src.setObjectName("label_3")
         lbl_ac_src.setStyleSheet("font-weight: bold; color: #475569;")
+        lbl_ac_src.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         gLayout.addWidget(lbl_ac_src, 0, 2)
 
         self.comboBox_S1_AC = QtWidgets.QComboBox()
@@ -328,70 +335,87 @@ class Ui_Dialog_thaichonglian(object):
         self.comboBox_S1_AC.setFixedWidth(100)
         gLayout.addWidget(self.comboBox_S1_AC, 0, 3)
 
-        lbl_v1 = QtWidgets.QLabel("V")
-        lbl_v1.setObjectName("label_5")
-        gLayout.addWidget(lbl_v1, 0, 4)
-
-        self.label_4 = QtWidgets.QLabel("交流电压1")
-        self.label_4.setObjectName("label_4")
-        gLayout.addWidget(self.label_4, 0, 5)
-
-        self.textEdit_S1_AC_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_S1_AC_VOLT.setObjectName("textEdit_S1_AC_VOLT")
-        self.textEdit_S1_AC_VOLT.setFixedSize(80, 31)
-        self.textEdit_S1_AC_VOLT.setText("230")
-        gLayout.addWidget(self.textEdit_S1_AC_VOLT, 0, 6)
-
-        lbl_v2_unit = QtWidgets.QLabel("V")
-        gLayout.addWidget(lbl_v2_unit, 0, 7)
-
-        self.label_113 = QtWidgets.QLabel("交流电压2")
-        self.label_113.setObjectName("label_113")
-        gLayout.addWidget(self.label_113, 0, 8)
-
-        self.textEdit_S1_AC_VOLT_2 = QtWidgets.QTextEdit()
-        self.textEdit_S1_AC_VOLT_2.setObjectName("textEdit_S1_AC_VOLT_2")
-        self.textEdit_S1_AC_VOLT_2.setFixedSize(80, 31)
-        self.textEdit_S1_AC_VOLT_2.setText("230")
-        gLayout.addWidget(self.textEdit_S1_AC_VOLT_2, 0, 9)
-
-        self.label_107 = QtWidgets.QLabel("V")
-        self.label_107.setObjectName("label_107")
-        gLayout.addWidget(self.label_107, 0, 10)
+        lbl_phase = QtWidgets.QLabel("相模式")
+        lbl_phase.setObjectName("label_phase")
+        lbl_phase.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        gLayout.addWidget(lbl_phase, 0, 6)
 
         self.comboBox_S1_AC_2 = QtWidgets.QComboBox()
         self.comboBox_S1_AC_2.setObjectName("comboBox_S1_AC_2")
         self.comboBox_S1_AC_2.addItems(["单相", "三相"])
         self.comboBox_S1_AC_2.setFixedWidth(100)
-        gLayout.addWidget(self.comboBox_S1_AC_2, 1, 3)
-
-        self.label_123 = QtWidgets.QLabel("交流电压3")
-        self.label_123.setObjectName("label_123")
-        gLayout.addWidget(self.label_123, 1, 5)
-
-        self.textEdit_S1_AC_VOLT_3 = QtWidgets.QTextEdit()
-        self.textEdit_S1_AC_VOLT_3.setObjectName("textEdit_S1_AC_VOLT_3")
-        self.textEdit_S1_AC_VOLT_3.setFixedSize(80, 31)
-        self.textEdit_S1_AC_VOLT_3.setText("230")
-        gLayout.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 6)
-
-        self.label_102 = QtWidgets.QLabel("V")
-        self.label_102.setObjectName("label_102")
-        gLayout.addWidget(self.label_102, 1, 7)
+        gLayout.addWidget(self.comboBox_S1_AC_2, 0, 7)
 
         self.label_19 = QtWidgets.QLabel("频率")
         self.label_19.setObjectName("label_19")
-        gLayout.addWidget(self.label_19, 1, 8)
+        self.label_19.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        gLayout.addWidget(self.label_19, 0, 10)
 
         self.textEdit_S1_AC_FR = QtWidgets.QTextEdit()
         self.textEdit_S1_AC_FR.setObjectName("textEdit_S1_AC_FR")
         self.textEdit_S1_AC_FR.setFixedSize(80, 31)
         self.textEdit_S1_AC_FR.setText("50")
-        gLayout.addWidget(self.textEdit_S1_AC_FR, 1, 9)
+        gLayout.addWidget(self.textEdit_S1_AC_FR, 0, 11)
 
         self.label_18 = QtWidgets.QLabel("Hz")
         self.label_18.setObjectName("label_18")
-        gLayout.addWidget(self.label_18, 1, 10)
+        gLayout.addWidget(self.label_18, 0, 12)
+
+        # 第 2 行：三路交流电压（与上一行按列对齐）
+        self.label_4 = QtWidgets.QLabel("交流电压1")
+        self.label_4.setObjectName("label_4")
+        self.label_4.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        gLayout.addWidget(self.label_4, 1, 2)
+
+        self.textEdit_S1_AC_VOLT = QtWidgets.QTextEdit()
+        self.textEdit_S1_AC_VOLT.setObjectName("textEdit_S1_AC_VOLT")
+        self.textEdit_S1_AC_VOLT.setFixedSize(80, 31)
+        self.textEdit_S1_AC_VOLT.setText("230")
+        gLayout.addWidget(self.textEdit_S1_AC_VOLT, 1, 3)
+
+        lbl_v1 = QtWidgets.QLabel("V")
+        lbl_v1.setObjectName("label_5")
+        gLayout.addWidget(lbl_v1, 1, 4)
+
+        self.label_113 = QtWidgets.QLabel("交流电压2")
+        self.label_113.setObjectName("label_113")
+        self.label_113.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        gLayout.addWidget(self.label_113, 1, 6)
+
+        self.textEdit_S1_AC_VOLT_2 = QtWidgets.QTextEdit()
+        self.textEdit_S1_AC_VOLT_2.setObjectName("textEdit_S1_AC_VOLT_2")
+        self.textEdit_S1_AC_VOLT_2.setFixedSize(80, 31)
+        self.textEdit_S1_AC_VOLT_2.setText("230")
+        gLayout.addWidget(self.textEdit_S1_AC_VOLT_2, 1, 7)
+
+        self.label_107 = QtWidgets.QLabel("V")
+        self.label_107.setObjectName("label_107")
+        gLayout.addWidget(self.label_107, 1, 8)
+
+        self.label_123 = QtWidgets.QLabel("交流电压3")
+        self.label_123.setObjectName("label_123")
+        self.label_123.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        gLayout.addWidget(self.label_123, 1, 10)
+
+        self.textEdit_S1_AC_VOLT_3 = QtWidgets.QTextEdit()
+        self.textEdit_S1_AC_VOLT_3.setObjectName("textEdit_S1_AC_VOLT_3")
+        self.textEdit_S1_AC_VOLT_3.setFixedSize(80, 31)
+        self.textEdit_S1_AC_VOLT_3.setText("230")
+        gLayout.addWidget(self.textEdit_S1_AC_VOLT_3, 1, 11)
+
+        self.label_102 = QtWidgets.QLabel("V")
+        self.label_102.setObjectName("label_102")
+        gLayout.addWidget(self.label_102, 1, 12)
+
+        # 组间空白列吸收多余宽度，保证三组横向分布、标签与控件紧贴
+        for gap_col in (5, 9, 13):
+            gLayout.addItem(
+                QtWidgets.QSpacerItem(
+                    0, 0, QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Minimum
+                ),
+                0, gap_col,
+            )
+            gLayout.setColumnStretch(gap_col, 1)
 
         layout.addWidget(self.groupBox)
 
@@ -499,37 +523,42 @@ class Ui_Dialog_thaichonglian(object):
         groupBoxTiming.setObjectName("groupBox_4")
         groupBoxTiming.setTitle("时序设置")
         groupBoxTiming.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        gTimingLayout = QtWidgets.QGridLayout(groupBoxTiming)
-        gTimingLayout.setSpacing(8)
-        gTimingLayout.setContentsMargins(12, 20, 12, 12)
+        gTimingBox = QtWidgets.QVBoxLayout(groupBoxTiming)
+        gTimingBox.setSpacing(8)
+        gTimingBox.setContentsMargins(12, 20, 12, 12)
 
+        gTimingRow1 = QtWidgets.QHBoxLayout()
+        gTimingRow1.setSpacing(8)
         self.label_131 = QtWidgets.QLabel("等待时间:")
         self.label_131.setObjectName("label_131")
-        gTimingLayout.addWidget(self.label_131, 0, 0)
+        gTimingRow1.addWidget(self.label_131)
         self.textEdit_S1_ACWaitTIME = QtWidgets.QTextEdit()
         self.textEdit_S1_ACWaitTIME.setObjectName("textEdit_S1_ACWaitTIME")
         self.textEdit_S1_ACWaitTIME.setFixedSize(100, 31)
         self.textEdit_S1_ACWaitTIME.setText("3")
-        gTimingLayout.addWidget(self.textEdit_S1_ACWaitTIME, 0, 1)
+        gTimingRow1.addWidget(self.textEdit_S1_ACWaitTIME)
         self.comboBox_S1_ACWaitTIME = QtWidgets.QComboBox()
         self.comboBox_S1_ACWaitTIME.setObjectName("comboBox_S1_ACWaitTIME")
         self.comboBox_S1_ACWaitTIME.addItems(["秒", "分钟", "毫秒"])
         self.comboBox_S1_ACWaitTIME.setFixedWidth(120)
-        gTimingLayout.addWidget(self.comboBox_S1_ACWaitTIME, 0, 2)
+        gTimingRow1.addWidget(self.comboBox_S1_ACWaitTIME)
+        gTimingRow1.addStretch(1)
 
         self.label_132 = QtWidgets.QLabel("启机时间:")
         self.label_132.setObjectName("label_132")
-        gTimingLayout.addWidget(self.label_132, 0, 3)
+        gTimingRow1.addWidget(self.label_132)
         self.textEdit_S1_TIME = QtWidgets.QTextEdit()
         self.textEdit_S1_TIME.setObjectName("textEdit_S1_TIME")
         self.textEdit_S1_TIME.setFixedSize(100, 31)
         self.textEdit_S1_TIME.setText("5")
-        gTimingLayout.addWidget(self.textEdit_S1_TIME, 0, 4)
+        gTimingRow1.addWidget(self.textEdit_S1_TIME)
         self.comboBox_S1_TIME = QtWidgets.QComboBox()
         self.comboBox_S1_TIME.setObjectName("comboBox_S1_TIME")
         self.comboBox_S1_TIME.addItems(["分钟", "秒", "毫秒"])
         self.comboBox_S1_TIME.setFixedWidth(120)
-        gTimingLayout.addWidget(self.comboBox_S1_TIME, 0, 5)
+        gTimingRow1.addWidget(self.comboBox_S1_TIME)
+        gTimingRow1.addStretch(1)
+        gTimingBox.addLayout(gTimingRow1)
 
         layout.addWidget(groupBoxTiming)
         layout.addStretch()

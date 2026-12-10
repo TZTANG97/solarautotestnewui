@@ -449,39 +449,36 @@ class Ui_Dialog_DEWETRON_Setting(object):
         right_side = QVBoxLayout(right_side_widget)
         right_side.setSpacing(6)
         right_side.setContentsMargins(0, 0, 0, 0)
-        right_side_widget.setMinimumWidth(300)
-        right_side_widget.setMaximumWidth(480)
         right_side_widget.setSizePolicy(
             QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding
         )
 
-        # -- 设备参数 --
+        # -- 设备参数（网格排布，压制垂直高度） --
         params_group = QtWidgets.QGroupBox("设备参数")
-        params_layout = QtWidgets.QFormLayout(params_group)
-        params_layout.setSpacing(8)
-        params_layout.setFieldGrowthPolicy(
-            QtWidgets.QFormLayout.ExpandingFieldsGrow
-        )
-        params_layout.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
+        params_layout = QtWidgets.QGridLayout(params_group)
+        params_layout.setHorizontalSpacing(8)
+        params_layout.setVerticalSpacing(6)
+        params_layout.setColumnStretch(1, 1)
 
-        ip_row = QtWidgets.QHBoxLayout()
         self.lineEdit_deviceIP = QtWidgets.QLineEdit("192.168.40.21")
-        self.lineEdit_deviceIP.setMinimumWidth(160)
+        self.lineEdit_deviceIP.setMinimumWidth(120)
         self.lineEdit_deviceIP.setMinimumHeight(28)
         self.lineEdit_deviceIP.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
         )
-        ip_row.addWidget(self.lineEdit_deviceIP, 1)
-        params_layout.addRow("设备IP:", ip_row)
-
-        port_row = QtWidgets.QHBoxLayout()
         self.lineEdit_port = QtWidgets.QLineEdit("10001")
-        self.lineEdit_port.setMinimumWidth(90)
-        self.lineEdit_port.setMaximumWidth(140)
+        self.lineEdit_port.setMinimumWidth(60)
+        self.lineEdit_port.setMaximumWidth(120)
         self.lineEdit_port.setMinimumHeight(28)
-        port_row.addWidget(self.lineEdit_port)
-        port_row.addStretch(1)
-        params_layout.addRow("端口:", port_row)
+
+        # 设备IP 与 端口 同一行
+        ip_port_row = QtWidgets.QHBoxLayout()
+        ip_port_row.setSpacing(6)
+        ip_port_row.addWidget(QtWidgets.QLabel("设备IP:"))
+        ip_port_row.addWidget(self.lineEdit_deviceIP, 1)
+        ip_port_row.addWidget(QtWidgets.QLabel("端口:"))
+        ip_port_row.addWidget(self.lineEdit_port)
+        params_layout.addLayout(ip_port_row, 0, 0, 1, 2)
 
         self.comboBox_frequencyChannel = QtWidgets.QComboBox()
         self.comboBox_frequencyChannel.addItems(["AI 1/U1", "AI 1/U2", "AI 1/U3", "AI 1/U4"])
@@ -490,7 +487,8 @@ class Ui_Dialog_DEWETRON_Setting(object):
         self.comboBox_frequencyChannel.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
         )
-        params_layout.addRow("输入通道:", self.comboBox_frequencyChannel)
+        params_layout.addWidget(QtWidgets.QLabel("输入通道:"), 1, 0)
+        params_layout.addWidget(self.comboBox_frequencyChannel, 1, 1)
 
         self.comboBox_maxRefreshRate = QtWidgets.QComboBox()
         self.comboBox_maxRefreshRate.setEditable(True)
@@ -505,7 +503,8 @@ class Ui_Dialog_DEWETRON_Setting(object):
         self.comboBox_maxRefreshRate.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
         )
-        params_layout.addRow("最大刷新率:", self.comboBox_maxRefreshRate)
+        params_layout.addWidget(QtWidgets.QLabel("最大刷新率:"), 2, 0)
+        params_layout.addWidget(self.comboBox_maxRefreshRate, 2, 1)
 
         self.comboBox_downsampling = QtWidgets.QComboBox()
         self.comboBox_downsampling.addItems(["Auto", "关", "2", "3", "4", "5"])
@@ -514,7 +513,8 @@ class Ui_Dialog_DEWETRON_Setting(object):
         self.comboBox_downsampling.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
         )
-        params_layout.addRow("通道二次采样:", self.comboBox_downsampling)
+        params_layout.addWidget(QtWidgets.QLabel("二次采样:"), 3, 0)
+        params_layout.addWidget(self.comboBox_downsampling, 3, 1)
 
         right_side.addWidget(params_group)
 
@@ -523,9 +523,9 @@ class Ui_Dialog_DEWETRON_Setting(object):
             "默认关闭。勾选后，点「保存」或「测试界面构造」才会在设备上打开对应功能。"
             "不勾选则生效时保持关闭，避免拖慢刷新。"
         )
-        feature_layout = QtWidgets.QVBoxLayout(feature_group)
+        feature_layout = QtWidgets.QHBoxLayout(feature_group)
         feature_layout.setContentsMargins(8, 12, 8, 8)
-        feature_layout.setSpacing(4)
+        feature_layout.setSpacing(10)
         self.checkBox_DEW_EnableFlicker = QtWidgets.QCheckBox("开启闪变")
         self.checkBox_DEW_EnableFlicker.setObjectName("checkBox_DEW_EnableFlicker")
         self.checkBox_DEW_EnableFlicker.setChecked(False)
@@ -538,6 +538,7 @@ class Ui_Dialog_DEWETRON_Setting(object):
         feature_layout.addWidget(self.checkBox_DEW_EnableFlicker)
         feature_layout.addWidget(self.checkBox_DEW_EnableHarmonics)
         feature_layout.addWidget(self.checkBox_DEW_EnableRolling)
+        feature_layout.addStretch(1)
         right_side.addWidget(feature_group)
 
         lead_group = QtWidgets.QGroupBox("录制时机（所有试验统一）")
@@ -564,8 +565,8 @@ class Ui_Dialog_DEWETRON_Setting(object):
         scale_group = QtWidgets.QGroupBox("比例系数")
         scale_group.setToolTip("保存时写入对应模拟通道的 Neon/PhysicalScaleFactor。1 表示不缩放。")
         scale_grid = QtWidgets.QGridLayout(scale_group)
-        scale_grid.setSpacing(6)
-        scale_grid.setContentsMargins(8, 12, 8, 8)
+        scale_grid.setSpacing(4)
+        scale_grid.setContentsMargins(8, 8, 8, 6)
         from utils.dewetron_channel_scale import ANALOG_SCALE_CHANNELS
         self._scale_edits = {}
         voltage_names = [name for name in ANALOG_SCALE_CHANNELS if "/U" in name]
@@ -588,42 +589,53 @@ class Ui_Dialog_DEWETRON_Setting(object):
         # -- 加载配置按钮 --
         self.pushButton_LoadLastConfig = QtWidgets.QPushButton()
         self.pushButton_LoadLastConfig.setText("加载配置文件")
-        self.pushButton_LoadLastConfig.setMinimumSize(130, 36)
+        self.pushButton_LoadLastConfig.setMinimumSize(80, 32)
         self.pushButton_LoadLastConfig.setStyleSheet(
             "QPushButton { color: #1e293b; background-color: #d1d5db; border: 1px solid #9ca3af; "
-            "border-radius: 4px; padding: 6px 14px; font-size: 13px; }"
+            "border-radius: 4px; padding: 6px 8px; font-size: 13px; }"
             "QPushButton:hover { background-color: #bcc3ce; }"
         )
-        right_side.addWidget(self.pushButton_LoadLastConfig)
-
         # -- 保存和测试界面构造按钮 --
         self.pushButton_ApplySettings = QtWidgets.QPushButton()
         self.pushButton_ApplySettings.setText("保存")
-        self.pushButton_ApplySettings.setMinimumSize(130, 36)
+        self.pushButton_ApplySettings.setMinimumSize(80, 32)
         self.pushButton_ApplySettings.setStyleSheet(
             "QPushButton { color: white; background-color: #10b981; border: none; "
-            "border-radius: 4px; padding: 6px 14px; font-size: 13px; }"
+            "border-radius: 4px; padding: 6px 8px; font-size: 13px; }"
             "QPushButton:hover { background-color: #059669; }"
         )
-        right_side.addWidget(self.pushButton_ApplySettings)
-
         self.pushButton_BuildTestPage = QtWidgets.QPushButton()
         self.pushButton_BuildTestPage.setText("测试界面构造")
-        self.pushButton_BuildTestPage.setMinimumSize(130, 36)
+        self.pushButton_BuildTestPage.setMinimumSize(80, 32)
         self.pushButton_BuildTestPage.setStyleSheet(
             "QPushButton { color: white; background-color: #3b82f6; border: none; "
-            "border-radius: 4px; padding: 6px 14px; font-size: 13px; }"
+            "border-radius: 4px; padding: 6px 8px; font-size: 13px; }"
             "QPushButton:hover { background-color: #2563eb; }"
         )
-        right_side.addWidget(self.pushButton_BuildTestPage)
+        # -- 三个操作按钮横排 --
+        btn_row = QtWidgets.QHBoxLayout()
+        btn_row.setSpacing(6)
+        btn_row.addWidget(self.pushButton_LoadLastConfig)
+        btn_row.addWidget(self.pushButton_ApplySettings)
+        btn_row.addWidget(self.pushButton_BuildTestPage)
+        right_side.addLayout(btn_row)
 
         right_side.addStretch()
 
-        content_area.addWidget(right_side_widget, 1)
+        # 右栏高于窗口时纵向滚动，避免行高被压扁导致文字与输入框重叠
+        right_scroll = QtWidgets.QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        right_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        right_scroll.setWidget(right_side_widget)
+        right_scroll.setMinimumWidth(380)
+        right_scroll.setMaximumWidth(520)
+        content_area.addWidget(right_scroll, 1)
         tab1_layout.addLayout(content_area, 1)
 
         # -- 日志（底部） --
         log_group = QtWidgets.QGroupBox("日志")
+        log_group.setMaximumHeight(120)
         log_layout = QVBoxLayout(log_group)
         log_layout.setContentsMargins(4, 4, 4, 4)
         self.textEdit_log = QtWidgets.QTextEdit()
@@ -1161,11 +1173,12 @@ class Ui_Dialog_DEWETRON_Setting(object):
     def _add_scale_row(self, grid, row, column, channel_name):
         short = channel_name.split("/")[-1].replace("l", "I")
         label = QtWidgets.QLabel(short)
+        label.setFixedWidth(28)
         label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         edit = QtWidgets.QLineEdit("1")
         edit.setObjectName("lineEdit_scale_" + short)
         edit.setFixedWidth(72)
-        edit.setMinimumHeight(26)
+        edit.setMinimumHeight(24)
         edit.setPlaceholderText("1")
         edit.setToolTip(f"{channel_name} 的 Neon/PhysicalScaleFactor，1 表示不缩放")
         self._scale_edits[channel_name] = edit
