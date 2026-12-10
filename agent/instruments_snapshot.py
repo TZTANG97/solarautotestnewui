@@ -113,10 +113,11 @@ def _status_row_to_item(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     brand = str(row.get("brand") or "").strip()
     model = str(row.get("model") or "").strip()
     idn = str(row.get("idn") or "").strip()
-    if idn and (not brand or not model):
+    if idn and (not brand or not model or model in ("交流源", "直流源", "功率分析仪", "示波器")):
         b, m, _s = parse_scpi_idn(idn)
         brand = brand or b
-        model = model or m
+        if m:
+            model = m
     brand = infer_brand(kind=kind, resource=resource, brand=brand, idn=idn, model=model)
     serial = infer_serial(
         kind=kind,

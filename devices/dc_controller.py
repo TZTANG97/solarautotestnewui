@@ -23,6 +23,7 @@ class DCController:
         # "scpi" | "modbus"：长跑写失败静默重连时沿用上次传输方式
         self._transport = ''
         self._reconnecting = False
+        self._idn = ''
 
     def _set_handle(self, handle):
         self.handle = handle
@@ -252,6 +253,7 @@ class DCController:
         self._set_handle(handle)
         self.resource = addr
         self._transport = 'scpi'
+        self._remember_idn(handle)
         return self.handle, "1"
 
     def disconnect(self, safe_close_handle):
@@ -261,7 +263,18 @@ class DCController:
         self.connected = False
         self.resource = ''
         self._transport = ''
+        self._idn = ''
         return None, None, '0'
+
+    def _remember_idn(self, handle):
+        try:
+            from utils.instrument_identity import read_scpi_idn
+
+            self._idn = read_scpi_idn(handle)
+        except Exception:
+            self._idn = ''
+        if self._idn:
+            self.logger.info("DC *IDN? = %s", self._idn)
 
     @staticmethod
     def _is_permanent_write_reject(command: str) -> bool:

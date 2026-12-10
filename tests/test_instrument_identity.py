@@ -5,7 +5,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from utils.instrument_identity import infer_brand, infer_serial, parse_usb_visa
+from utils.instrument_identity import (
+    infer_brand,
+    infer_serial,
+    parse_usb_visa,
+    status_identity_from_idn,
+    with_controller_identity,
+)
+
+
+def test_idn_model_goes_into_status_without_covering_explicit_model():
+    ident = status_identity_from_idn("CHROMA ATE,61830,12345,1.0")
+    assert ident["model"] == "61830"
+    assert ident["idn"].startswith("CHROMA ATE")
+
+    class Ctrl:
+        _idn = "YOKOGAWA,WT1806E,SN9,1.0"
+
+    merged = with_controller_identity({"brand": "yokogawa", "model": "WT3000"}, Ctrl())
+    assert merged["model"] == "WT3000"
+    assert merged["idn"].startswith("YOKOGAWA")
+    filled = with_controller_identity({"brand": "chroma"}, Ctrl())
+    assert filled["model"] == "WT1806E"
 
 
 def test_usb_chroma_vid_0a69_and_sn():

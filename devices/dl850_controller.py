@@ -13,6 +13,7 @@ class DL850Controller:
         self.handle = None
         self.connected = False
         self.resource = ''
+        self.idn = ''
 
     def connect(self, tcp_addr):
         """连接 DL850 设备。"""
@@ -33,6 +34,7 @@ class DL850Controller:
         self.handle = handle
         self.connected = True
         self.resource = tcp_addr
+        self._remember_idn(handle)
         return self.handle, '1'
 
     def disconnect(self, safe_close_handle):
@@ -41,7 +43,18 @@ class DL850Controller:
         self.handle = None
         self.connected = False
         self.resource = ''
+        self.idn = ''
         return None, '0'
+
+    def _remember_idn(self, handle):
+        try:
+            from utils.instrument_identity import read_scpi_idn
+
+            self.idn = read_scpi_idn(handle)
+        except Exception:
+            self.idn = ''
+        if self.idn:
+            self.logger.info("DL850 *IDN? = %s", self.idn)
 
     def _send(self, command, success_log, error_prefix):
         if self.handle is None:

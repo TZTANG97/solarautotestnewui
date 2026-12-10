@@ -45,6 +45,45 @@ def parse_scpi_idn(idn: str) -> Tuple[str, str, str]:
     return brand[:64], model[:128], serial[:64]
 
 
+def read_scpi_idn(handle) -> str:
+    """连接成功后读一次 *IDN?。读不到就返回空，不让连接失败。"""
+    if handle is None or not hasattr(handle, "query"):
+        return ""
+    try:
+        text = str(handle.query("*IDN?") or "").strip()
+    except Exception:
+        return ""
+    if not text or text.startswith("未响应"):
+        return ""
+    return text[:255]
+
+
+def status_identity_from_idn(idn: str) -> dict:
+    """*IDN? 里的产品型号，写进 status.json 给设备库。角色名不算型号。"""
+    text = (idn or "").strip()
+    _brand, model, _serial = parse_scpi_idn(text)
+    out = {}
+    if text and not text.startswith("未响应"):
+        out["idn"] = text[:255]
+    if model and not model.upper().startswith("SIM"):
+        out["model"] = model[:128]
+    return out
+
+
+def with_controller_identity(extra, controller) -> dict:
+    """把控制器上已经读到的 *IDN? 并进连接状态。不覆盖调用方写好的型号。"""
+    merged = dict(extra) if isinstance(extra, dict) else {}
+    if controller is None:
+        return merged
+    idn = str(getattr(controller, "_idn", "") or getattr(controller, "idn", "") or "").strip()
+    ident = status_identity_from_idn(idn)
+    if ident.get("idn") and not str(merged.get("idn") or "").strip():
+        merged["idn"] = ident["idn"]
+    if ident.get("model") and not str(merged.get("model") or "").strip():
+        merged["model"] = ident["model"]
+    return merged
+
+
 def parse_usb_visa(resource: str) -> Tuple[str, str, str]:
     """USB0::0x0A69::0x084B::S50000002314::INSTR → (vid, pid, serial)."""
     m = re.search(

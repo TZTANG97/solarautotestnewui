@@ -1443,6 +1443,24 @@ def _toggle_connection_button(connected_button_name, connected):
         btn.setText("取消连接" if connected else "连接设备")
 
 
+def _controller_for_status_device(device_name):
+    """连接态写档时取出已经读过 *IDN? 的控制器。"""
+    name = str(device_name or "").strip()
+    if name in ("交流电源", "交流源"):
+        return globals().get("ac_controller")
+    if name.startswith("直流"):
+        digits = "".join(ch for ch in name if ch.isdigit())
+        channel = int(digits) if digits else 1
+        return _dc_controller_for(channel)
+    if name in ("WT3000", "功率分析仪"):
+        return globals().get("wt3000_controller")
+    if name == "DL850":
+        return globals().get("dl850_controller")
+    if name == "DEWETRON":
+        return globals().get("dewetron_controller")
+    return None
+
+
 def _save_device_status(device_name, connected, resource="", extra=None):
     """更新 status.json 中的设备连接状态，刷新首页显示。
 
@@ -1451,6 +1469,7 @@ def _save_device_status(device_name, connected, resource="", extra=None):
     """
     import json
     import os
+    from utils.instrument_identity import with_controller_identity
     from utils.status_json_devices import (
         apply_device_connection,
         empty_status_payload,
@@ -1472,6 +1491,8 @@ def _save_device_status(device_name, connected, resource="", extra=None):
                 extra = _dewetron_status_extra()
         except Exception:
             extra = None
+    if connected:
+        extra = with_controller_identity(extra, _controller_for_status_device(device_name))
     with status_json_lock(_status_file):
         try:
             with open(_status_file, "r", encoding="utf-8") as f:

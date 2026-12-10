@@ -116,7 +116,18 @@ class DewetronController:
         self.handle = handle
         self.connected = True
         self.resource = visa_addr
+        self._remember_idn(handle)
         return self.handle, '1'
+
+    def _remember_idn(self, handle):
+        try:
+            from utils.instrument_identity import read_scpi_idn
+
+            self.idn = read_scpi_idn(handle)
+        except Exception:
+            self.idn = ''
+        if self.idn:
+            self.logger.info("DEWETRON *IDN? = %s", self.idn)
 
     def disconnect(self, safe_close_handle):
         """断开 DEWETRON 设备。"""
@@ -129,6 +140,7 @@ class DewetronController:
         self.handle = None
         self.connected = False
         self.resource = ''
+        self.idn = ''
         return None, '0'
 
     def _close_handle_quiet(self, handle):
