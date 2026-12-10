@@ -69,6 +69,8 @@ _FIXED_NAMES = (
     "checkBox_ConvAutoRange",
     "textEdit_ConvSavePath",
     "textEdit_ConvFileName",
+    "radioButton_ConvOneMeter",
+    "radioButton_ConvTwoMeters",
 )
 
 

@@ -62,6 +62,59 @@ def test_power_tokens_follow_the_model():
     assert power_tokens("WT1800", 6)[-1] == "P,6"
 
 
+def test_one_wired_meter_does_not_require_the_second_connection():
+    from utils.wt_pair_efficiency import slots_used_by_pair
+
+    only_first = {
+        "meters": [
+            {"slot": "wt1", "ac_elements": [1, 2], "dc_elements": [3]},
+            {"slot": "wt2", "ac_elements": [], "dc_elements": []},
+        ]
+    }
+    assert slots_used_by_pair(only_first) == ["wt1"]
+    both = {
+        "meters": [
+            {"slot": "wt1", "ac_elements": [1], "dc_elements": []},
+            {"slot": "wt2", "ac_elements": [], "dc_elements": [1]},
+        ]
+    }
+    assert slots_used_by_pair(both) == ["wt1", "wt2"]
+    assert slots_used_by_pair({
+        "ac": {"slot": "wt1", "items": ["P,1"]},
+        "dc": {"slot": "wt2", "items": ["P,1"]},
+    }) == ["wt1", "wt2"]
+
+
+def test_harmonic_order_is_not_added_into_element_power():
+    from utils.wt_pair_efficiency import build_wired_table, pair_connection_problems
+
+    _header, _rows, eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "rows": [(0.0, [10, 100, 40]), (1.0, [10, 100, 40])],
+            "items": ["P,1,TOTAL", "P,1,1", "P,3,TOTAL"],
+            "ac_elements": [1],
+            "dc_elements": [3],
+        }
+    ])
+    assert eta == 10 / 40
+    problem = pair_connection_problems(
+        {
+            "meters": [
+                {
+                    "slot": "wt1",
+                    "items": ["U,1,TOTAL"],
+                    "rate": "100ms",
+                    "ac_elements": [1],
+                    "dc_elements": [2],
+                }
+            ]
+        },
+        {"wt1": type("Meter", (), {"connected": True})()},
+    )
+    assert "没有这一路有功" in problem
+
+
 def test_one_meter_can_carry_both_ac_and_dc_elements():
     from utils.wt_pair_efficiency import build_wired_table
 

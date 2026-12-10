@@ -52,15 +52,38 @@ def clamp_elements(model: Any, count: Any, default: int) -> int:
     return max(1, min(number, max_elements(model)))
 
 
+def _item_parts(token: str) -> List[str]:
+    return [part.strip().upper() for part in str(token).split(",") if part.strip()]
+
+
+def _fundamental_element(parts: Sequence[str]) -> Optional[int]:
+    """元件总有功。P,1 和 P,1,TOTAL 算，谐波 P,1,1 不算。"""
+    if len(parts) < 2 or parts[0] != "P" or not parts[1].isdigit():
+        return None
+    if len(parts) >= 3 and parts[2] != "TOTAL":
+        return None
+    return int(parts[1])
+
+
 def elements_in_items(items: Sequence[str]) -> List[int]:
     """测量项里出现的元件号。只勾了总和时没有元件号。"""
     found: List[int] = []
     for token in items or []:
-        parts = [part.strip() for part in str(token).split(",") if part.strip()]
+        parts = _item_parts(token)
         if len(parts) < 2 or not parts[1].isdigit():
             continue
         number = int(parts[1])
         if number not in found:
+            found.append(number)
+    return found
+
+
+def power_elements_in_items(items: Sequence[str]) -> List[int]:
+    """只有总有功才算这一路采到了功率。电压、谐波阶次不算。"""
+    found: List[int] = []
+    for token in items or []:
+        number = _fundamental_element(_item_parts(token))
+        if number is not None and number not in found:
             found.append(number)
     return found
 
@@ -372,11 +395,16 @@ def _meter_from_slot(ui, slot: str, stack_key: str) -> Dict[str, Any]:
     }
 
 
+def uses_one_meter(ui) -> bool:
+    """页面选了只用功率计 1。没这个选项时仍按两台。"""
+    radio = getattr(ui, "radioButton_ConvOneMeter", None)
+    return radio is not None and bool(radio.isChecked())
+
+
 def pair_spec_from_ui(ui) -> Dict[str, Any]:
-    meters = [
-        _meter_from_slot(ui, "wt1", "ac"),
-        _meter_from_slot(ui, "wt2", "dc"),
-    ]
+    meters = [_meter_from_slot(ui, "wt1", "ac")]
+    if not uses_one_meter(ui):
+        meters.append(_meter_from_slot(ui, "wt2", "dc"))
     auto_box = getattr(ui, "checkBox_ConvAutoRange", None)
     return {
         "meters": meters,
@@ -456,11 +484,51 @@ def _active_wired_meters(pair: Mapping) -> Optional[List[Mapping]]:
     return [meter for meter in meters if isinstance(meter, Mapping)]
 
 
+def slots_used_by_pair(pair: Mapping) -> List[str]:
+    """开测前要连上的功率计。没接线的那台不要求连接。"""
+    meters = _active_wired_meters(pair)
+    if meters is None:
+        slots: List[str] = []
+        for role, default in (("ac", "wt1"), ("dc", "wt2")):
+            side = pair.get(role) if isinstance(pair.get(role), Mapping) else {}
+            if not side.get("items"):
+                continue
+            slot = str(side.get("slot") or default)
+            if slot and slot not in slots:
+                slots.append(slot)
+        return slots
+    slots = []
+    for meter in meters:
+        if not (list(meter.get("ac_elements") or []) or list(meter.get("dc_elements") or [])):
+            continue
+        slot = str(meter.get("slot") or "")
+        if slot and slot not in slots:
+            slots.append(slot)
+    return slots
+
+
+def wiring_gap(pair: Mapping) -> str:
+    """交流、直流都要有元件。只用一台时，两侧都必须标在这一台上。"""
+    meters = _active_wired_meters(pair)
+    if meters is None:
+        return ""
+    ac_count = sum(len(list(meter.get("ac_elements") or [])) for meter in meters)
+    dc_count = sum(len(list(meter.get("dc_elements") or [])) for meter in meters)
+    if ac_count and dc_count:
+        return ""
+    if len(meters) == 1:
+        return "只用功率计 1 时，要在这一台上同时标出交流元件和直流元件。改完后重新点测试追加。"
+    return "请勾选交流元件和直流元件。同一台可以两种都勾。"
+
+
 def pair_connection_problems(pair: Mapping, by_slot: Mapping) -> str:
     """空字符串表示可以开测。交流、直流按元件，不要求一台只能是一侧。"""
     meters = _active_wired_meters(pair)
     if meters is None:
         return _legacy_side_problems(pair, by_slot)
+    gap = wiring_gap(pair)
+    if gap:
+        return gap
     active = [
         meter for meter in meters
         if list(meter.get("ac_elements") or []) or list(meter.get("dc_elements") or [])
@@ -479,7 +547,7 @@ def pair_connection_problems(pair: Mapping, by_slot: Mapping) -> str:
             continue
         items = list(meter.get("items") or [])
         tagged = list(meter.get("ac_elements") or []) + list(meter.get("dc_elements") or [])
-        have = set(elements_in_items(items))
+        have = set(power_elements_in_items(items))
         bare = [number for number in tagged if number not in have]
         if bare:
             return "%s的元件%s标了接线，测量项里没有这一路有功。" % (
@@ -531,10 +599,11 @@ def _active_power_indexes(names: Sequence[str]) -> List[int]:
         parts = [part.strip().upper() for part in str(name).split(",") if part.strip()]
         if not parts or parts[0] != "P":
             continue
-        target = parts[1] if len(parts) > 1 else ""
-        if target.isdigit():
+        if _fundamental_element(parts) is not None:
             element.append(index)
-        elif "SIGMA" in target:
+            continue
+        target = parts[1] if len(parts) > 1 else ""
+        if "SIGMA" in target:
             sigma.append(index)
     return element or sigma
 
@@ -592,10 +661,7 @@ def build_paired_table(
 
 
 def _element_of_power(name: str) -> Optional[int]:
-    parts = [part.strip().upper() for part in str(name).split(",") if part.strip()]
-    if len(parts) < 2 or parts[0] != "P" or not parts[1].isdigit():
-        return None
-    return int(parts[1])
+    return _fundamental_element(_item_parts(name))
 
 
 def _side_power(names: Sequence[str], values: Sequence[Any], elements: Sequence[int]) -> Optional[float]:

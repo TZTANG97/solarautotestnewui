@@ -24808,7 +24808,7 @@ def _devices_used_in_command_queue(commands=None):
     known = {"AC", "DC1", "DC2", "DC3", "DC4", "DEWETRON", "WT3000", "DL850"}
     used = set()
     scpi_wt_needed = False
-    pair_wt_needed = False
+    pair_slots = set()
     for cmd in commands if commands is not None else (strArrayTest or []):
         if not cmd:
             continue
@@ -24826,13 +24826,15 @@ def _devices_used_in_command_queue(commands=None):
                     cfg = ast.literal_eval(cfg.strip())
                 except Exception:
                     cfg = {}
-            if is_scpi_mode(cfg if isinstance(cfg, dict) else {}):
-                scpi_wt_needed = True
             if isinstance(cfg, dict) and cfg.get("wt_pair"):
-                pair_wt_needed = True
-    if scpi_wt_needed or pair_wt_needed:
+                from utils.wt_pair_efficiency import slots_used_by_pair
+
+                pair_slots.update(slots_used_by_pair(cfg["wt_pair"]))
+            elif is_scpi_mode(cfg if isinstance(cfg, dict) else {}):
+                scpi_wt_needed = True
+    if scpi_wt_needed or "wt1" in pair_slots:
         used.add("WT3000")
-    if pair_wt_needed:
+    if "wt2" in pair_slots:
         used.add("WT2")
     return used
 

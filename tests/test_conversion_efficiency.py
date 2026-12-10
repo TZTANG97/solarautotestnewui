@@ -111,6 +111,52 @@ def test_meter_channel_count_follows_the_model(qapp):
     dialog.close()
 
 
+def test_one_meter_hides_the_second_page_and_drops_it_from_the_profile(qapp, tmp_path):
+    """只用功率计 1 时，交流和直流都记在这一台上，开测配置里没有功率计 2。"""
+    from utils.open_save_conversion_eff import read_conversion_eff_csv, write_conversion_eff_csv
+    from utils.wt_pair_efficiency import pair_spec_from_ui
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    tabs = dialog.findChild(QtWidgets.QTabWidget, "tabWidget_ConvMeters")
+    assert tabs.count() == 2
+    ui.radioButton_ConvOneMeter.setChecked(True)
+    qapp.processEvents()
+    assert tabs.count() == 1
+    assert tabs.tabText(0) == "功率计"
+    assert "不用连接功率计 2" in ui.label_ConvMeterNote.text()
+    ui.checkBox_ConvM1_Ac1.setChecked(True)
+    ui.checkBox_ConvM1_Dc2.setChecked(True)
+    ui.checkBox_ConvM2_Dc1.setChecked(True)
+    ac_page = ui._wtStacked.widget(0)
+    for name in ("checkBox_SetP", "checkBox_SetElement1", "checkBox_SetElement2"):
+        ac_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+    spec = pair_spec_from_ui(ui)
+    assert [meter["slot"] for meter in spec["meters"]] == ["wt1"]
+    assert spec["meters"][0]["ac_elements"] == [1]
+    assert spec["meters"][0]["dc_elements"] == [2]
+    ui.checkBox_ConvM1_Dc2.setChecked(False)
+    refused = build_conversion_efficiency_plan(ui, wt_config_dict={}, str_add_flag="0", project_change="0")
+    assert refused["ok"] is False
+    assert "交流元件和直流元件" in refused["error"]
+    ui.checkBox_ConvM1_Dc2.setChecked(True)
+    ui.radioButton_ConvTwoMeters.setChecked(True)
+    qapp.processEvents()
+    assert tabs.count() == 2
+    ui.radioButton_ConvOneMeter.setChecked(True)
+    path = tmp_path / "conv-one-meter.csv"
+    write_conversion_eff_csv(str(path), ui)
+    again = QtWidgets.QDialog()
+    other = Ui_Dialog_thaiconversioneff()
+    other.setupUi(again)
+    assert read_conversion_eff_csv(str(path), other) == ""
+    assert other.radioButton_ConvOneMeter.isChecked()
+    assert other.tabWidget_ConvMeters.count() == 1
+    dialog.close()
+    again.close()
+
+
 def test_meter_pages_can_be_checked_before_reading_the_model(qapp):
     """两台都直接用别的试验那套勾选。没读型号时，按当前勾着的型号取测量项。"""
     from utils.wt_pair_efficiency import pair_spec_from_ui

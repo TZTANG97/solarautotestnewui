@@ -75,6 +75,12 @@ def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
     from utils.wt_pair_efficiency import merge_pair_into_config
 
     config = merge_pair_into_config(kwargs.get("wt_config_dict"), ui)
+    from utils.wt_pair_efficiency import uses_one_meter, wiring_gap
+
+    if uses_one_meter(ui):
+        gap = wiring_gap(config.get("wt_pair") or {})
+        if gap:
+            return {"ok": False, "error": gap}
     kwargs["wt_config_dict"] = config
     plan = build_static_mppt_bluesight_plan(ui, **kwargs)
     plan = retag_static_mppt_plan(plan)

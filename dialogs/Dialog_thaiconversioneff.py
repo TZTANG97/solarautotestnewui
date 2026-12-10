@@ -222,20 +222,32 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         for field in (save_path, file_name):
             field.setFixedHeight(36)
             field.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth)
-        note = QtWidgets.QLabel(
-            "两台读数合成这一个文件。目录和文件名只填这里，不用写 .csv。"
-            "停机时间按第③步每个功率点的测量时长自动算，不用填。"
-        )
+        self.radioButton_ConvTwoMeters = QtWidgets.QRadioButton("两台功率计", dialog)
+        self.radioButton_ConvTwoMeters.setObjectName("radioButton_ConvTwoMeters")
+        self.radioButton_ConvTwoMeters.setChecked(True)
+        self.radioButton_ConvOneMeter = QtWidgets.QRadioButton("只用功率计 1", dialog)
+        self.radioButton_ConvOneMeter.setObjectName("radioButton_ConvOneMeter")
+        count_group = QtWidgets.QButtonGroup(box)
+        count_group.addButton(self.radioButton_ConvTwoMeters)
+        count_group.addButton(self.radioButton_ConvOneMeter)
+        count_row = QtWidgets.QHBoxLayout()
+        count_row.addWidget(self.radioButton_ConvTwoMeters)
+        count_row.addWidget(self.radioButton_ConvOneMeter)
+        count_row.addStretch()
+        grid.addLayout(count_row, 0, 0, 1, 3)
+        note = QtWidgets.QLabel("", dialog)
+        note.setObjectName("label_ConvMeterNote")
         note.setWordWrap(True)
         note.setMinimumHeight(40)
-        grid.addWidget(note, 0, 0, 1, 3)
-        grid.addWidget(QtWidgets.QLabel("合成文件目录"), 1, 0)
+        self.label_ConvMeterNote = note
+        grid.addWidget(note, 1, 0, 1, 3)
+        grid.addWidget(QtWidgets.QLabel("合成文件目录"), 2, 0)
         path_row = QtWidgets.QHBoxLayout()
         path_row.addWidget(save_path, 1)
         path_row.addWidget(browse, 0)
-        grid.addLayout(path_row, 1, 1, 1, 2)
-        grid.addWidget(QtWidgets.QLabel("合成文件名"), 2, 0)
-        grid.addWidget(file_name, 2, 1, 1, 2)
+        grid.addLayout(path_row, 2, 1, 1, 2)
+        grid.addWidget(QtWidgets.QLabel("合成文件名"), 3, 0)
+        grid.addWidget(file_name, 3, 1, 1, 2)
 
         self.comboBox_ConvAcModel = QtWidgets.QComboBox()
         self.comboBox_ConvAcModel.setObjectName("comboBox_ConvAcModel")
@@ -327,8 +339,12 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         tabs.setMinimumHeight(720)
         tabs.addTab(ac_page, "功率计 1")
         tabs.addTab(dc_page, "功率计 2")
-        grid.addWidget(tabs, 3, 0, 1, 3)
-        grid.setRowStretch(3, 1)
+        self.tabWidget_ConvMeters = tabs
+        self._meter2_page = dc_page
+        grid.addWidget(tabs, 4, 0, 1, 3)
+        grid.setRowStretch(4, 1)
+        self.radioButton_ConvOneMeter.toggled.connect(lambda _checked: self._apply_meter_count())
+        self._apply_meter_count()
         from utils.wt_recording_mode import apply_filename_list_to_wt_pages
 
         apply_filename_list_to_wt_pages(self._wtStacked, ["ConvEff_BR"])
@@ -349,6 +365,33 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         layout = page.layout() if page is not None else None
         if layout is not None:
             layout.insertWidget(0, box)
+
+    def _apply_meter_count(self) -> None:
+        """只用一台时藏起功率计 2。交流和直流都在功率计 1 的元件上选。"""
+        tabs = getattr(self, "tabWidget_ConvMeters", None)
+        one = bool(self.radioButton_ConvOneMeter.isChecked())
+        page = getattr(self, "_meter2_page", None)
+        if tabs is not None and page is not None:
+            present = tabs.indexOf(page) >= 0
+            if one and present:
+                tabs.removeTab(tabs.indexOf(page))
+            elif not one and not present:
+                tabs.addTab(page, "功率计 2")
+            tabs.setTabText(0, "功率计" if one else "功率计 1")
+            tabs.setCurrentIndex(0)
+        note = getattr(self, "label_ConvMeterNote", None)
+        if note is not None:
+            if one:
+                note.setText(
+                    "交流和直流接在功率计 1 的不同元件上，不用连接功率计 2。"
+                    "目录和文件名只填这里，不用写 .csv。"
+                    "停机时间按第③步每个功率点的测量时长自动算，不用填。"
+                )
+            else:
+                note.setText(
+                    "两台读数合成这一个文件。目录和文件名只填这里，不用写 .csv。"
+                    "停机时间按第③步每个功率点的测量时长自动算，不用填。"
+                )
 
     def _fit_meter_choices(self, stack) -> None:
         """接线方式、更新率、项目数按文字撑开，避免只看见省略号。"""

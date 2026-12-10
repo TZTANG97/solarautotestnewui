@@ -346,6 +346,9 @@ def _run_wired_blocking(
         if len(table) < 2 or not csv_path:
             _last_error = "功率计采点不足，未生成 CSV"
             return False
+        if eta is None:
+            _last_error = "没有同时采到交流有功和直流有功，未生成效率"
+            return False
         _last_csv = write_paired_csv(csv_path, header, table)
         print("[wt_pair] rows=%d eta=%s csv=%s" % (len(table), eta, _last_csv))
         return True
