@@ -36143,6 +36143,9 @@ if __name__ == "__main__":
                 def _resolve_staticmppt_ui():
                     return globals().get("uiThaiStaticMPPTTest")
 
+                def _resolve_conversioneff_ui():
+                    return globals().get("uiThaiConversionEff")
+
                 def _resolve_frequencyadaptability_ui():
                     return globals().get("uiThaiFrequencyAdaptability")
 
@@ -36410,6 +36413,8 @@ if __name__ == "__main__":
                     guoqianpin_immun_append=thaiguoqianpin_immunAppend,
                     resolve_staticmppt_ui=_resolve_staticmppt_ui,
                     staticmppt_append=thaistaticMPPTtestAppend,
+                    resolve_conversioneff_ui=_resolve_conversioneff_ui,
+                    conversioneff_append=thaiconversioneffAppend,
                     resolve_frequencyadaptability_ui=_resolve_frequencyadaptability_ui,
                     frequencyadaptability_append=thaifrequencyadaptabilityAppend,
                     resolve_voltageadaptability_ui=_resolve_voltageadaptability_ui,

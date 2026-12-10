@@ -587,6 +587,10 @@ class IotUiHandoffService(QObject):
         "静态MPPT": ("静态MPPT测试", "staticmppt"),
         "静态mppt测试": ("静态MPPT测试", "staticmppt"),
         "静态mppt": ("静态MPPT测试", "staticmppt"),
+        "conversioneff": ("转换效率测试", "conversioneff"),
+        "conversion_eff": ("转换效率测试", "conversioneff"),
+        "转换效率测试": ("转换效率测试", "conversioneff"),
+        "转换效率": ("转换效率测试", "conversioneff"),
         "frequencyadaptability": ("频率适应性", "frequencyadaptability"),
         "freqadapt": ("频率适应性", "frequencyadaptability"),
         "频率适应性": ("频率适应性", "frequencyadaptability"),
@@ -726,6 +730,8 @@ class IotUiHandoffService(QObject):
         guoqianpin_immun_append: Optional[Callable[[], None]] = None,
         resolve_staticmppt_ui: Optional[Callable[[], Any]] = None,
         staticmppt_append: Optional[Callable[[], None]] = None,
+        resolve_conversioneff_ui: Optional[Callable[[], Any]] = None,
+        conversioneff_append: Optional[Callable[[], None]] = None,
         resolve_frequencyadaptability_ui: Optional[Callable[[], Any]] = None,
         frequencyadaptability_append: Optional[Callable[[], None]] = None,
         resolve_voltageadaptability_ui: Optional[Callable[[], Any]] = None,
@@ -806,6 +812,8 @@ class IotUiHandoffService(QObject):
         self.guoqianpin_immun_append = guoqianpin_immun_append
         self.resolve_staticmppt_ui = resolve_staticmppt_ui
         self.staticmppt_append = staticmppt_append
+        self.resolve_conversioneff_ui = resolve_conversioneff_ui
+        self.conversioneff_append = conversioneff_append
         self.resolve_frequencyadaptability_ui = resolve_frequencyadaptability_ui
         self.frequencyadaptability_append = frequencyadaptability_append
         self.resolve_voltageadaptability_ui = resolve_voltageadaptability_ui
@@ -1328,6 +1336,14 @@ class IotUiHandoffService(QObject):
                 "resolve_ui": self.resolve_staticmppt_ui,
                 "append": self.staticmppt_append,
                 "label": "静态MPPT测试",
+            }
+        if handler_key == "conversioneff":
+            return {
+                "key": handler_key,
+                "project_name": project_name,
+                "resolve_ui": self.resolve_conversioneff_ui,
+                "append": self.conversioneff_append,
+                "label": "转换效率测试",
             }
         if handler_key == "frequencyadaptability":
             return {
@@ -3126,6 +3142,7 @@ class IotUiHandoffService(QObject):
                 "antibackflow",
                 "guoqianpin_immun",
                 "staticmppt",
+                "conversioneff",
                 "frequencyadaptability",
                 "voltageadaptability",
                 "rocof",
@@ -3643,6 +3660,7 @@ class IotUiHandoffService(QObject):
                     "voltprotect10min",
                     "guoqianpin_immun",
                     "staticmppt",
+                    "conversioneff",
                     "frequencyadaptability",
                     "voltageadaptability",
                     "rocof",
@@ -4465,6 +4483,8 @@ def start_iot_ui_handoff_from_main(
     guoqianpin_immun_append: Optional[Callable[[], None]] = None,
     resolve_staticmppt_ui: Optional[Callable[[], Any]] = None,
     staticmppt_append: Optional[Callable[[], None]] = None,
+    resolve_conversioneff_ui: Optional[Callable[[], Any]] = None,
+    conversioneff_append: Optional[Callable[[], None]] = None,
     resolve_frequencyadaptability_ui: Optional[Callable[[], Any]] = None,
     frequencyadaptability_append: Optional[Callable[[], None]] = None,
     resolve_voltageadaptability_ui: Optional[Callable[[], Any]] = None,
@@ -4543,6 +4563,8 @@ def start_iot_ui_handoff_from_main(
         guoqianpin_immun_append=guoqianpin_immun_append,
         resolve_staticmppt_ui=resolve_staticmppt_ui,
         staticmppt_append=staticmppt_append,
+        resolve_conversioneff_ui=resolve_conversioneff_ui,
+        conversioneff_append=conversioneff_append,
         resolve_frequencyadaptability_ui=resolve_frequencyadaptability_ui,
         frequencyadaptability_append=frequencyadaptability_append,
         resolve_voltageadaptability_ui=resolve_voltageadaptability_ui,
