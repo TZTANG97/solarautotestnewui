@@ -9,6 +9,8 @@ from typing import Dict
 _lock = threading.Lock()
 # job_id → 最近入队时间戳
 _seen: Dict[int, float] = {}
+# 进度 / 结案：同一条成功上报过就不再走第二条通道。
+_uplink: Dict[str, float] = {}
 _TTL_SEC = 120.0
 
 
@@ -39,3 +41,29 @@ def remember_job(job_id: int) -> bool:
 def clear_for_tests() -> None:
     with _lock:
         _seen.clear()
+        _uplink.clear()
+
+
+def claim_uplink(key: str, ttl: float = _TTL_SEC) -> bool:
+    """首次认领返回 True。发送失败时调用 release_uplink 才能再试。"""
+    mark = str(key or "").strip()
+    if not mark:
+        return False
+    now = time.time()
+    with _lock:
+        dead = [k for k, ts in _uplink.items() if now - ts > ttl]
+        for k in dead:
+            _uplink.pop(k, None)
+        prev = _uplink.get(mark)
+        if prev is not None and now - prev < ttl:
+            return False
+        _uplink[mark] = now
+        return True
+
+
+def release_uplink(key: str) -> None:
+    mark = str(key or "").strip()
+    if not mark:
+        return
+    with _lock:
+        _uplink.pop(mark, None)

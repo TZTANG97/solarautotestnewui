@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import ssl
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -123,35 +122,18 @@ def build_exper_auto_end_payload(
 
 
 def publish_json(cfg: MqttPublishConfig, *, pythonid: str, payload: Dict[str, Any]) -> bool:
+    """走订阅线程里的长连接。连不上就返回 False，调用方再走 HTTPS。"""
     if not cfg.enable or not cfg.host:
         return False
-    try:
-        import paho.mqtt.publish as mqtt_publish
-    except ImportError:
-        logger.warning("未安装 paho-mqtt，跳过 MQTT 进度上报")
-        return False
-
     topic = resolve_publish_topic(cfg.topic_prefix, pythonid)
     body = json.dumps(payload, ensure_ascii=False)
-    auth = None
-    if cfg.username:
-        auth = {"username": cfg.username, "password": cfg.password or None}
-    tls = None
-    if cfg.use_ssl:
-        tls = ssl.create_default_context()
-        tls.check_hostname = False
-        tls.verify_mode = ssl.CERT_NONE
     try:
-        mqtt_publish.single(
-            topic,
-            payload=body,
-            qos=int(cfg.qos or 1),
-            hostname=cfg.host,
-            port=int(cfg.port or 1883),
-            client_id=f"{cfg.client_id}-{(pythonid or 'x')[:16]}",
-            auth=auth,
-            tls=tls,
-        )
+        from agent.mqtt_subscribe import publish_connected
+    except ImportError:
+        logger.warning("MQTT 会话不可用，跳过进度上报")
+        return False
+    ok = publish_connected(topic, body, qos=int(cfg.qos or 1))
+    if ok:
         logger.debug(
             "MQTT 已发 type=%s topic=%s pythonid=%s",
             payload.get("type"),
@@ -159,9 +141,8 @@ def publish_json(cfg: MqttPublishConfig, *, pythonid: str, payload: Dict[str, An
             pythonid,
         )
         return True
-    except Exception as exc:
-        logger.warning("MQTT 发布失败 topic=%s: %s", topic, exc)
-        return False
+    logger.info("MQTT 长连接未就绪，本条不另开连接 topic=%s", topic)
+    return False
 
 
 _cfg: Optional[MqttPublishConfig] = None

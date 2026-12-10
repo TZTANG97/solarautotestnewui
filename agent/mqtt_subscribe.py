@@ -113,13 +113,16 @@ def start_subscriber(*, pythonid: str, cfg: Optional[MqttPublishConfig] = None) 
         except ImportError:
             logger.warning("未安装 paho-mqtt，无法订阅命令")
             return
-        client_id = f"{conf.client_id}-sub-{pid[-12:]}"
+        # 订阅和进度上报共用这一个 client id，避免发布时再连一次把订阅顶掉。
+        client_id = f"{conf.client_id}-{pid[-12:]}"
         client = mqtt.Client(client_id=client_id, protocol=mqtt.MQTTv311)
+        client.reconnect_delay_set(min_delay=1, max_delay=30)
         if conf.username:
             client.username_pw_set(conf.username, conf.password or None)
         if conf.use_ssl:
             import ssl
 
+            # 仅在配置打开 use_ssl 时加密。公网 11883 是明文 TCP 中继，不能在这里强制 TLS。
             client.tls_set(cert_reqs=ssl.CERT_NONE)
             client.tls_insecure_set(True)
         client.on_message = _on_message
@@ -134,14 +137,20 @@ def start_subscriber(*, pythonid: str, cfg: Optional[MqttPublishConfig] = None) 
 
         client.on_connect = _on_connect
         try:
-            # 代理/弱网下阻塞 connect 易 timeout；缩短超时并降级为可忽略（WS 仍可开测）
+            # connect_async + loop_start：断线后按 1～30 秒重连，线程保持这条连接。
             try:
                 client.connect_timeout = 8
             except Exception:
                 pass
-            client.connect(conf.host, int(conf.port or 1883), keepalive=60)
+            client.connect_async(conf.host, int(conf.port or 1883), keepalive=60)
             _client = client
             client.loop_start()
+            logger.info(
+                "MQTT 长连接已启动 host=%s:%s client_id=%s",
+                conf.host,
+                conf.port,
+                client_id,
+            )
             while not _stop.wait(1.0):
                 pass
         except Exception as exc:
@@ -179,3 +188,19 @@ def stop_subscriber() -> None:
 
 def subscriber_running() -> bool:
     return bool(_thread and _thread.is_alive())
+
+
+def publish_connected(topic: str, payload: str, qos: int = 1) -> bool:
+    """经当前这条长连接发布。未连上时返回 False，由调用方走 HTTPS，不再另开连接。"""
+    client = _client
+    if client is None:
+        return False
+    try:
+        if not client.is_connected():
+            return False
+        info = client.publish(str(topic or ""), payload, qos=int(qos or 1))
+    except Exception as exc:
+        logger.warning("MQTT 长连接发布失败 topic=%s: %s", topic, exc)
+        return False
+    rc = getattr(info, "rc", 1)
+    return int(rc) == 0
