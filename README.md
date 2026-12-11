@@ -20,8 +20,13 @@ Agent 细节见 [`agent/README.md`](agent/README.md)。IOT 方案见 iot 仓 `do
 | `V1.1` | 历史基线（`dev` 的祖先） | 侧边栏 UI、增量 OSS 打包通道等从此线分出；**不再作为最新功能分支**。 |
 | `master` | 文档同步 / 极旧主干 | **勿基于此开发或发版**；可只同步 `README.md` 说明。 |
 
-远程：`http://gitlab.wisecom-tech.com/solarapp/solarautotest/solarautotestnewui.git`  
-发版产物：`packaging/`（OSS 通道）；现场包版本号以当次 `build_release` / OSS 上传记录为准。
+远程：`http://gitlab.wisecom-tech.com/solarapp/solarautotest/solarautotestnewui.git`（GitHub `dev` 同步同一提交）  
+发版以 **`dev`** 为准，打进 OSS 通道：
+
+- 固定下载：<https://qgongye.oss-cn-shanghai.aliyuncs.com/solarautotest/updates/SolarAutoTest-Setup-latest.zip>
+- 通道目录：<https://qgongye.oss-cn-shanghai.aliyuncs.com/solarautotest/updates>
+
+安装包不带本机台架偏好、令牌和本地验收文档。现场包版本号以当次 OSS 的 `latest.json` 为准。
 
 架构说明见 [`docs/项目架构维护指南.md`](docs/项目架构维护指南.md)。
 
@@ -43,9 +48,10 @@ IOT Web / 实验管理
     │  startexper（优先 WS，失败 MQTT）
     ▼
 Agent（独立进程）── HTTPS 令牌/心跳/报告；MQTT 进度结案
-    │  handoff 落盘 iot_job_inbox/
+    │  handoff：按云端仪器地址连接，再把参数填进对应试验对话框
     ▼
 桌面 UI 追加 → 开跑 → 写回 results/
+    │  本机已在跑则只追加进队列
     │  结案成功（可选）
     ▼
 iot_data_analysis_bridge → SolarTestDataAnalysisApp（headless）
@@ -62,7 +68,11 @@ iot_data_analysis_bridge → SolarTestDataAnalysisApp（headless）
 | 结案 + 报告上传 | 已通 |
 | 结案自动数据处理（巴西 / 南德 PEA / 北德 CEI0-16 / EN50549） | 已通钩子；缺 CSV/分析根则 skip |
 | 双开测并存互斥提示（本机↔云端互挡） | 已通 |
-| 开测就绪门禁（设备已连、DC 厂家识别等） | **本机与 Web 共用** |
+| 开测就绪门禁（设备已连、DC 厂家识别等） | **本机与 Web 共用**。光伏开测还要求交流和至少一路直流已连接并上报 |
+| 云端仪器 | 只连有真实地址的槽位。地址来自已保存或本机上报的口，软件不编 IP |
+| 命令与配置档 | 按已连接或已配置的厂商型号用线上配置档。只有连上的设备才把命令库和配置档更新到线上 |
+| 按日期要日志 | 工况机在线时，IOT 可要某一天或日期区间的运行日志、Agent 日志和报错流水。Agent 日志只留近 90 天 |
+| 转换效率 | 按功率段分文件、按积分计算；可以只用功率计 1（交流和直流在不同元件上） |
 | 仪器保护上限读回强制比对 | 骨架在，期望全 `null` 时**不拦** |
 | `live` 无 UI 直控 / 硬线急停 | 未做 |
 
@@ -93,11 +103,11 @@ iot_data_analysis_bridge → SolarTestDataAnalysisApp（headless）
 ## 现场最短路径
 
 1. 仪器上电，面板设好保护。  
-2. 打开本软件 → 首页 Agent「运行中」，IOT 台架在线。  
-3. 「扫描并连接设备」指定槽位并连接。  
+2. 打开本软件 → 首页 Agent「运行中」，IOT 台架在线。型号为 SolarBench，PythonID 形如 `SOLAR-主机名-机器码前8位`。  
+3. 连接可以在本机「扫描并连接设备」完成，也可以在 IOT 上先选这台工控机已挂的设备。品牌和连接方式跟着设备，有真实地址才去连。直流 2/3/4 按品牌走：网口蓝点用 Modbus，其余走 SCPI。  
 4. **本机**：选项目 → 追加 → 开始。  
-5. **或 Web**：实验管理开测（`auto_append` / `auto_start`）；桌面需已打开以 handoff。  
-6. 网页看进度 / Live；结束后详情下附件（含处理报告，若钩子成功）。停测优先本机「结束试验」或软件急停。
+5. **或 Web**：新建光伏实验后在开测页点开始。桌面要开着，Agent 才会领任务、切到对应试验、填对话框再追加。本机已在跑时只进队列。  
+6. 网页看进度 / Live；结束后详情下附件（含处理报告，若钩子成功）。停测优先本机「结束试验」或软件急停。网页中止时先关直流，再关交流。
 
 异常看操作日志里的 `[IOT-handoff]` / `[IOT-Agent]` / `数据处理`。
 
