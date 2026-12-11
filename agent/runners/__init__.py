@@ -26,7 +26,7 @@ def get_runner(
         mode = "dry_run" if dry_run else "live"
     # 必须与 UI handoff / config 同一安装根，勿用 runners/ 的 parent.parent（会落到 agent/）
     root = Path(repo_root) if repo_root else _repo_root()
-    # 一期 handoff：过载 / 防逆流 / 闪变 / 谐波 / 固定PF 共用 OverloadRunner（落盘 + 等 UI 结果）
+    # handoff：试验类型共用 OverloadRunner（落盘 + 等 UI 结果），含转换效率。
     if tt in (
         "overload",
         "过载能力测试",
@@ -90,6 +90,10 @@ def get_runner(
         "static_mppt",
         "静态mppt测试",
         "静态mppt",
+        "conversioneff",
+        "conversion_eff",
+        "转换效率测试",
+        "转换效率",
         "frequencyadaptability",
         "freqadapt",
         "频率适应性",

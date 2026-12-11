@@ -7,10 +7,19 @@ from utils.wt_pair_efficiency import (
     clamp_elements,
     efficiency_from_sums,
     integration_start_commands,
+    meter_measure_widget_values,
     model_name_from_idn,
     power_tokens,
     saved_csv_label,
 )
+
+
+def test_each_meter_keeps_its_own_measure_items():
+    saved = meter_measure_widget_values(
+        {"checkBox_SetU": True, "checkBox_SetP": False, "comboBox_ReplaceRate": "50ms"},
+        2,
+    )
+    assert saved == {"checkBox_ConvM2_SetU": True, "checkBox_ConvM2_SetP": False}
 
 
 def test_model_comes_from_idn_and_blank_stays_blank():

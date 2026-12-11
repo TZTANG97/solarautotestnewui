@@ -22,6 +22,10 @@ def test_runner_supports_harmonic_and_fixedpf():
     r17 = get_runner("巴西过欠频稳定性", dry_run=True, execution_mode="handoff")
     r18 = get_runner("staticmppt", dry_run=True, execution_mode="handoff")
     r19 = get_runner("静态MPPT测试", dry_run=True, execution_mode="handoff")
+    r56 = get_runner("conversioneff", dry_run=True, execution_mode="handoff")
+    r57 = get_runner("conversion_eff", dry_run=True, execution_mode="handoff")
+    r58 = get_runner("转换效率测试", dry_run=True, execution_mode="handoff")
+    r59 = get_runner("转换效率", dry_run=True, execution_mode="handoff")
     r20 = get_runner("frequencyadaptability", dry_run=True, execution_mode="handoff")
     r21 = get_runner("频率适应性", dry_run=True, execution_mode="handoff")
     r22 = get_runner("voltageadaptability", dry_run=True, execution_mode="handoff")
@@ -77,6 +81,10 @@ def test_runner_supports_harmonic_and_fixedpf():
     assert r17 is not None
     assert r18 is not None
     assert r19 is not None
+    assert r56 is not None
+    assert r57 is not None
+    assert r58 is not None
+    assert r59 is not None
     assert r20 is not None
     assert r21 is not None
     assert r22 is not None

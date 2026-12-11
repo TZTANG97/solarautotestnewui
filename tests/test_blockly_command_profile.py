@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-from utils.blockly_command_profile import CommandProfileStore, bind_blockly, bind_report
+from utils.blockly_command_profile import (
+    CommandProfileStore,
+    bind_blockly,
+    bind_report,
+    store_reported_profiles,
+)
 
 PROFILE = {
     "equId": "AC1",
@@ -172,3 +177,36 @@ def test_chroma_ip_brand_maps_to_chroma_profile():
         store=store,
     )
     assert actions[0]["command"] == "VOLT:AC 230"
+
+
+def test_heartbeat_profiles_replace_store_and_skip_unmatched():
+    store = CommandProfileStore()
+    updated = store_reported_profiles(
+        [
+            {
+                "equFirmName": "YOKOGAWA",
+                "equNum": "WT1806E",
+                "deviceType": "wt",
+                "matched": True,
+                "commands": [{"key": "NUMERIC", "comContent": "NUMERIC?", "mode": "query"}],
+            },
+            {
+                "equFirmName": "CHROMA",
+                "equNum": "61800",
+                "matched": False,
+                "commands": [{"key": "VOLT", "comContent": "GONE", "mode": "write"}],
+            },
+        ],
+        store=store,
+    )
+    assert updated == 1
+    assert store.lookup("WT1", "NUMERIC")["comContent"] == "NUMERIC?"
+    empty = {
+        "equFirmName": "YOKOGAWA",
+        "equNum": "WT1806E",
+        "deviceType": "wt",
+        "matched": True,
+        "commands": [],
+    }
+    assert store_reported_profiles([empty], store=store) == 0
+    assert store.lookup("WT1", "NUMERIC")["comContent"] == "NUMERIC?"

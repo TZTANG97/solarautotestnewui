@@ -246,6 +246,14 @@ def _do_heartbeat(
             except Exception:
                 logger.debug("报错回执落盘失败", exc_info=True)
         _handle_pending_actions(data_hb)
+        profiles = data_hb.get("commandProfiles") or data_hb.get("command_profiles") or []
+        if profiles:
+            try:
+                from utils.blockly_command_profile import store_reported_profiles
+
+                store_reported_profiles(profiles)
+            except Exception:
+                logger.debug("心跳配置档落盘失败", exc_info=True)
     # 二期：本机开测 / UI 占用时也能收到网页远程中止 → stop_request → 关电源
     try:
         from agent.remote_abort import sync_cloud_abort_to_stop_inbox

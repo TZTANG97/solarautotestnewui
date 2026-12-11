@@ -430,6 +430,41 @@ def uses_one_meter(ui) -> bool:
     return radio is not None and bool(radio.isChecked())
 
 
+def meter_measure_widget_values(page_values: Dict[str, Any], meter: int) -> Dict[str, Any]:
+    """功率计页上的 checkBox_Set* 按台改名，避免两台同名控件互相覆盖。"""
+    prefix = "checkBox_ConvM%d_" % int(meter)
+    out: Dict[str, Any] = {}
+    for name, value in (page_values or {}).items():
+        key = str(name or "")
+        if key.startswith("checkBox_Set"):
+            out[prefix + key[len("checkBox_") :]] = value
+    return out
+
+
+def collect_conversion_meter_items(ui) -> Dict[str, Any]:
+    """读两台当前型号页上勾着的测量项。"""
+    out: Dict[str, Any] = {}
+    stacks = (
+        (1, getattr(ui, "_wtStacked", None)),
+        (2, getattr(ui, "_convDcStack", None)),
+    )
+    try:
+        from PyQt5 import QtWidgets
+    except Exception:
+        return out
+    for meter, stack in stacks:
+        page = stack.currentWidget() if stack is not None and hasattr(stack, "currentWidget") else None
+        if page is None:
+            continue
+        values: Dict[str, Any] = {}
+        for box in page.findChildren(QtWidgets.QCheckBox):
+            name = str(box.objectName() or "")
+            if name.startswith("checkBox_Set"):
+                values[name] = bool(box.isChecked())
+        out.update(meter_measure_widget_values(values, meter))
+    return out
+
+
 def pair_spec_from_ui(ui) -> Dict[str, Any]:
     meters = [_meter_from_slot(ui, "wt1", "ac")]
     if not uses_one_meter(ui):

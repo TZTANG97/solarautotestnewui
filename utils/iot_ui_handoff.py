@@ -196,6 +196,12 @@ def collect_widgets_for_project(project_name: str, handoff_svc=None) -> Dict[str
         if ui is None:
             return {}
         widgets = collect_widget_values(ui)
+        try:
+            from utils.wt_pair_efficiency import collect_conversion_meter_items
+
+            widgets.update(collect_conversion_meter_items(ui))
+        except Exception:
+            pass
         return _overlay_live_bluesight_dc(widgets)
     except Exception:
         return {}

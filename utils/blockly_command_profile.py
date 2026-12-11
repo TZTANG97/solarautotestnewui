@@ -105,6 +105,9 @@ class CommandProfileStore:
             return False
         if profile.get("matched") is False:
             return False
+        commands = profile.get("commands")
+        if not isinstance(commands, list) or not commands:
+            return False
         firm, model = profile_model_key(profile)
         equ_id = _text(profile.get("equId"))
         if not equ_id and not (firm and model):
@@ -224,6 +227,19 @@ def _parse_meas(stmt: str) -> Dict[str, Any]:
         "cmp": bits[1] if len(bits) > 1 else "",
         "value": bits[2] if len(bits) > 2 else "",
     }
+
+
+def store_reported_profiles(
+    profiles: Iterable[Dict[str, Any]],
+    store: Optional[CommandProfileStore] = None,
+) -> int:
+    """心跳带回的配置档写入本机。matched 为假的不覆盖。"""
+    target = store or STORE
+    updated = 0
+    for item in profiles or []:
+        if isinstance(item, dict) and target.replace(item):
+            updated += 1
+    return updated
 
 
 def refresh_profiles(
