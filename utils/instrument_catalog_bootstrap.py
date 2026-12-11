@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-在「发令进程」拉 IOT 设备命令库并写入各 *_catalog_sync 覆盖表。
+按已连接的那一台，向 IOT 拉命令库和配置档，写入进程内覆盖表。
 
-Agent 子进程与 SCPITestWave 桌面进程都可能发 SCPI；两边都要调一次。
+开软件时不拉全部型号。连上交流、直流、功率计或 DEW 之后，只更新这一台。
 """
 from __future__ import annotations
 
@@ -122,3 +122,208 @@ def bootstrap_instrument_catalogs(
         logger.debug("刷新 SCPITestWave.command_list_DC 跳过", exc_info=True)
     logger.info("设备命令库 bootstrap %s", summary)
     return summary
+
+
+_WT_MODEL_TOKENS = ("1806", "1800", "5000", "3000")
+_DC_CATALOG_BRAND = {
+    "chroma": "Chroma",
+    "chroma_ip": "Chroma",
+    "itech": "Itech",
+    "bluesight": "Bluesight",
+    "keysight": "Keysight",
+}
+_PROFILE_FIRM = {
+    "wt": "YOKOGAWA",
+    "scope": "YOKOGAWA",
+    "dew": "DEWETRON",
+    "ac": "CHROMA",
+    "dc": "CHROMA",
+}
+_link_online: Dict[str, bool] = {}
+
+
+def device_kind(device_name: str) -> str:
+    name = str(device_name or "").strip()
+    if name in ("交流电源", "交流源"):
+        return "ac"
+    if name.startswith("直流"):
+        return "dc"
+    if name in ("WT3000", "功率分析仪") or name.upper().startswith("WT"):
+        return "wt"
+    if name == "DEWETRON":
+        return "dew"
+    if name == "DL850":
+        return "scope"
+    return ""
+
+
+def note_device_link(device_name: str, connected: bool) -> bool:
+    """只在这台从断开变成连上时返回真，避免刷新状态时反复拉线上。"""
+    name = str(device_name or "").strip()
+    if not name:
+        return False
+    was = bool(_link_online.get(name))
+    now = bool(connected)
+    _link_online[name] = now
+    return now and not was
+
+
+def reset_device_link_memory() -> None:
+    _link_online.clear()
+
+
+def _wt_model_token(model: str, idn: str) -> str:
+    blob = f"{model or ''} {idn or ''}"
+    for token in _WT_MODEL_TOKENS:
+        if token in blob:
+            return token
+    return ""
+
+
+def _ac_family(model: str, idn: str) -> str:
+    blob = f"{model or ''} {idn or ''}".upper()
+    if "61800" in blob:
+        return "61800"
+    return "AC_GENERIC"
+
+
+def _dc_catalog_brand(brand: str, model: str, idn: str) -> str:
+    from utils.status_json_devices import canonical_reported_brand
+
+    raw = canonical_reported_brand(brand)
+    if not raw:
+        blob = f"{model or ''} {idn or ''}".lower()
+        if "keysight" in blob or "agilent" in blob:
+            raw = "keysight"
+        elif "itech" in blob:
+            raw = "itech"
+        elif "bluesight" in blob:
+            raw = "bluesight"
+        elif "chroma" in blob:
+            raw = "chroma"
+    return _DC_CATALOG_BRAND.get(raw, "")
+
+
+def _profile_firm(kind: str, brand: str) -> str:
+    from utils.blockly_command_profile import canonical_firm_name
+
+    named = canonical_firm_name(brand)
+    if named:
+        return named
+    return _PROFILE_FIRM.get(kind, "")
+
+
+def publish_dc_command_list() -> None:
+    """直流命令库更新后，让正在跑的桌面进程用新的模式命令。"""
+    import sys
+
+    refreshed = refresh_command_list_dc()
+    for name in ("__main__", "SCPITestWave"):
+        mod = sys.modules.get(name)
+        if mod is not None and hasattr(mod, "command_list_DC"):
+            setattr(mod, "command_list_DC", refreshed)
+    try:
+        from app.context import get_app_context
+
+        ctx = get_app_context()
+        if hasattr(ctx, "command_list_DC"):
+            ctx.command_list_DC = refreshed
+    except Exception:
+        logger.debug("刷新界面直流命令表跳过", exc_info=True)
+
+
+def sync_linked_device(
+    *,
+    device_name: str,
+    brand: str = "",
+    model: str = "",
+    idn: str = "",
+    client: Any = None,
+    store: Any = None,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """连上某一台后，只拉这一台的命令库和配置档。"""
+    kind = device_kind(device_name)
+    if not kind:
+        return {}
+    owned = client or build_client_from_cfg(repo_root=repo_root)
+    if owned is None:
+        logger.info("未配置台架令牌，%s 继续使用本机命令表", device_name)
+        return {}
+    summary: Dict[str, Any] = {"kind": kind}
+    try:
+        if kind == "wt":
+            token = _wt_model_token(model, idn)
+            if not token:
+                logger.info("功率计型号未识别，%s 继续使用本机命令表", device_name)
+            else:
+                from utils.wt_measure_catalog_sync import apply_wt_measure_catalog_from_client
+
+                summary["wt"] = apply_wt_measure_catalog_from_client(owned, models=(token,))
+        elif kind == "ac":
+            from utils.ac_source_catalog_sync import apply_ac_source_catalog_from_client
+
+            family = _ac_family(model, idn)
+            summary["ac"] = {
+                family: apply_ac_source_catalog_from_client(owned, family=family)
+            }
+        elif kind == "dc":
+            catalog_brand = _dc_catalog_brand(brand, model, idn)
+            if not catalog_brand:
+                logger.info("直流品牌未识别，%s 继续使用本机命令表", device_name)
+            else:
+                from utils.dc_source_catalog_sync import apply_dc_source_catalog_from_client
+
+                summary["dc"] = {
+                    catalog_brand: apply_dc_source_catalog_from_client(owned, catalog_brand)
+                }
+                publish_dc_command_list()
+        elif kind == "dew":
+            from utils.dew_catalog_sync import apply_dew_catalog_from_client
+
+            summary["dew"] = apply_dew_catalog_from_client(owned)
+    except Exception:
+        logger.debug("按连接设备拉命令库失败 device=%s", device_name, exc_info=True)
+
+    firm = _profile_firm(kind, brand)
+    model_text = str(model or "").strip()
+    if firm or model_text:
+        try:
+            profile = owned.get_command_profile(
+                equ_firm_name=firm,
+                equ_num=model_text,
+                device_type=kind,
+            )
+            from utils.blockly_command_profile import store_reported_profiles
+
+            if isinstance(profile, dict) and profile:
+                summary["profile"] = store_reported_profiles([profile], store=store)
+            else:
+                summary["profile"] = 0
+        except Exception:
+            logger.debug("按连接设备拉配置档失败 device=%s", device_name, exc_info=True)
+            summary["profile"] = 0
+    logger.info("已按连接设备更新线上配置 device=%s %s", device_name, summary)
+    return summary
+
+
+def schedule_sync_linked_device(
+    *,
+    device_name: str,
+    brand: str = "",
+    model: str = "",
+    idn: str = "",
+) -> None:
+    import threading
+
+    threading.Thread(
+        target=sync_linked_device,
+        kwargs={
+            "device_name": device_name,
+            "brand": brand,
+            "model": model,
+            "idn": idn,
+        },
+        daemon=True,
+        name="catalog-sync",
+    ).start()

@@ -584,6 +584,7 @@ def _format_dc_cmd_for_log(cmd, limit: int = 96) -> str:
 
 
 _extra_dc_controllers = {}
+_extra_dc_device_types = {}
 
 
 def _dc_write_token(token):
@@ -702,6 +703,10 @@ def _extra_dc_address(channel):
     return _normalize_equ_resource_text(combo.currentText())
 
 
+def _extra_dc_kind(channel) -> str:
+    return str((_extra_dc_device_types or {}).get(int(channel)) or "chroma")
+
+
 def _connect_extra_dc(channel, page):
     addr = _extra_dc_address(channel)
     if not addr or addr in (_default_equ_placeholder(), "---"):
@@ -719,19 +724,40 @@ def _connect_extra_dc(channel, page):
         )
         _store_dc_controller(channel, controller)
     label = "直流电源%d" % channel
-    endpoint = addr
+    device_type = _extra_dc_kind(channel)
     parsed = _split_ipv4_tcp_endpoint(addr)
-    if parsed is not None or is_ipv4_stdlib(addr):
-        endpoint = "TCPIP0::%s::INSTR" % addr
-    controller.connect_scpi(endpoint, page)
+    use_ip = parsed is not None or is_ipv4_stdlib(addr)
+    conn_type = DC_DEVICE_CONNECT_TYPE.get(device_type, "SCPI") if use_ip else "SCPI"
+    if use_ip and conn_type == "modbus":
+        controller.connect_modbus(addr, page, ModbusVISA, label)
+        if getattr(controller, "connected", False):
+            _set_dc_factor_from_idn(
+                channel - 1,
+                controller.handle,
+                fallback="Bluesight",
+                modbus_client=getattr(controller, "client", None),
+            )
+    else:
+        endpoint = ("TCPIP0::%s::INSTR" % addr) if use_ip else addr
+        controller.connect_scpi(endpoint, page)
+        if getattr(controller, "connected", False) and getattr(controller, "handle", None) is not None:
+            _set_dc_factor_from_idn(
+                channel - 1,
+                controller.handle,
+                fallback=_DC1_FACTOR_NAME.get(device_type, "Chroma"),
+            )
     if not getattr(controller, "connected", False):
         _show_connect_message("%s 连接失败" % label, page)
         return
-    if getattr(controller, "handle", None) is not None:
-        _set_dc_factor_from_idn(channel - 1, controller.handle, fallback="Chroma")
     _remove_equ_from_combo_boxes(addr)
     _set_equ_combo_locked("comboBox_DC%d" % channel, True)
     _toggle_connection_button("pushButton_ConnectEQUDC%d" % channel, True)
+    try:
+        from components.dc_brand_pages import sync_connect_buttons
+
+        sync_connect_buttons(ui, int(channel), True)
+    except Exception:
+        pass
     _save_device_status(label, True, addr)
     try:
         _sync_array_dc_curr_from_device(channel - 1)
@@ -749,6 +775,12 @@ def _disconnect_extra_dc(channel, page):
         _restore_equ_to_combo_boxes(addr)
     _set_equ_combo_locked("comboBox_DC%d" % channel, False)
     _toggle_connection_button("pushButton_ConnectEQUDC%d" % channel, False)
+    try:
+        from components.dc_brand_pages import sync_connect_buttons
+
+        sync_connect_buttons(ui, int(channel), False)
+    except Exception:
+        pass
     _save_device_status("直流电源%d" % channel, False)
     _show_connect_message("直流电源%d 已断开" % channel, page)
 
@@ -1508,6 +1540,27 @@ def _save_device_status(device_name, connected, resource="", extra=None):
         )
         with open(_status_file, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+    try:
+        from utils.instrument_catalog_bootstrap import (
+            note_device_link,
+            schedule_sync_linked_device,
+        )
+
+        if note_device_link(device_name, connected):
+            snap = extra if isinstance(extra, dict) else {}
+            brand = str(snap.get("brand") or "")
+            if not brand and str(device_name or "").startswith("直流"):
+                digits = "".join(ch for ch in str(device_name) if ch.isdigit())
+                idx = max(int(digits) - 1, 0) if digits else 0
+                brand = str(_dc_brand_raw(idx) or "")
+            schedule_sync_linked_device(
+                device_name=str(device_name or ""),
+                brand=brand,
+                model=str(snap.get("model") or ""),
+                idn=str(snap.get("idn") or ""),
+            )
+    except Exception:
+        pass
     # 刷新首页（任意线程：由 _reload_home_status 投递到 UI，勿在此碰 QWidget）
     if hasattr(ui, '_home_dots') and hasattr(ui, 'stackedWidget'):
         _reload_home_status(data)
@@ -32582,6 +32635,18 @@ if __name__ == "__main__":
     # 直接 python 本文件时运行态在 __main__；其它模块若 import SCPITestWave
     # 会再加载空壳，读不到 _iot_ui_handoff_svc → 云单秒成功并另建 local_ui（如 job111/112）。
     sys.modules["SCPITestWave"] = sys.modules[__name__]
+    # pythonw 没有控制台，stdout 是 None，第一行 print 会直接把进程打退出。
+    if sys.stdout is None or sys.stderr is None:
+        _stdio_log = open(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "update.log"),
+            "a",
+            encoding="utf-8",
+            buffering=1,
+        )
+        if sys.stdout is None:
+            sys.stdout = _stdio_log
+        if sys.stderr is None:
+            sys.stderr = _stdio_log
     print("[DEBUG_STARTUP] 1/9 进入 __main__ 入口", flush=True)
     try:
         from utils.startup_update import maybe_apply_startup_update
@@ -32771,15 +32836,6 @@ if __name__ == "__main__":
                     "Itech": ["SOL 0", "SOL 1"],
                     "Bluesight": ["SYST:MODE SAS"],
                 }
-            try:
-                from utils.instrument_catalog_bootstrap import bootstrap_instrument_catalogs
-
-                bootstrap_instrument_catalogs()
-                from utils.instrument_catalog_bootstrap import refresh_command_list_dc as _refresh_dc
-
-                command_list_DC = _refresh_dc()
-            except Exception:
-                pass
 
             # with open(f'.\config_files\{FILE_NAME}', 'r', encoding='utf-8') as f:
             #     result = csv.DictReader(f)

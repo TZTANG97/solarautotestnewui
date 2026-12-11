@@ -231,6 +231,13 @@ def _ensure_agent_log_fp():
     global _agent_log_fp
     path = log_file()
     try:
+        from utils.iot_error_journal import prune_agent_log_file
+
+        prune_agent_log_file(path)
+        prune_agent_log_file(path.with_suffix(".log.1"))
+    except Exception:
+        pass
+    try:
         if path.is_file() and path.stat().st_size > 8_000_000:
             bak = path.with_suffix(".log.1")
             try:

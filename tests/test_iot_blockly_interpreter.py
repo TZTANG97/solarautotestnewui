@@ -145,6 +145,94 @@ def test_sync_empty_order_keeps_dialog_checkboxes():
     assert all(getattr(ui, f"checkBox_S{sn}").isChecked() for sn in (3, 4, 5, 6, 7, 8))
 
 
+RECONN_CODE = """
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^Reconn1Volt^220^;
+EQID^AC1,write^Reconn1Freq^50^;
+EQID^B1,write^Reconn1Time^2.5^s;
+EQID^AC1,write^Reconn3Volt^200^;
+EQID^AC1,write^Reconn3Freq^49.5^;
+EQID^B1,write^Reconn3Time^3^s;
+EQID^B1,write^solar_reconnect^;
+"""
+
+
+def test_reconnect_points_follow_blockly_and_skip_missing():
+    plan = plan_from_blockly(RECONN_CODE)
+    assert plan["reconnectPointOrder"] == [1, 3]
+
+
+def test_reconnect_default_mode_does_not_append():
+    calls = []
+    handled, msg, _ = try_run_blockly_interpret(
+        ui=_FakeUi(),
+        test_type="reconnect",
+        params={"executionMode": "dialog_append", "blocklyCode": RECONN_CODE},
+        append_fn=lambda: calls.append(1),
+    )
+    assert handled is False
+    assert msg == "executionMode!=blockly_interpret"
+    assert calls == []
+
+
+def test_reconnect_interpret_writes_points_then_appends_once():
+    ui = _FakeUi()
+    written = {}
+    passes = []
+
+    def apply_widget_values(_ui, widgets):
+        written.update(widgets)
+        return []
+
+    def append_fn():
+        on = [sn for sn in (3, 4, 5, 6, 7) if getattr(ui, f"checkBox_S{sn}").isChecked()]
+        passes.append(on)
+
+    handled, msg, detail = try_run_blockly_interpret(
+        ui=ui,
+        test_type="reconnect",
+        params={"executionMode": "blockly_interpret", "blocklyCode": RECONN_CODE},
+        append_fn=append_fn,
+        apply_widget_values=apply_widget_values,
+    )
+    assert handled is True
+    assert msg == "ok_reconnect_append"
+    assert detail.get("appended") is True
+    assert written["textEdit_S3_AC_VOLT"] == "220"
+    assert written["textEdit_S3_AC_FR"] == "50"
+    assert written["textEdit_S3_TIME"] == "2.5"
+    assert written["comboBox_S3_TIME"] == "s"
+    assert written["textEdit_S5_AC_VOLT"] == "200"
+    assert passes == [[3, 5]]
+    assert not ui.checkBox_S4.isChecked()
+    assert ui.checkBox_S8.isChecked()
+
+
+def test_reconnect_without_points_keeps_dialog_checkboxes():
+    ui = _FakeUi()
+    passes = []
+
+    def append_fn():
+        on = [sn for sn in (3, 4, 5, 6, 7) if getattr(ui, f"checkBox_S{sn}").isChecked()]
+        passes.append(on)
+
+    code = """
+EQID^AC1,write^VOLT^230^;
+EQID^B1,write^solar_reconnect^;
+"""
+    handled, msg, detail = try_run_blockly_interpret(
+        ui=ui,
+        test_type="重连",
+        params={"executionMode": "blockly_interpret", "blocklyCode": code},
+        append_fn=append_fn,
+        apply_widget_values=lambda *_a, **_k: [],
+    )
+    assert handled is True
+    assert msg == "ok_reconnect_append"
+    assert detail.get("segmentPasses") == "dialog_checkboxes"
+    assert passes == [[3, 4, 5, 6, 7]]
+
+
 def test_interpret_without_scan_fields_single_append():
     """真实实验常见：积木只有主块/等待，无 S3~S8 → 整段一次 Append。"""
     ui = _FakeUi()

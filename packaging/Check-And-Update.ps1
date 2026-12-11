@@ -35,9 +35,9 @@ try {
     chcp 65001 | Out-Null
 } catch {}
 
-function Info([string]$m) { if (-not $Quiet) { Write-Host $m } }
-function Warn([string]$m) { Write-Host ("[WARN] " + $m) -ForegroundColor Yellow }
-function Ok([string]$m) { Write-Host ("[OK] " + $m) -ForegroundColor Green }
+function Info([string]$m) { if (-not $Quiet) { Write-Host $m }; Write-UpdateLog $m }
+function Warn([string]$m) { Write-Host ("[WARN] " + $m) -ForegroundColor Yellow; Write-UpdateLog ("[WARN] " + $m) }
+function Ok([string]$m) { Write-Host ("[OK] " + $m) -ForegroundColor Green; Write-UpdateLog ("[OK] " + $m) }
 
 # Visible top-most progress window (works even when launched with -WindowStyle Hidden)
 $script:updForm = $null
@@ -962,6 +962,14 @@ if (-not $InstallDir) {
     $InstallDir = $PSScriptRoot
 }
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
+
+$helpers = Join-Path $PSScriptRoot "Install-PathHelpers.ps1"
+if (Test-Path -LiteralPath $helpers) {
+    . $helpers
+    if (Get-Command Install-QuietLauncher -ErrorAction SilentlyContinue) {
+        try { Install-QuietLauncher -InstallRoot $InstallDir } catch {}
+    }
+}
 
 if (-not (Is-UpdateEnabled $InstallDir)) {
     Info "Update check disabled."

@@ -59,6 +59,15 @@ def _consume_control_payload() -> tuple:
     return rid, result
 
 
+def _run_fetch_logs(action: dict) -> None:
+    try:
+        from agent.log_fetch import handle_fetch_logs
+
+        handle_fetch_logs(action if isinstance(action, dict) else {})
+    except Exception as exc:
+        logger.warning("取日志任务失败: %s", exc)
+
+
 def _handle_pending_actions(data_hb: dict) -> None:
     """处理心跳回包里的 pendingActions（probe / control_instrument）。"""
     global _pending_probe_request_id, _pending_probe_results
@@ -121,6 +130,15 @@ def _handle_pending_actions(data_hb: dict) -> None:
                     _pending_control_result = result
 
             threading.Thread(target=_run_ctrl, name="iot-device-ctrl", daemon=True).start()
+            continue
+
+        if atype == "fetch_logs":
+            threading.Thread(
+                target=_run_fetch_logs,
+                args=(action,),
+                name="iot-fetch-logs",
+                daemon=True,
+            ).start()
             continue
 
 
@@ -831,13 +849,6 @@ def main(argv: Optional[list] = None) -> int:
 
     client = IotSolarClient(cfg.iot_base, cfg.agent_token, pythonid=pythonid)
     _client_ref = client
-    try:
-        from utils.instrument_catalog_bootstrap import apply_all_instrument_catalogs
-
-        loaded = apply_all_instrument_catalogs(client)
-        logger.info("设备命令库同步 %s", loaded)
-    except Exception:
-        logger.debug("设备命令库同步跳过", exc_info=True)
     mutex = LocalMutex(cfg.mutex_file)
     try:
         from agent.config import _repo_root as _agent_repo_root

@@ -50,6 +50,86 @@ def test_dc_mode_preamble_split_from_override():
     assert get_dc_mode_preamble("Itech") == ["SOL 0", "SOL 1"]
 
 
+def test_linked_device_pulls_only_that_catalog():
+    from utils.blockly_command_profile import CommandProfileStore
+    from utils.instrument_catalog_bootstrap import (
+        note_device_link,
+        reset_device_link_memory,
+        sync_linked_device,
+    )
+
+    class _Client:
+        def __init__(self):
+            self.calls = []
+
+        def get_dc_source_commands(self, firm):
+            self.calls.append(("dc", firm))
+            return {"data": {"tokens": {"dc_mode_preamble": "OUTP:MODE TABLE"}}}
+
+        def get_wt_measure_commands(self, model):
+            self.calls.append(("wt", model))
+            return {"data": {"tokens": {"checkBox_SetU": "URMS"}}}
+
+        def get_ac_source_commands(self, family):
+            self.calls.append(("ac", family))
+            return {"data": {"tokens": {"VOLT": "VOLT:AC"}}}
+
+        def get_dew_commands(self):
+            self.calls.append(("dew",))
+            return {"data": {"tokens": {"dew_acq_start": "ACQUISITION:START"}}}
+
+        def get_command_profile(self, **kwargs):
+            self.calls.append(("profile", kwargs.get("equ_num"), kwargs.get("device_type")))
+            return {
+                "matched": True,
+                "equFirmName": kwargs.get("equ_firm_name"),
+                "equNum": kwargs.get("equ_num"),
+                "commands": [{"key": "OUT", "mode": "write", "comContent": "OUTP {1}"}],
+            }
+
+    reset_device_link_memory()
+    assert note_device_link("直流电源1", True) is True
+    assert note_device_link("直流电源1", True) is False
+    assert note_device_link("直流电源1", False) is False
+    assert note_device_link("直流电源1", True) is True
+
+    client = _Client()
+    store = CommandProfileStore()
+    summary = sync_linked_device(
+        device_name="直流电源1",
+        brand="致茂",
+        model="62000H",
+        client=client,
+        store=store,
+    )
+    assert summary["dc"] == {"Chroma": 1}
+    assert summary["profile"] == 1
+    assert [item[0] for item in client.calls] == ["dc", "profile"]
+
+    client.calls.clear()
+    sync_linked_device(
+        device_name="WT3000",
+        brand="横河",
+        model="WT1806E",
+        idn="YOKOGAWA,WT1806E,1",
+        client=client,
+        store=CommandProfileStore(),
+    )
+    assert ("wt", "1806") in client.calls
+    assert not any(item[0] in ("dc", "ac", "dew") for item in client.calls)
+
+    client.calls.clear()
+    sync_linked_device(
+        device_name="交流电源",
+        brand="chroma",
+        model="61800",
+        client=client,
+        store=CommandProfileStore(),
+    )
+    assert ("ac", "61800") in client.calls
+    assert ("ac", "AC_GENERIC") not in client.calls
+
+
 def test_dew_acq_start_stop_override():
     set_dew_overrides(
         {

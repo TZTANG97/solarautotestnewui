@@ -45,6 +45,31 @@ def test_prepare_skips_empty():
     assert prepare_jobs_from_cloud_instruments([{"slot": "ac", "resource": ""}]) == []
 
 
+def test_saved_address_is_the_connect_target_brand_does_not_invent_one():
+    """IOT 下发的地址原样去连。只带品牌、没有 resource 的设备不产生连接。"""
+    jobs = prepare_jobs_from_cloud_instruments(
+        [
+            {"slot": "ac", "kind": "ac", "brand": "chroma", "resource": "ASRL3::INSTR"},
+            {
+                "slot": "dc2",
+                "kind": "dc",
+                "brand": "itech",
+                "resource": "192.168.40.22:30000",
+                "host": "192.168.40.22",
+                "port": 30000,
+            },
+        ]
+    )
+    by_slot = {slot: (plan, dev) for slot, plan, dev in jobs}
+    assert by_slot["ac"][1].resource == "ASRL3::INSTR"
+    assert by_slot["dc2"][1].resource == "192.168.40.22:30000"
+    assert by_slot["dc2"][1].host == "192.168.40.22"
+    assert by_slot["dc2"][1].port == 30000
+    assert prepare_jobs_from_cloud_instruments(
+        [{"slot": "dc1", "kind": "dc", "brand": "bluesight", "model": "62012", "resource": ""}]
+    ) == []
+
+
 def test_ac_port_502_is_itech_modbus_not_chroma_scpi():
     """502 是 Modbus。占位品牌或空品牌都不能走 Chroma SCPI，否则桌面会在错误端口上空等。"""
     jobs = prepare_jobs_from_cloud_instruments(

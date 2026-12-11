@@ -80,7 +80,9 @@ foreach ($name in @(
     "Check-And-Update.ps1",
     "Verify-Install.ps1",
     "Install-SolarAutoTest.ps1",
-    "Install-PathHelpers.ps1"
+    "Install-PathHelpers.ps1",
+    "Start-SolarAutoTest.vbs",
+    "Start-SolarAutoTest-Hidden.ps1"
 )) {
     $p = Join-Path $StageRoot $name
     Add-ManifestEntry -List $entries -BlobMap $blobMap -AbsPath $p -RelPath $name

@@ -6,6 +6,7 @@ from utils.iot_error_journal import (
     RETENTION_DAYS,
     mark_uploaded,
     peek_unsent,
+    prune_agent_log_text,
     prune_daily_logs,
     record_error,
 )
@@ -80,6 +81,28 @@ def test_daily_log_files_older_than_90_days_are_removed(tmp_path: Path):
     assert not (log_dir / f"auto_test_{old_day}.log").exists()
     assert (log_dir / f"auto_test_{keep_day}.log").is_file()
     assert (log_dir / "notes.txt").is_file()
+
+
+def test_agent_log_keeps_only_last_90_days(tmp_path: Path):
+    now = datetime(2026, 12, 11, 16, 0, 0)
+    old_day = (now - timedelta(days=RETENTION_DAYS + 2)).strftime("%Y-%m-%d %H:%M:%S")
+    fresh_day = now.strftime("%Y-%m-%d %H:%M:%S")
+    text = (
+        f"{old_day} [INFO] 旧启动\n"
+        "没有时间的旧续行\n"
+        f"{fresh_day} [INFO] 仍保留\n"
+        "----- agent launch 2026-12-11T16:00:00 -----\n"
+    )
+    kept = prune_agent_log_text(text, now=now)
+    assert "旧启动" not in kept
+    assert "没有时间的旧续行" not in kept
+    assert "仍保留" in kept
+    path = tmp_path / ".solar_agent.log"
+    path.write_text(text, encoding="utf-8")
+    removed = prune_daily_logs(tmp_path, now=now)
+    assert removed == 1
+    assert "仍保留" in path.read_text(encoding="utf-8")
+    assert "旧启动" not in path.read_text(encoding="utf-8")
 
 
 def test_sensitive_line_is_redacted(tmp_path: Path):

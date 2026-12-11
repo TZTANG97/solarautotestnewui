@@ -29,6 +29,14 @@ _OVUF_MAIN_KEYS = frozenset(
         "过欠压_过欠频",
     }
 )
+_RECONN_WRITE_RE = re.compile(r"^Reconn([1-5])(Volt|Freq|Time)$", re.I)
+_RECONN_WIDGET_RE = re.compile(
+    r"(?:textEdit|comboBox)_S([3-7])_(?:AC_VOLT|AC_FR|TIME)",
+    flags=re.I,
+)
+_RECONN_TYPES = frozenset(
+    {"reconnect", "chonglian", "reconn", "重连", "重联", "重连测试"}
+)
 
 
 def normalize_execution_mode(raw: Any) -> str:
@@ -104,6 +112,7 @@ def plan_from_blockly(
                 }
             )
     seg_order = ovuf_segment_order_from_steps(writes)
+    reconn_order = reconnect_points_from_steps(writes)
     widget_writes = [
         w
         for w in writes
@@ -115,6 +124,7 @@ def plan_from_blockly(
         "steps": writes,
         "widgetWrites": widget_writes,
         "ovufSegmentOrder": seg_order,
+        "reconnectPointOrder": reconn_order,
         "stepCount": len(writes),
     }
 
@@ -215,9 +225,129 @@ def shadow_compare_plan(
     }
 
 
-def _supports_interpret(test_type: str) -> bool:
+def reconnect_points_from_steps(steps: Sequence[Dict[str, Any]]) -> List[int]:
+    """积木里出现的重联点 1…5，按首次出现顺序。对应对话框步骤 S3…S7。"""
+    order: List[int] = []
+    seen = set()
+    for st in steps or []:
+        key = str(st.get("writeKey") or st.get("blocklyName") or "")
+        idx: Optional[int] = None
+        matched = _RECONN_WRITE_RE.match(key)
+        if matched:
+            idx = int(matched.group(1))
+        else:
+            widget = _RECONN_WIDGET_RE.search(key)
+            if widget:
+                idx = int(widget.group(1)) - 2
+        if idx is None or idx < 1 or idx > 5 or idx in seen:
+            continue
+        seen.add(idx)
+        order.append(idx)
+    return order
+
+
+def reconnect_widgets_from_steps(steps: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """ReconnNVolt/Freq/Time → 重连对话框 textEdit_S{n}_*。"""
+    out: Dict[str, Any] = {}
+    for st in steps or []:
+        key = str(st.get("writeKey") or "")
+        matched = _RECONN_WRITE_RE.match(key)
+        if not matched:
+            continue
+        idx = int(matched.group(1))
+        sn = idx + 2
+        kind = matched.group(2).lower()
+        value = st.get("value")
+        if kind == "volt":
+            out[f"textEdit_S{sn}_AC_VOLT"] = value
+        elif kind == "freq":
+            out[f"textEdit_S{sn}_AC_FR"] = value
+        elif kind == "time":
+            out[f"textEdit_S{sn}_TIME"] = value
+            unit = str(st.get("unit") or "").strip()
+            if unit:
+                out[f"comboBox_S{sn}_TIME"] = unit
+    return out
+
+
+def sync_reconnect_checkboxes_from_plan(ui: Any, plan: Dict[str, Any]) -> List[int]:
+    """按积木里的重联点开关 checkBox_S3~S7。积木没写重联点时不改勾选。"""
+    order = list(plan.get("reconnectPointOrder") or [])
+    if not order:
+        return []
+    enabled = set(order)
+    for idx in range(1, 6):
+        _set_checkbox(ui, f"checkBox_S{idx + 2}", idx in enabled)
+    return order
+
+
+def _interpret_kind(test_type: str) -> str:
     key = str(test_type or "").strip().lower().replace("-", "_")
-    return key in ("ovuf", "guoqianya_pin", "volt_freq")
+    if key in ("ovuf", "guoqianya_pin", "volt_freq"):
+        return "ovuf"
+    if key in _RECONN_TYPES:
+        return "reconnect"
+    return ""
+
+
+def _interpret_reconnect(
+    *,
+    ui: Any,
+    params: Dict[str, Any],
+    append_fn: Optional[Callable[[], None]],
+    log: Callable[[str], None],
+    apply_widget_values: Optional[Callable[[Any, Dict[str, Any]], List[str]]],
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """按积木里的重联点填对话框，再走原来的重连追加一次。"""
+    code = str((params or {}).get("blocklyCode") or (params or {}).get("blockly_code") or "")
+    proc = (params or {}).get("procedureSteps")
+    plan = plan_from_blockly(
+        code, procedure_steps=proc if isinstance(proc, list) else None
+    )
+    if not plan.get("steps"):
+        fb = (params or {}).get("fallbackDialogAppend", True)
+        msg = "积木步骤为空"
+        log(msg + ("，回退 Append" if fb else ""))
+        if fb is False:
+            return True, msg, {"plan": plan, "appended": False}
+        return False, msg, {"plan": plan}
+
+    detail: Dict[str, Any] = {"plan": plan, "mode": EXECUTION_BLOCKLY_INTERPRET}
+    try:
+        widgets = reconnect_widgets_from_steps(plan.get("steps") or [])
+        missing: List[str] = []
+        if widgets:
+            if apply_widget_values is None:
+                from utils.iot_ui_handoff import apply_widget_values as _apply
+
+                apply_widget_values = _apply
+            missing = list(apply_widget_values(ui, widgets) or [])
+        detail["missingWidgets"] = missing
+        order = sync_reconnect_checkboxes_from_plan(ui, plan)
+        detail["reconnectPointOrder"] = order
+        log(
+            f"blockly_interpret 重连 计划 steps={plan.get('stepCount')} "
+            f"points={order} missing={len(missing)}"
+        )
+        if not append_fn:
+            return True, "无 append 回调", {**detail, "appended": False}
+        append_fn()
+        detail["appended"] = True
+        detail["segmentPasses"] = order or "dialog_checkboxes"
+        return True, "ok_reconnect_append", detail
+    except Exception as exc:
+        fb = (params or {}).get("fallbackDialogAppend", True)
+        log(f"blockly_interpret 重连失败: {exc}")
+        detail["error"] = str(exc)
+        if fb is False:
+            return True, f"interpret_failed:{exc}", {**detail, "appended": False}
+        log("blockly_interpret 重连失败，回退 Dialog Append")
+        if append_fn:
+            append_fn()
+            detail["appended"] = True
+            detail["fallback"] = True
+            return True, "fallback_append", detail
+        return True, f"interpret_failed:{exc}", detail
 
 
 def try_run_blockly_interpret(
@@ -242,9 +372,18 @@ def try_run_blockly_interpret(
     )
     if mode != EXECUTION_BLOCKLY_INTERPRET:
         return False, "executionMode!=blockly_interpret", {}
-    if not _supports_interpret(test_type):
+    kind = _interpret_kind(test_type)
+    if not kind:
         _log(f"blockly_interpret 暂不支持 testType={test_type}，回退 Append")
         return False, "unsupported_test_type", {"testType": test_type}
+    if kind == "reconnect":
+        return _interpret_reconnect(
+            ui=ui,
+            params=params,
+            append_fn=append_fn,
+            log=_log,
+            apply_widget_values=apply_widget_values,
+        )
 
     code = str((params or {}).get("blocklyCode") or (params or {}).get("blockly_code") or "")
     proc = (params or {}).get("procedureSteps")

@@ -49,6 +49,7 @@ _SOLAR_BENCH = ("SolarBench", "光伏工控台架", "BENCH")
 # 下行业务类型
 TYPE_CONTROL = "control_instrument"
 TYPE_PROBE = "probe_instruments"
+TYPE_FETCH_LOGS = "fetch_logs"
 TYPE_START = "startexper"
 # 上行
 TYPE_CONTROL_RETURN = "control_instrument_return"
@@ -352,6 +353,14 @@ class SolarWsPresence:
                     daemon=True,
                 ).start()
                 return
+            if msg_type == TYPE_FETCH_LOGS:
+                threading.Thread(
+                    target=self._handle_fetch_logs,
+                    args=(data,),
+                    name="solar-ws-fetch-logs",
+                    daemon=True,
+                ).start()
+                return
             if msg_type == TYPE_START:
                 self._handle_startexper(data)
                 return
@@ -431,6 +440,14 @@ class SolarWsPresence:
             "localResources": snap["localResources"],
         }
         self.send_json(reply)
+
+    def _handle_fetch_logs(self, data: Dict[str, Any]) -> None:
+        try:
+            from agent.log_fetch import handle_fetch_logs
+
+            handle_fetch_logs(data if isinstance(data, dict) else {})
+        except Exception as exc:
+            logger.warning("WS 取日志失败: %s", exc)
 
     def _handle_probe(self, data: Dict[str, Any]) -> None:
         client_id = str(data.get("clientid") or "").strip()

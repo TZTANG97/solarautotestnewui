@@ -42,10 +42,34 @@ def sync_connect_buttons(ui, channel: int, connected: bool) -> None:
             btn.setText(text)
 
 
+def _resolve_dc_page(ui, channel: int):
+    """直流 1～4 在固定页；第 5 路起是后加的，不能再用 channel+1 去取。"""
+    channel = int(channel)
+    extra = (getattr(ui, "_extra_dc_pages", None) or {}).get(channel) or {}
+    page = extra.get("page")
+    if page is not None:
+        return page
+    stacked = getattr(ui, "stackedWidget", None)
+    if stacked is None:
+        return None
+    try:
+        fixed = stacked.widget(channel + 1)
+    except Exception:
+        fixed = None
+    grid_name = "_grid_comboBox_DC%d" % channel
+    if fixed is not None and getattr(fixed, grid_name, None) is not None:
+        return fixed
+    for index in range(stacked.count()):
+        widget = stacked.widget(index)
+        if widget is not None and getattr(widget, grid_name, None) is not None:
+            return widget
+    return fixed
+
+
 def install_dc_brand_page(ui, channel: int, hooks: dict) -> bool:
     """把已有的致茂网格收进面包屑，并加上蓝电、爱科页。"""
     channel = int(channel)
-    page = ui.stackedWidget.widget(channel + 1)
+    page = _resolve_dc_page(ui, channel)
     layout = page.layout() if page is not None else None
     grid = getattr(page, "_grid_comboBox_DC%d" % channel, None)
     if layout is None or grid is None:

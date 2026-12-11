@@ -4066,13 +4066,6 @@ class IotUiHandoffService(QObject):
                     self._move_pending_done(pending_path)
                     return
 
-            try:
-                from utils.instrument_catalog_bootstrap import bootstrap_instrument_catalogs
-
-                bootstrap_instrument_catalogs()
-            except Exception:
-                self._log("设备命令库 bootstrap（追加前）跳过")
-
             appended = False
             desktop_running = False
             project_append = handler.get("append")
@@ -4167,7 +4160,7 @@ class IotUiHandoffService(QObject):
                         project_append()
 
                 # 双路径：默认 dialog_append；仅显式 blockly_interpret 才进解释器。
-                # 未勾选 / 非 OVUF / 解释失败 → 原样 Append，不破坏现网。
+                # 未打开 / 还不支持的试验 / 解释失败 → 原样 Append，不改现网跑法。
                 used_blockly = False
                 try:
                     from utils.iot_blockly_interpreter import try_run_blockly_interpret

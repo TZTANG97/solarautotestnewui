@@ -199,6 +199,9 @@ def _remove_page(ui, channel: int, confirm: bool = True) -> None:
                 delattr(ui, attr)
             except Exception:
                 setattr(ui, attr, None)
+    refs = getattr(ui, "_dc_brand_refs", None)
+    if isinstance(refs, dict):
+        refs.pop(channel, None)
     names = list(getattr(ui, "_extra_dc_combo_names", []) or [])
     ui._extra_dc_combo_names = [n for n in names if n != ("comboBox_DC%d" % channel)]
     _sync_count_spin(ui)
@@ -242,6 +245,7 @@ def _ensure_page(ui, channel: int) -> int:
     setattr(ui, "uiDC%dSetting" % channel, setting)
     _wire_page(ui, channel, page, setting)
     _copy_interface_list(ui, channel)
+    _install_brand_page(ui, channel)
     return index
 
 
@@ -403,6 +407,61 @@ def _make_dc_setting_dialog(channel: int):
     form._dialog = dialog
     form._channel = channel
     return form
+
+
+def _install_brand_page(ui, channel: int) -> None:
+    """和第 1～4 路一样：致茂 / 蓝电 / 爱科 / 是德。装不上时仍保留致茂 IV 页。"""
+    try:
+        from components.dc_brand_pages import install_dc_brand_page
+    except Exception as exc:
+        print("[直流路] 品牌页组件不可用: %s" % exc, flush=True)
+        return
+
+    def _wave():
+        import SCPITestWave as wave
+
+        return wave
+
+    def _set_type(ch, kind):
+        types = getattr(_wave(), "_extra_dc_device_types", None)
+        if not isinstance(types, dict):
+            types = {}
+            _wave()._extra_dc_device_types = types
+        types[int(ch)] = str(kind or "chroma")
+
+    def _page(ch):
+        return ((getattr(ui, "_extra_dc_pages", None) or {}).get(int(ch)) or {}).get("page")
+
+    def _log(text):
+        try:
+            _wave().ui.textEdit_ReturnMessage.append(str(text))
+        except Exception:
+            print(text, flush=True)
+
+    hooks = {
+        "set_type": _set_type,
+        "controller": lambda ch: _wave()._dc_controller_for(int(ch)),
+        "connect": lambda ch: _wave()._connect_extra_dc(int(ch), _page(ch)),
+        "disconnect": lambda ch: _wave()._disconnect_extra_dc(int(ch), _page(ch)),
+        "open_output": lambda ch: _output(int(ch), getattr(ui, "uiDC%dSetting" % int(ch), None), True),
+        "close_output": lambda ch: _output(int(ch), getattr(ui, "uiDC%dSetting" % int(ch), None), False),
+        "set_address": lambda ch, addr: _set_combo_address(ui, int(ch), addr),
+        "log": _log,
+        "save_stc": lambda ch, params: _wave().bluesight_stc_params.__setitem__(int(ch) - 1, dict(params)),
+        "set_factor": lambda ch, factor: _wave().per_dc_factor.__setitem__(str(int(ch) - 1), factor),
+    }
+    try:
+        ok = install_dc_brand_page(ui, int(channel), hooks)
+        if not ok:
+            print("[直流电源%d] 品牌页没装上" % channel, flush=True)
+    except Exception as exc:
+        print("[直流电源%d] 品牌页安装失败: %s" % (channel, exc), flush=True)
+
+
+def _set_combo_address(ui, channel: int, addr: str) -> None:
+    combo = getattr(ui, "comboBox_DC%d" % int(channel), None)
+    if combo is not None:
+        combo.setCurrentText(str(addr or ""))
 
 
 def _wire_page(ui, channel: int, page, setting) -> None:

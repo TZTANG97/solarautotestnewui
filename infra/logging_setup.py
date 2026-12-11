@@ -98,10 +98,14 @@ class Tee:
 
     def write(self, msg):
         for stream in self._streams:
+            if stream is None:
+                continue
             stream.write(msg)
 
     def flush(self):
         for stream in self._streams:
+            if stream is None:
+                continue
             stream.flush()
 
 

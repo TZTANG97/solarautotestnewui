@@ -385,3 +385,44 @@ function Sync-SolarAutoTestRuntime {
     Install-UvPythonForSync -UvExe $UvExe
     Invoke-UvSyncFromChinaMirrors -UvExe $UvExe -ProjectDir $ProjectDir
 }
+
+function Install-QuietLauncher([string]$InstallRoot) {
+    # 快捷方式改为无黑窗启动。不改正在执行的 Start-SolarAutoTest.bat，避免 cmd 按行号错位。
+    $here = $PSScriptRoot
+    foreach ($name in @("Start-SolarAutoTest.vbs", "Start-SolarAutoTest-Hidden.ps1")) {
+        $src = Join-Path $here $name
+        $dst = Join-Path $InstallRoot $name
+        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) {
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
+    }
+    $vbs = Join-Path $InstallRoot "Start-SolarAutoTest.vbs"
+    if (-not (Test-Path -LiteralPath $vbs)) { return }
+    $wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
+    if (-not (Test-Path -LiteralPath $wscript)) { return }
+    $icon = $null
+    foreach ($c in @(
+        (Join-Path $InstallRoot "ui_files\logo.ico"),
+        (Join-Path $InstallRoot "logo.ico")
+    )) {
+        if (Test-Path -LiteralPath $c) { $icon = $c; break }
+    }
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $startMenu = Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs\SolarAutoTest"
+    if (-not (Test-Path -LiteralPath $startMenu)) {
+        New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
+    }
+    $wsh = New-Object -ComObject WScript.Shell
+    foreach ($dir in @($desktop, $startMenu)) {
+        if (-not $dir) { continue }
+        $lnkPath = Join-Path $dir "SolarAutoTest.lnk"
+        $sc = $wsh.CreateShortcut($lnkPath)
+        $sc.TargetPath = $wscript
+        $sc.Arguments = "//nologo `"$vbs`""
+        $sc.WorkingDirectory = $InstallRoot
+        $sc.WindowStyle = 7
+        $sc.Description = "SolarAutoTest"
+        if ($icon) { $sc.IconLocation = ($icon + ",0") }
+        $sc.Save()
+    }
+}

@@ -64,10 +64,12 @@ $ps1Files = @(
     "Install-SolarAutoTest.ps1",
     "Install-PathHelpers.ps1",
     "Check-And-Update.ps1",
-    "Verify-Install.ps1"
+    "Verify-Install.ps1",
+    "Start-SolarAutoTest-Hidden.ps1"
 )
 Copy-Item -Force (Join-Path $PSScriptRoot "install.bat") (Join-Path $stage "install.bat")
 Copy-Item -Force (Join-Path $PSScriptRoot "INSTALL.txt") (Join-Path $stage "INSTALL.txt")
+Copy-Item -Force (Join-Path $PSScriptRoot "Start-SolarAutoTest.vbs") (Join-Path $stage "Start-SolarAutoTest.vbs")
 foreach ($name in $ps1Files) {
     $src = Join-Path $PSScriptRoot $name
     $dst = Join-Path $stage $name
@@ -110,6 +112,10 @@ $xd = @(
 $xf = @(
     "/XF", "*.pyc", "*.pyo", "*.log", "log.txt", "*.zip", "*.7z",
     "solar_agent.json", "solar_agent.sim.json", "solar_machine_id", "iot_bootstrap.json",
+    "iot_bench_prefs.json", "任命函_正式版.docx",
+    "光伏自动化_IOT线上对接与真机验收.xlsx", "iot_online_hw_acceptance.xlsx",
+    "GF-00-002 Document Issue (Update) List.202609.xlsx",
+    "GF-00-002文件发行（更新）清单 Document Issue (Update) List.202609.xlsx",
     "db.sqlite", "uv.exe", "发版OSS.bat"
 )
 $rcArgs = @($repoRoot, $appDest, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS", "/NP", "/R:1", "/W:1") + $xd + $xf

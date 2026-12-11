@@ -77,6 +77,11 @@ def test_add_from_menu_creates_dc5_page(monkeypatch, tmp_path):
     assert getattr(ui, "pushButton_SetDC5Options", None) is not None
     page = ui.stackedWidget.widget(1)
     assert getattr(page, "_grid_comboBox_DC5", None) is not None
+    assert getattr(page, "_dc_brand_installed", False) is True
+    refs = ui._dc_brand_refs[5]
+    assert refs["crumb"] is not None
+    assert refs["bs"]["sp_pmpp"] is not None
+    assert refs["itech"]["textEdit_Vmp"] is not None
     setting = getattr(ui, "uiDC5Setting", None)
     assert setting is not None
     assert getattr(setting, "textEdit_Vmp", None) is not None

@@ -210,96 +210,16 @@ function Ensure-Uv([string]$InstallRoot) {
 }
 
 function Write-Launcher([string]$InstallRoot) {
+    Install-QuietLauncher -InstallRoot $InstallRoot
     $launcher = Join-Path $InstallRoot "Start-SolarAutoTest.bat"
-    # bat 行用单引号写入，避免 PowerShell `"...\`" 弄乱；升级后若改写本 bat，
-    # Check-And-Update 返回 10，必须 restart，否则 cmd 按行号错位（'OOT'/LOCAL_ROOT 空）。
+    # 新安装只拉起无黑窗脚本。正在跑的旧 bat 不能在升级过程中改写，否则 cmd 按行号错位。
     $lines = @(
         '@echo off',
-        'setlocal EnableExtensions EnableDelayedExpansion',
-        'chcp 65001 >nul',
-        'pushd "%~dp0" >nul 2>&1',
-        'if errorlevel 1 (',
-        '    echo [ERROR] Cannot open install directory',
-        '    pause',
-        '    exit /b 1',
-        ')',
-        '',
-        'REM Update before the app starts. Do not hide this window, and do not',
-        'REM read ERRORLEVEL inside the same parentheses block (%VAR% is stale).',
-        'set "UPD_EC=0"',
-        'if exist "%~dp0Check-And-Update.ps1" (',
-        '    echo Checking for updates...',
-        '    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Check-And-Update.ps1" -InstallDir "%CD%"',
-        '    set "UPD_EC=!ERRORLEVEL!"',
-        ')',
-        'if "!UPD_EC!"=="10" (',
-        '    echo Restarting after upgrade...',
-        '    popd',
-        '    call "%~f0"',
-        '    exit /b !ERRORLEVEL!',
-        ')',
-        'if not "!UPD_EC!"=="0" (',
-        '    echo [WARN] Update did not finish. See update.log',
-        ')',
-        '',
-        'REM Runtime root: runtime_root.txt in install dir, else LOCALAPPDATA',
-        'set "LOCAL_ROOT="',
-        'if exist "%~dp0runtime_root.txt" set /p LOCAL_ROOT=<"%~dp0runtime_root.txt"',
-        'if not defined LOCAL_ROOT (',
-        '    set "LOCAL_ROOT=%LOCALAPPDATA%"',
-        '    if not defined LOCAL_ROOT set "LOCAL_ROOT=%USERPROFILE%\AppData\Local"',
-        '    set "LOCAL_ROOT=%LOCAL_ROOT%\SolarAutoTestRuntime"',
-        ')',
-        'set "UV_PROJECT_ENVIRONMENT=%LOCAL_ROOT%\.venv"',
-        'set "UV_PYTHON_INSTALL_DIR=%LOCAL_ROOT%\python"',
-        'set "UV_CACHE_DIR=%LOCAL_ROOT%\uv-cache"',
-        'REM China-friendly mirrors (override by setting these before launch)',
-        'if not defined UV_DEFAULT_INDEX set "UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/"',
-        'if not defined UV_PYTHON_INSTALL_MIRROR set "UV_PYTHON_INSTALL_MIRROR=https://cdn.npmmirror.com/binaries/python-build-standalone"',
-        'if not exist "%LOCAL_ROOT%" mkdir "%LOCAL_ROOT%" >nul 2>&1',
-        '',
-        'set "UV_EXE=%~dp0tools\uv.exe"',
-        'if not exist "%UV_EXE%" (',
-        '    for /f "delims=" %%I in (''where uv.exe 2^>nul'') do (',
-        '        if not defined UV_EXE set "UV_EXE=%%I"',
-        '    )',
-        ')',
-        'if not exist "%UV_EXE%" (',
-        '    echo [ERROR] uv.exe not found. Re-run installer.',
-        '    popd',
-        '    pause',
-        '    exit /b 1',
-        ')',
-        '',
-        'echo SolarAutoTest',
-        'echo Install: %CD%',
-        'echo Runtime: %UV_PROJECT_ENVIRONMENT%',
-        'echo.',
-        'echo Preparing Python packages...',
-        'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ". ''%~dp0Install-PathHelpers.ps1''; Sync-SolarAutoTestRuntime -UvExe ''%UV_EXE%'' -ProjectDir ''%CD%''"',
-        'if errorlevel 1 (',
-        '    echo [WARN] Dependency sync failed.',
-        ')',
-        '',
-        'REM IOT Agent is started silently by SCPITestWave when config\solar_agent.json exists',
-        'REM --offline: do not fall back to files.pythonhosted.org at startup',
-        '"%UV_EXE%" run --frozen --offline python SCPITestWave.py',
-        'set "EC=%ERRORLEVEL%"',
-        'popd',
-        'if not "%EC%"=="0" (',
-        '    echo [ERROR] Exit code %EC%',
-        '    pause',
-        ')',
-        'exit /b %EC%'
+        'wscript.exe //nologo "%~dp0Start-SolarAutoTest.vbs"',
+        'exit /b 0'
     )
     Set-Content -Path $launcher -Value $lines -Encoding ASCII
     Write-Ok ("Launcher written: " + $launcher)
-    # 桌面快捷方式必须指向可见 bat（升级/进度要看得见）；
-    # IOT Agent 黑窗由 agent/process_control.py 单独隐藏，不要用 Silent.vbs 藏主控制台。
-    $silentVbs = Join-Path $InstallRoot "Start-SolarAutoTest-Silent.vbs"
-    if (Test-Path $silentVbs) {
-        Remove-Item -Force $silentVbs -ErrorAction SilentlyContinue
-    }
     return $launcher
 }
 
@@ -321,14 +241,21 @@ function New-AppShortcut([string]$TargetBat, [string]$InstallRoot) {
     Ensure-Directory $startMenu
 
     $iconPath = Resolve-AppIcon $InstallRoot
-    # 始终指向可见 bat，方便看升级/启动进度；不要指向 Silent.vbs
+    $vbs = Join-Path $InstallRoot "Start-SolarAutoTest.vbs"
+    $wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
     $wsh = New-Object -ComObject WScript.Shell
     foreach ($dir in @($desktop, $startMenu)) {
         $lnkPath = Join-Path $dir "SolarAutoTest.lnk"
         $sc = $wsh.CreateShortcut($lnkPath)
-        $sc.TargetPath = $TargetBat
+        if ((Test-Path -LiteralPath $vbs) -and (Test-Path -LiteralPath $wscript)) {
+            $sc.TargetPath = $wscript
+            $sc.Arguments = "//nologo `"$vbs`""
+            $sc.WindowStyle = 7
+        } else {
+            $sc.TargetPath = $TargetBat
+            $sc.WindowStyle = 1
+        }
         $sc.WorkingDirectory = $InstallRoot
-        $sc.WindowStyle = 1
         $sc.Description = "SolarAutoTest"
         if ($iconPath) {
             # Windows shortcuts prefer .ico; jpg may show blank on some builds
@@ -583,6 +510,8 @@ Copy-Item -Force (Join-Path $packageRoot "Verify-Install.ps1") (Join-Path $Insta
 Copy-Item -Force (Join-Path $packageRoot "Check-And-Update.ps1") (Join-Path $InstallDir "Check-And-Update.ps1") -ErrorAction SilentlyContinue
 Copy-Item -Force (Join-Path $packageRoot "Install-PathHelpers.ps1") (Join-Path $InstallDir "Install-PathHelpers.ps1") -ErrorAction SilentlyContinue
 Copy-Item -Force (Join-Path $packageRoot "INSTALL.txt") (Join-Path $InstallDir "INSTALL.txt") -ErrorAction SilentlyContinue
+Copy-Item -Force (Join-Path $packageRoot "Start-SolarAutoTest.vbs") (Join-Path $InstallDir "Start-SolarAutoTest.vbs") -ErrorAction SilentlyContinue
+Copy-Item -Force (Join-Path $packageRoot "Start-SolarAutoTest-Hidden.ps1") (Join-Path $InstallDir "Start-SolarAutoTest-Hidden.ps1") -ErrorAction SilentlyContinue
 
 $uv = Ensure-Uv -InstallRoot $InstallDir
 $launcher = Write-Launcher -InstallRoot $InstallDir

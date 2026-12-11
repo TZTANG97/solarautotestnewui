@@ -23,6 +23,7 @@ _MAX_MESSAGE = 1000
 _MAX_DETAIL = 4000
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _LOG_NAME_RE = re.compile(r"^auto_test_(\d{4}-\d{2}-\d{2})\.log$")
+_AGENT_TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}:\d{2}")
 _START_KEYS = ("开始实验", "开始试验", "开测")
 _SENSITIVE = ("agent_token", "password", "accesskey", "secret")
 
@@ -178,27 +179,98 @@ def _write_sent(path: Path, ids: set) -> None:
     os.replace(tmp, path)
 
 
+def prune_agent_log_text(text: str, *, now: Optional[datetime] = None) -> str:
+    """按行里的时间丢掉 90 天前的 Agent 日志。没有时间的行跟着后一条有时间的行。"""
+    cutoff = _cutoff(now).date()
+    lines = str(text or "").splitlines(keepends=True)
+    chunks: List[tuple] = []
+    buf: List[str] = []
+    buf_day = None
+    for line in lines:
+        match = _AGENT_TS_RE.search(line)
+        day = None
+        if match:
+            try:
+                day = datetime.strptime(match.group(1), "%Y-%m-%d").date()
+            except ValueError:
+                day = None
+        if day is not None and buf and buf_day is not None and buf_day != day:
+            chunks.append((buf_day, buf))
+            buf = []
+        if day is not None:
+            buf_day = day
+        buf.append(line)
+    if buf:
+        chunks.append((buf_day, buf))
+    kept: List[str] = []
+    for day, block in chunks:
+        if day is None or day >= cutoff:
+            kept.extend(block)
+    return "".join(kept)
+
+
+def prune_agent_log_file(path: str | Path, *, now: Optional[datetime] = None) -> bool:
+    """把单个 Agent 日志收成近 90 天。文件正被占用时跳过。"""
+    target = Path(path)
+    if not target.is_file():
+        return False
+    try:
+        raw = target.read_bytes()
+    except OSError:
+        return False
+    text = raw.decode("utf-8", errors="replace")
+    cutoff = _cutoff(now)
+    if not _AGENT_TS_RE.search(text):
+        try:
+            mtime = datetime.fromtimestamp(target.stat().st_mtime)
+        except OSError:
+            return False
+        if mtime >= cutoff:
+            return False
+        try:
+            target.unlink()
+        except OSError:
+            return False
+        return True
+    trimmed = prune_agent_log_text(text, now=now or _now())
+    if trimmed == text:
+        return False
+    try:
+        if not trimmed.strip():
+            target.unlink()
+            return True
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(trimmed, encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        return False
+    return True
+
+
 def prune_daily_logs(base_dir: str | Path, *, now: Optional[datetime] = None) -> int:
-    """删除 data_logs 里超过 90 天的 auto_test_YYYY-MM-DD.log。"""
-    log_dir = Path(base_dir) / "data_logs"
-    if not log_dir.is_dir():
-        return 0
+    """删除超过 90 天的运行日志，并把 Agent 日志收成近 90 天。"""
+    root = Path(base_dir)
+    log_dir = root / "data_logs"
     cutoff = _cutoff(now).date()
     removed = 0
-    for path in log_dir.glob("auto_test_*.log"):
-        match = _LOG_NAME_RE.match(path.name)
-        if not match:
-            continue
-        try:
-            day = datetime.strptime(match.group(1), "%Y-%m-%d").date()
-        except ValueError:
-            continue
-        if day < cutoff:
+    if log_dir.is_dir():
+        for path in log_dir.glob("auto_test_*.log"):
+            match = _LOG_NAME_RE.match(path.name)
+            if not match:
+                continue
             try:
-                path.unlink()
-                removed += 1
-            except OSError:
-                pass
+                day = datetime.strptime(match.group(1), "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if day < cutoff:
+                try:
+                    path.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+    for name in (".solar_agent.log", ".solar_agent.log.1"):
+        if prune_agent_log_file(root / name, now=now):
+            removed += 1
     return removed
 
 

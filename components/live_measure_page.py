@@ -559,15 +559,22 @@ class LiveMeasurePage(QtWidgets.QWidget):
         self.btn_fields.setVisible(False)
         self.btn_fields.setStyleSheet(theme.BTN_QSS)
         self.btn_fields.clicked.connect(self._load_dew_fields)
+        self.chk_sim = QtWidgets.QCheckBox("模拟数据源")
+        self.chk_sim.setToolTip("不连功率计和德威创，按当前勾选的测量项出一串数")
+        self.chk_sim.setStyleSheet(
+            f"QCheckBox {{ color: {theme.INK}; background: transparent; font-weight: 600; padding: 0 8px; }}"
+        )
+        self._sim_step = 0
         self.btn_start = QtWidgets.QPushButton("开始查看")
         self.btn_start.setStyleSheet(theme.CONNECT_BTN_QSS)
         self.btn_start.clicked.connect(self._toggle)
         header.addWidget(self.btn_fields)
+        header.addWidget(self.chk_sim)
         header.addWidget(self.btn_start)
         root.addLayout(header)
 
         hint = QtWidgets.QLabel(
-            "功率计 1 和功率计 2 都连上时一起显示。试验正在录波时，直接看已经采到的数。"
+            "没接仪器时勾选模拟数据源。功率计 1 和功率计 2 都连上时一起显示。试验正在录波时，直接看已经采到的数。"
             "在曲线上按住拖动，查看这一段的时间和平均、最小、最大。"
         )
         hint.setWordWrap(True)
@@ -931,6 +938,7 @@ class LiveMeasurePage(QtWidgets.QWidget):
             self.status.setText("先勾选测量项")
             return
         self._polling = True
+        self._sim_step = 0
         self._history.clear()
         self._times.clear()
         self._color_of.clear()
@@ -954,6 +962,19 @@ class LiveMeasurePage(QtWidgets.QWidget):
         kind = self._kind
         items = [] if kind == "wt" else self._selected()
         wt_config = self._wt_config() if kind == "wt" else None
+        if self.chk_sim.isChecked():
+            self._sim_step += 1
+            if kind == "wt":
+                from utils.live_measure_read import items_for_wt_checks
+
+                names = items_for_wt_checks(wt_config or {}, "3000")
+            else:
+                names = list(items)
+            from utils.live_measure_sim import simulated_frame
+
+            sample, message = simulated_frame(names, self._sim_step, kind=kind)
+            self._sample_ready.emit(sample, message)
+            return
 
         def _run() -> None:
             try:
