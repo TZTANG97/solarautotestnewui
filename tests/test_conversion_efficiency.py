@@ -137,9 +137,11 @@ def test_one_meter_hides_the_second_page_and_drops_it_from_the_profile(qapp, tmp
     assert spec["meters"][0]["ac_elements"] == [1]
     assert spec["meters"][0]["dc_elements"] == [2]
     ui.checkBox_ConvM1_Dc2.setChecked(False)
-    refused = build_conversion_efficiency_plan(ui, wt_config_dict={}, str_add_flag="0", project_change="0")
-    assert refused["ok"] is False
-    assert "交流元件和直流元件" in refused["error"]
+    from utils.wt_pair_efficiency import wiring_gap
+
+    assert wiring_gap(pair_spec_from_ui(ui)) == ""
+    kept = build_conversion_efficiency_plan(ui, wt_config_dict={}, str_add_flag="0", project_change="0")
+    assert "交流元件和直流元件" not in str(kept.get("error") or "")
     ui.checkBox_ConvM1_Dc2.setChecked(True)
     ui.radioButton_ConvTwoMeters.setChecked(True)
     qapp.processEvents()
@@ -155,6 +157,52 @@ def test_one_meter_hides_the_second_page_and_drops_it_from_the_profile(qapp, tmp
     assert other.tabWidget_ConvMeters.count() == 1
     dialog.close()
     again.close()
+
+
+def test_each_power_segment_gets_its_own_stop_time():
+    """短段不能沿用长段的停机时间，否则下一段曲线会录进这个文件。"""
+    from utils.conversion_efficiency import apply_segment_stop
+
+    short = {}
+    long = {}
+    assert apply_segment_stop(short, 1 * 600) == "00:01:05"
+    assert apply_segment_stop(long, 15 * 600) == "00:15:05"
+    assert short["textEdit_StopTime"] != long["textEdit_StopTime"]
+
+    def _seconds(stamp):
+        hours, minutes, seconds = [int(part) for part in stamp.split(":")]
+        return hours * 3600 + minutes * 60 + seconds
+
+    # 多出来的时间必须落在录波收尾的 180 秒里，短段才能先停再发下一条曲线。
+    assert 0 < _seconds(short["textEdit_StopTime"]) - 60 <= 180
+    assert 0 < _seconds(long["textEdit_StopTime"]) - 15 * 60 <= 180
+
+
+def test_two_meters_cannot_append_when_update_rates_differ(qapp):
+    """两台更新率不同时，追加被拦住。只用功率计 1 时不查另一台。"""
+    from utils.wt_pair_efficiency import rate_mismatch
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    ui.radioButton_ConvTwoMeters.setChecked(True)
+    ac_page = ui._wtStacked.widget(0)
+    dc_page = ui._convDcStack.widget(0)
+    ac_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
+    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("1s")
+    blocked = build_conversion_efficiency_plan(
+        ui, wt_config_dict={}, str_add_flag="0", project_change="0"
+    )
+    assert blocked["ok"] is False
+    assert blocked["error"] == rate_mismatch(ui)
+    assert "100ms" in blocked["error"] and "1s" in blocked["error"]
+    assert blocked.get("commands") in (None, [])
+    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
+    assert rate_mismatch(ui) == ""
+    ui.radioButton_ConvOneMeter.setChecked(True)
+    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("1s")
+    assert rate_mismatch(ui) == ""
+    dialog.close()
 
 
 def test_meter_pages_can_be_checked_before_reading_the_model(qapp):
@@ -186,6 +234,39 @@ def test_meter_pages_can_be_checked_before_reading_the_model(qapp):
     dialog.close()
 
 
+def test_meter1_keeps_every_checked_element(qapp):
+    """功率计 1 勾了几路就导出几路。刷新通道时不能把没写下拉的元件清掉。"""
+    from utils.wt_pair_efficiency import pair_spec_from_ui
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    ui._apply_meter_idn("ac", "YOKOGAWA,WT1806E,1,1.0")
+    page = ui._wtStacked.widget(2)
+    for name in (
+        "checkBox_SetUrms",
+        "checkBox_SetIrms",
+        "checkBox_SetP",
+        "checkBox_SetS",
+        "checkBox_SetWP",
+        "checkBox_SetElement1",
+        "checkBox_SetElement2",
+        "checkBox_SetElement3",
+        "checkBox_SetSigma",
+    ):
+        page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
+    ui._show_channel_count("ConvM1", "WT1806E")
+    spec = pair_spec_from_ui(ui)
+    items = spec["meters"][0]["items"]
+    assert "URMS,2" in items
+    assert "URMS,3" in items
+    assert "P,1" in items
+    assert "S,1" in items
+    assert any(item.startswith("WH,") or item.startswith("WP,") for item in items)
+    assert any("SIGMA" in item for item in items)
+    dialog.close()
+
+
 def test_power_points_are_the_eight_sop_levels():
     assert set(POWER_PERCENTS) == {5.0, 10.0, 20.0, 25.0, 30.0, 50.0, 75.0, 100.0}
     assert SOP_POWER_ORDER == (5.0, 10.0, 20.0, 25.0, 30.0, 50.0, 75.0, 100.0)
@@ -211,7 +292,7 @@ def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
     assert ui.checkBox_ConvM1_Ac1.isChecked() is False
     assert ui.checkBox_ConvM2_Dc1.isChecked() is False
     assert ui.checkBox_ConvM1_Ac4.isChecked() is False
-    assert ui.textEdit_ConvFileName.toPlainText() == "ConvEff_BR"
+    assert ui.textEdit_ConvFileName.toPlainText() == "ConvEff"
     assert ui.textEdit_ConvSavePath.toPlainText().strip()
     assert ui.textEdit_ConvSavePath.isHidden() is False
     assert ui.textEdit_ConvFileName.isHidden() is False
@@ -248,7 +329,7 @@ def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
 
 
 def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
-    """默认页：交流开、三电压 × 八段功率、每点 3 分钟、连续录 ConvEff、最后关机。"""
+    """默认页：交流开、三电压 × 八段功率、每点 3 分钟、按功率段分文件、最后关机。"""
     from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
     from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
     from utils.static_mppt_commands import make_static_mppt_iv_resolver
@@ -272,8 +353,12 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
     assert plan["ok"], plan.get("error")
     assert len(plan["point_metas"]) == 24
     assert plan["dwell_01s"] == 3 * 600
-    assert plan["file_names"] == ["ConvEff_BR"]
-    assert plan["wt_continuous"] is True
+    assert plan["wt_continuous"] is False
+    assert plan["wt_rounds"] == 24
+    assert plan["file_names"][0] == "ConvEff_Vmin_P5"
+    assert plan["file_names"][7] == "ConvEff_Vmin_P100"
+    assert plan["file_names"][-1] == "ConvEff_Vmax_P100"
+    assert len(plan["file_names"]) == 24
     assert [m["pn_pct"] for m in plan["point_metas"][:8]] == list(SOP_POWER_ORDER)
     assert plan["point_metas"][0]["file"] == "ConvEff_Vmin_P5"
     assert plan["point_metas"][7]["file"] == "ConvEff_Vmin_P100"
@@ -281,7 +366,7 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         band for band in ("Vmin", "Vnom", "Vmax") for _pct in range(8)
     ]
     assert all(str(m["file"]).startswith("ConvEff_") for m in plan["point_metas"])
-    from utils.conversion_efficiency import stop_time_for_measure
+    from utils.conversion_efficiency import stop_time_for_measure, stop_time_for_segment
 
     stops = [
         row[4].get("textEdit_StopTime")
@@ -289,8 +374,8 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict)
     ]
     assert stops
-    assert stops[-1] == stop_time_for_measure(plan["measure_01s_total"])
-    assert stops[-1] != "00:05:00"
+    assert stops[-1] == stop_time_for_segment(3 * 600)
+    assert stops[-1] != stop_time_for_measure(plan["measure_01s_total"])
     dc = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
     stc = [cmd for cmd in dc if cmd.startswith("BLUESIGHT:STC")]
     assert len(stc) == 25
@@ -304,9 +389,24 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
     assert "OUTP OFF" in ac
     dwells = [
         row for row in plan["commands"]
-        if row and row[0] == "AC" and row[1] == "query" and row[9] == 3 * 600
+        if row and row[0] == "AC" and row[1] == "query" and str(row[3] or "").startswith("CONV_SEG|")
     ]
+    assert all(row[6] == 3 * 600 for row in dwells)
+    assert not any(
+        row and len(row) > 6 and str(row[6]).strip().upper() == "ASYNC_START"
+        for row in plan["commands"]
+    )
     assert len(dwells) == 24
+    assert [row[3] for row in dwells[:8]] == [
+        "CONV_SEG|Vmin|%g" % pct for pct in SOP_POWER_ORDER
+    ]
+    assert dwells[8][3] == "CONV_SEG|Vnom|5"
+    assert dwells[-1][3] == "CONV_SEG|Vmax|100"
+    assert not any(
+        str(row[3] or "").startswith("CONV_SEG|")
+        for row in plan["commands"]
+        if row and row not in dwells
+    )
     ui.staticMpptPanel.tableWidget_StaticPower.item(0, 3).setText("1")
     edited = build_conversion_efficiency_plan(
         ui,
@@ -412,7 +512,7 @@ def test_setting_file_keeps_curve_and_rejects_static_mppt(qapp, tmp_path):
 def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     """多路直流只填一张蓝电电压点。勾上的每一路收到同一条 STC。
 
-    功率计只生成一份配置：两台有功按勾选来，更新率按各台下拉框，连续录 ConvEff_BR。
+    功率计只生成一份配置：两台有功按勾选来，更新率按各台下拉框，按功率段分文件。
     """
     from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
     from utils.guochan_sim_matrix import DC_MODE_PREAMBLE, bluesight_stc_from_iv
@@ -455,7 +555,7 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
         dc_page.findChild(QtWidgets.QCheckBox, name).setChecked(True)
     page = _PageWidgetFinder(ac_page)
     ac_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
-    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("1s")
+    dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
     ui.checkBox_ConvAutoRange.setChecked(True)
     wt_config = WT3000E_params_config(page)
     plan = build_conversion_efficiency_plan(
@@ -484,19 +584,21 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
         if row and str(row[0]).startswith("DC") and str(row[2]).startswith("OUTP ON")
     )
     assert outp_at < first_stc < first_dc_out
-    async_at = next(
+    segment_at = next(
         index for index, row in enumerate(plan["commands"])
-        if row and len(row) > 6 and str(row[6]).strip().upper() == "ASYNC_START"
+        if row and str(row[3] if len(row) > 3 else "").startswith("CONV_SEG|")
     )
-    assert str(plan["commands"][async_at - 1][2]).startswith("BLUESIGHT:STC")
-    assert plan["commands"][async_at + 1][0] == "AC"
+    assert str(plan["commands"][segment_at - 1][2]).startswith("BLUESIGHT:STC")
+    assert plan["commands"][segment_at][6] == 3 * 600
     first_point_stc = [
         index for index, row in enumerate(plan["commands"])
-        if row and str(row[0]).startswith("DC") and str(row[2]).startswith("BLUESIGHT:STC") and index < async_at
+        if row and str(row[0]).startswith("DC") and str(row[2]).startswith("BLUESIGHT:STC") and index < segment_at
     ]
     assert len(first_point_stc) >= 6
-    assert plan["file_names"] == ["ConvEff_BR"]
-    assert plan["wt_continuous"] is True
+    assert plan["file_names"][0] == "ConvEff_Vnom_P5"
+    assert plan["file_names"][-1] == "ConvEff_Vnom_P100"
+    assert len(plan["file_names"]) == 8
+    assert plan["wt_continuous"] is False
     assert [m["pn_pct"] for m in plan["point_metas"]] == list(SOP_POWER_ORDER)
     configs = [row[4] for row in plan["commands"] if row and row[0] == "Upper_WT_Config"]
     assert len(configs) == 1
@@ -504,16 +606,16 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     meters = {meter["slot"]: meter for meter in pair["meters"]}
     assert meters["wt2"]["ac_elements"] == [1, 2, 3, 4, 5, 6]
     assert meters["wt2"]["items"] == ["P,%d" % i for i in range(1, 7)]
-    assert meters["wt2"]["rate"] == "1s"
+    assert meters["wt2"]["rate"] == "100ms"
     assert meters["wt1"]["dc_elements"] == [1, 2, 3]
     assert meters["wt1"]["rate"] == "100ms"
     assert meters["wt1"]["items"] == ["P,1,TOTAL", "P,2,TOTAL", "P,3,TOTAL"]
     assert pair["auto_range"] is True
     assert "rate" not in pair
-    assert configs[0]["textEdit_FileNameList"] == "ConvEff_BR"
-    from utils.conversion_efficiency import stop_time_for_measure
+    assert configs[0]["textEdit_FileNameList"] == ",".join(plan["file_names"])
+    from utils.conversion_efficiency import stop_time_for_segment
 
-    assert configs[0]["textEdit_StopTime"] == stop_time_for_measure(plan["measure_01s_total"])
+    assert configs[0]["textEdit_StopTime"] == stop_time_for_segment(3 * 600)
     assert configs[0]["textEdit_StopTime"] != "00:05:00"
     assert configs[0]["textEdit_SavePath"]
     assert configs[0]["wt_acquire_mode"] == "scpi"
@@ -616,7 +718,7 @@ def _execute_like_run_project(commands):
             continue
         row = commands[index]
         wait = 0.0
-        for slot in (8, 9):
+        for slot in (6, 8, 9):
             if slot < len(row) and str(row[slot] or "").strip().lstrip("-").isdigit():
                 wait = max(wait, int(float(row[slot])) * 0.1)
         marker = str(row[6]).strip().upper() if len(row) > 6 else ""
@@ -685,12 +787,12 @@ def test_three_dc_and_two_meters_wait_for_the_slowest_channel(qapp):
     )
     assert plan["ok"], plan.get("error")
     commands = plan["commands"]
-    async_index = next(
+    segment_index = next(
         index
         for index, row in enumerate(commands)
-        if row and len(row) > 6 and str(row[6]).strip().upper() == "ASYNC_START"
+        if row and str(row[3] if len(row) > 3 else "").startswith("CONV_SEG|")
     )
-    startup = commands[:async_index]
+    startup = commands[:segment_index]
     gaps = [
         index
         for index, row in enumerate(startup)
@@ -706,11 +808,15 @@ def test_three_dc_and_two_meters_wait_for_the_slowest_channel(qapp):
     assert any(first_stc[0] < gap < first_stc[1] for gap in gaps)
 
     events = _execute_like_run_project(commands)
-    async_at = next(event for event in events if event.get("marker") == "ASYNC_START")
+    segment_at = next(
+        event for event in events
+        if str(event.get("marker") or "").strip().replace(".", "", 1).isdigit()
+        and float(event["marker"]) > 0
+    )
     before = [
         event
         for event in events
-        if event["kind"] == "dc" and event["t1"] <= async_at["t0"] + 1e-9
+        if event["kind"] == "dc" and event["t1"] <= segment_at["t0"] + 1e-9
     ]
     shared = [
         event
@@ -731,12 +837,8 @@ def test_three_dc_and_two_meters_wait_for_the_slowest_channel(qapp):
         assert stc_at is not None
         if mode_at is not None:
             assert mode_at < stc_at
-    assert async_at["t0"] + 1e-9 >= max(event["t1"] for event in batched)
-    dwell = next(
-        event
-        for event in events
-        if event["t0"] + 1e-9 >= async_at["t0"] and event["t1"] > event["t0"]
-    )
+    assert segment_at["t0"] + 1e-9 >= max(event["t1"] for event in batched)
+    dwell = segment_at
     assert dwell["t0"] + 1e-9 >= max(event["t1"] for event in batched)
     startup_stc = {}
     for event in events:
@@ -752,7 +854,7 @@ def test_three_dc_and_two_meters_wait_for_the_slowest_channel(qapp):
 
 
 def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
-    """现场：6 路直流各发同一条曲线，功率计 1 测三相交流，功率计 2 测 6 路直流，合成一个文件。"""
+    """现场：6 路直流各发同一条曲线。每个功率段一个文件，这一段里两台读数写在一起。"""
     from utils.dc_channels import config_path, set_channel_count
     from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
     from utils.static_mppt_commands import make_static_mppt_iv_resolver
@@ -794,7 +896,7 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
             dc_page.findChild(QtWidgets.QComboBox, "comboBox_ConvM2_Side%d" % number).setCurrentText("直流")
         qapp.processEvents()
         ac_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
-        dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("1s")
+        dc_page.findChild(QtWidgets.QComboBox, "comboBox_ReplaceRate").setCurrentText("100ms")
 
         spec = pair_spec_from_ui(ui)
         meters = {meter["slot"]: meter for meter in spec["meters"]}
@@ -804,7 +906,7 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         assert meters["wt2"]["dc_elements"] == [1, 2, 3, 4, 5, 6]
         assert meters["wt2"]["items"] == ["P,%d" % i for i in range(1, 7)]
         assert meters["wt1"]["rate"] == "100ms"
-        assert meters["wt2"]["rate"] == "1s"
+        assert meters["wt2"]["rate"] == "100ms"
 
         class _Connected:
             connected = True
@@ -827,7 +929,10 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         assert plan["ok"], plan.get("error")
         assert len(plan["point_metas"]) == 24
         assert [m["pn_pct"] for m in plan["point_metas"][:8]] == list(SOP_POWER_ORDER)
-        assert plan["file_names"] == ["ConvEff_BR"]
+        assert plan["file_names"][0] == "ConvEff_6DC_Vmin_P5"
+        assert plan["file_names"][-1] == "ConvEff_6DC_Vmax_P100"
+        assert len(plan["file_names"]) == 24
+        assert plan["wt_continuous"] is False
         assert plan["measure_01s_total"] == 24 * 3 * 600
         configs = [
             row[4]
@@ -836,17 +941,17 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         ]
         assert len(configs) == 1
         assert configs[0]["textEdit_SavePath"] == str(tmp_path)
-        assert configs[0]["textEdit_FileNameList"] == "ConvEff_6DC"
-        from utils.conversion_efficiency import stop_time_for_measure
+        assert configs[0]["textEdit_FileNameList"] == ",".join(plan["file_names"])
+        from utils.conversion_efficiency import stop_time_for_segment
 
         stop = configs[0]["textEdit_StopTime"]
         hours, minutes, seconds = [int(part) for part in stop.split(":")]
         stop_sec = hours * 3600 + minutes * 60 + seconds
-        assert stop == stop_time_for_measure(plan["measure_01s_total"])
-        assert stop_sec >= 24 * 3 * 60
+        assert stop == stop_time_for_segment(3 * 600)
+        assert stop_sec < 24 * 3 * 60
         assert stop != "00:05:00"
         csv_path = resolve_csv_path(configs[0], 0)
-        assert csv_path.endswith("ConvEff_6DC.csv")
+        assert csv_path.endswith("ConvEff_6DC_Vmin_P5.csv")
         assert str(tmp_path) in csv_path
 
         stc = [
@@ -882,11 +987,15 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         assert off_count.get("AC") == 1
 
         events = _execute_like_run_project(plan["commands"])
-        async_at = next(event for event in events if event.get("marker") == "ASYNC_START")
+        segment_at = next(
+            event for event in events
+            if str(event.get("marker") or "").strip().replace(".", "", 1).isdigit()
+            and float(event["marker"]) > 0
+        )
         first_curve = [
             event
             for event in events
-            if str(event.get("cmd", "")).startswith("BLUESIGHT:STC") and event["t1"] <= async_at["t0"] + 1e-9
+            if str(event.get("cmd", "")).startswith("BLUESIGHT:STC") and event["t1"] <= segment_at["t0"] + 1e-9
         ]
         assert {event["ch"] for event in first_curve} == set(range(1, 7))
         grouped = {}
@@ -930,11 +1039,11 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         assert saved == csv_path
         lines = [
             line
-            for line in tmp_path.joinpath("ConvEff_6DC.csv").read_text(encoding="utf-8-sig").splitlines()
+            for line in tmp_path.joinpath("ConvEff_6DC_Vmin_P5.csv").read_text(encoding="utf-8-sig").splitlines()
             if line.strip()
         ]
         assert len(lines) == 1 + len(table)
-        assert list(tmp_path.glob("*.csv")) == [tmp_path / "ConvEff_6DC.csv"]
+        assert list(tmp_path.glob("*.csv")) == [tmp_path / "ConvEff_6DC_Vmin_P5.csv"]
     finally:
         dialog.close()
         if previous is None:

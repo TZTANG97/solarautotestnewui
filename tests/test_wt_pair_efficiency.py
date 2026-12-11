@@ -128,12 +128,13 @@ def test_one_meter_can_carry_both_ac_and_dc_elements():
         }
     ])
     assert header[:4] == ["Time [s]", "功率计1_P,1,TOTAL", "功率计1_P,2,TOTAL", "功率计1_P,3,TOTAL"]
+    assert "" not in header
     assert len(rows) == 2
     assert eta == 30 / 40
 
 
 def test_different_update_rates_keep_the_whole_recording():
-    """快的那台不能只留下和慢的那台一样多的开头几行。"""
+    """快的那台每个采样都留在时间轴上。慢的那台对齐到同一行，不按两台行数相加。"""
     from utils.wt_pair_efficiency import build_wired_table
 
     header, rows, eta = build_wired_table([
@@ -152,9 +153,96 @@ def test_different_update_rates_keep_the_whole_recording():
             "dc_elements": [1],
         },
     ])
-    assert "功率计1_P,1" in header and "功率计2_P,1" in header
-    assert len(rows) == 6
+    assert header == [
+        "Time [s]",
+        "功率计1_P,1",
+        "",
+        "功率计2_P,1",
+        "Pac_sum",
+        "Pdc_sum",
+        "Eta",
+    ]
+    assert len(rows) == 4
+    assert [row[0] for row in rows] == ["0.000", "1.000", "2.000", "3.000"]
+    assert rows[0][1] == "10" and rows[0][3] == "10"
+    assert rows[1][-3] == "10" and rows[1][-2] == "100"
+    assert rows[2][1] == "100" and rows[2][3] == "100"
+    assert rows[2][-3] == "100" and rows[2][-2] == "100"
     assert eta == 220 / 110
+    assert rows[0][-1] == rows[-1][-1]
+
+
+def test_two_meters_share_a_row_with_a_blank_column_between_them():
+    """两台各两个时间点时，行数等于时间轴点数，同一行能读到两台，中间空一列。"""
+    from utils.wt_pair_efficiency import build_wired_table
+
+    header, rows, eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "rows": [(0.0, [11, 230.1]), (1.0, [12, 231.2])],
+            "items": ["P,1", "URMS,1"],
+            "ac_elements": [1],
+            "dc_elements": [],
+        },
+        {
+            "label": "功率计2",
+            "rows": [(0.0, [40]), (1.0, [50])],
+            "items": ["P,1"],
+            "ac_elements": [],
+            "dc_elements": [1],
+        },
+    ])
+    assert len(rows) == 2
+    assert header == [
+        "Time [s]",
+        "功率计1_P,1",
+        "功率计1_URMS,1",
+        "",
+        "功率计2_P,1",
+        "Pac_sum",
+        "Pdc_sum",
+        "Eta",
+    ]
+    assert header.index("") == 3
+    wp_header, _wp_rows, _wp_eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "rows": [(0.0, [1.0]), (1.0, [2.0])],
+            "items": ["WH,1"],
+            "ac_elements": [],
+            "dc_elements": [],
+        },
+    ])
+    assert "功率计1_WP,1" in wp_header
+    assert "功率计1_WH,1" not in wp_header
+    assert rows[0] == ["0.000", "11", "230.1", "", "40", "11", "40", "%.6g" % eta]
+    assert rows[1][1] == "12" and rows[1][2] == "231.2" and rows[1][4] == "50"
+    assert rows[1][-3] == "12" and rows[1][-2] == "50"
+    assert rows[0][-1] == rows[1][-1]
+    assert eta == (11 + 12) / (40 + 50)
+
+    later_header, later_rows, _later_eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "rows": [(1.0, [10]), (2.0, [20])],
+            "items": ["URMS,1"],
+            "ac_elements": [],
+            "dc_elements": [],
+        },
+        {
+            "label": "功率计2",
+            "rows": [(0.0, [5]), (1.0, [6]), (2.0, [7])],
+            "items": ["P,1"],
+            "ac_elements": [],
+            "dc_elements": [1],
+        },
+    ])
+    assert len(later_rows) == 3
+    assert later_header.index("") == 2
+    assert later_header[1] == "功率计1_URMS,1"
+    assert later_header[3] == "功率计2_P,1"
+    assert later_rows[0] == ["0.000", "", "", "5", "", "5", ""]
+    assert later_rows[1][1] == "10" and later_rows[1][3] == "6"
 
 
 def test_stop_during_a_slow_read_still_leaves_the_socket():
@@ -271,6 +359,71 @@ def test_one_meter_does_not_open_the_other_socket(tmp_path):
     assert "Eta" in text.splitlines()[0]
 
 
+def test_checked_elements_export_without_ac_dc_labels(tmp_path):
+    """勾了测量元件就导出。没标交流/直流时效率列留空，不因此不写文件。"""
+    from utils.wt_pair_efficiency import pair_connection_problems, wiring_gap
+    from utils.wt_pair_session import run_pair_blocking
+
+    class _Handle:
+        def __init__(self):
+            self.writes = []
+            self.item = "URMS,1"
+
+        def write(self, command):
+            text = str(command)
+            self.writes.append(text)
+            if "ITEM" in text.upper() and " " in text:
+                self.item = text.split(" ", 1)[1].strip()
+
+        def query(self, command):
+            text = str(command).upper()
+            if "RATE" in text:
+                return "100ms"
+            if "ITEM" in text:
+                return self.item
+            if "VALUE" in text:
+                return "230.1"
+            return "0"
+
+    class _Meter:
+        def __init__(self, handle):
+            self.handle = handle
+            self.connected = True
+
+        def write(self, command):
+            self.handle.write(command)
+
+    pair = {
+        "meters": [
+            {
+                "slot": "wt1",
+                "model": "WT3000",
+                "items": ["URMS,1", "IRMS,1", "P,1"],
+                "rate": "100ms",
+                "ac_elements": [],
+                "dc_elements": [],
+            }
+        ]
+    }
+    assert wiring_gap(pair) == ""
+    assert pair_connection_problems(pair, {"wt1": _Meter(_Handle())}) == ""
+    config = {
+        "wt_pair": pair,
+        "textEdit_StopTime": "0:0:0",
+        "textEdit_SavePath": str(tmp_path),
+        "textEdit_FileNameList": "ConvEff_BR",
+    }
+    assert run_pair_blocking(config, ac_controller=_Meter(_Handle()), dc_controller=None) is True
+    import csv
+
+    with (tmp_path / "ConvEff_BR.csv").open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.reader(handle))
+    assert rows[0][:3] == ["Abs Time", "Time [s]", "功率计1_URMS,1"]
+    assert rows[0][-3:] == ["Pac_sum", "Pdc_sum", "Eta"]
+    assert "/" in rows[1][0] and ":" in rows[1][0]
+    assert rows[1][-3:] == ["", "", ""]
+
+
 def test_efficiency_is_total_ac_over_total_dc():
     assert efficiency_from_sums([10, 30], [20, 20]) == 40 / 40
     assert efficiency_from_sums([9, 11], [20, 20]) == 20 / 40
@@ -315,6 +468,31 @@ def test_prompt_names_the_file_the_operator_typed():
 
     apply_user_save_target(commands, _Ui())
     assert saved_csv_label(commands, "ConvEff_BR_092100") == r"D:\EnergyTest\conv\MyEff"
+
+
+def test_one_segment_keeps_the_timestamped_name():
+    """只有一个功率段时文件名没有逗号，也不能被收成前缀。"""
+    commands = [[
+        "Upper_WT_Config", "", "", "",
+        {"textEdit_FileNameList": "ConvEff_Vmin_P5_092100", "textEdit_SavePath": r"D:\tmp"},
+    ]]
+
+    class _Box:
+        def __init__(self, text):
+            self._text = text
+
+        def toPlainText(self):
+            return self._text
+
+    class _Ui:
+        textEdit_ConvFileName = _Box("ConvEff")
+        textEdit_ConvSavePath = _Box(r"D:\EnergyTest\conv")
+
+    from utils.wt_pair_efficiency import apply_user_save_target
+
+    apply_user_save_target(commands, _Ui(), keep_file_names=True)
+    assert commands[0][4]["textEdit_FileNameList"] == "ConvEff_Vmin_P5_092100"
+    assert commands[0][4]["textEdit_SavePath"] == r"D:\EnergyTest\conv"
 
 
 def test_two_meters_arm_together_then_share_one_csv(tmp_path):
@@ -473,3 +651,154 @@ def test_two_meters_run_their_setup_together():
     ends = {name: stamp for name, phase, stamp in log if phase == "end"}
     assert starts["dc"] < ends["ac"]
     assert ends["dc"] - starts["ac"] < 0.11
+
+
+def test_eta_is_calculated_per_power_segment():
+    """5% 和 10% 各算各的。同一段里效率相同，换段就变。段外的行留空。"""
+    from utils.wt_pair_efficiency import build_wired_table
+    rows = [
+        (0.0, [10.0, 20.0]),
+        (1.0, [10.0, 20.0]),
+        (2.0, [10.0, 20.0]),
+        (3.0, [30.0, 40.0]),
+        (4.0, [30.0, 40.0]),
+        (5.0, [30.0, 40.0]),
+        (6.0, [1.0, 1.0]),
+    ]
+    recording = {
+        "label": "功率计1",
+        "rows": rows,
+        "items": ["P,1", "P,2"],
+        "ac_elements": [1],
+        "dc_elements": [2],
+    }
+    header, table, etas = build_wired_table(
+        [recording],
+        segments=[
+            {"start_s": 0.0, "end_s": 3.0, "label": "Vmin 5%"},
+            {"start_s": 3.0, "end_s": 6.0, "label": "Vmin 10%"},
+        ],
+    )
+    assert header[-4:] == ["功率段", "Pac_sum", "Pdc_sum", "Eta"]
+    assert [row[3] for row in table[:3]] == ["Vmin 5%"] * 3
+    assert [row[3] for row in table[3:6]] == ["Vmin 10%"] * 3
+    assert table[0][-1] == table[1][-1] == table[2][-1] == "0.5"
+    assert table[3][-1] == table[4][-1] == table[5][-1] == "0.75"
+    assert table[0][-1] != table[3][-1]
+    assert table[6][3] == "" and table[6][-1] == ""
+    assert etas == [("Vmin 5%", 0.5), ("Vmin 10%", 0.75)]
+
+    gather = 1_700_000_000.0
+    _header, wall_table, wall_etas = build_wired_table(
+        [{**recording, "gather_start": gather}],
+        segments=[
+            {"t0": gather, "t1": gather + 3.0, "label": "Vmin 5%"},
+            {"t0": gather + 3.0, "t1": gather + 6.0, "label": "Vmin 10%"},
+        ],
+    )
+    assert [row[-1] for row in wall_table[:6]] == ["0.5"] * 3 + ["0.75"] * 3
+    assert wall_etas == etas
+
+
+def test_finished_recording_starts_with_absolute_time():
+    """做完一轮后第一列是墙上时间，不从 0 开始。相对秒仍留在后面。"""
+    from utils.wt_pair_efficiency import build_wired_table
+
+    gather = 1_700_000_000.257
+    header, table, _eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "rows": [(0.0, [10.0, 20.0]), (1.5, [10.0, 20.0])],
+            "items": ["P,1", "P,2"],
+            "ac_elements": [1],
+            "dc_elements": [2],
+            "gather_start": gather,
+        }
+    ])
+    assert header[:2] == ["Abs Time", "Time [s]"]
+    assert table[0][0].startswith("202")
+    assert " " in table[0][0] and ":" in table[0][0]
+    assert not table[0][0].startswith("0")
+    assert table[0][1] == "0.000"
+    assert table[1][0] != table[0][0]
+    assert table[1][1] == "1.500"
+
+
+def test_leading_blank_rows_are_dropped_without_moving_the_clock():
+    from utils.wt_pair_efficiency import build_wired_table
+
+    header, table, _eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "items": ["P,1"],
+            "ac_elements": [1],
+            "dc_elements": [],
+            "rows": [
+                (0.1, [float("nan")]),
+                (0.2, [float("nan")]),
+                (1.0, [100.0]),
+                (2.0, [100.0]),
+            ],
+        },
+        {
+            "label": "功率计2",
+            "items": ["P,1"],
+            "ac_elements": [],
+            "dc_elements": [1],
+            "rows": [
+                (0.0, [float("nan")]),
+                (1.0, [200.0]),
+                (2.0, [200.0]),
+            ],
+        },
+    ])
+    assert header[0] == "Time [s]"
+    assert table[0][0] == "1.000"
+    assert table[0][1] != ""
+    assert table[-1][0] == "2.000"
+
+
+def test_eta_uses_the_instrument_integral_when_wp_is_present():
+    """勾了 WP 时用末值减初值，不用这一拍的功率比。"""
+    from utils.wt_pair_efficiency import build_wired_table
+
+    _header, _table, eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "items": ["P,1", "WH,1"],
+            "ac_elements": [1],
+            "dc_elements": [],
+            "rows": [(0.0, [100.0, 1.0]), (1.0, [100.0, 11.0])],
+        },
+        {
+            "label": "功率计2",
+            "items": ["P,1", "WH,1"],
+            "ac_elements": [],
+            "dc_elements": [1],
+            "rows": [(0.0, [50.0, 2.0]), (1.0, [50.0, 42.0])],
+        },
+    ])
+    assert abs(eta - (10.0 / 40.0)) < 1e-9
+
+
+def test_power_segment_mark_opens_and_closes():
+    from utils.wt_pair_session import (
+        clear_power_segments,
+        close_power_segment,
+        note_power_segment_row,
+        power_segment_windows,
+    )
+
+    clear_power_segments()
+    assert note_power_segment_row(["AC", "wait", "IDN_NOP", "", "", "", "", "", "", 1800]) is None
+    slot = note_power_segment_row(
+        ["AC", "wait", "IDN_NOP", "CONV_SEG|Vmin|5", "", "", "", "", "", 1800]
+    )
+    assert slot == 0
+    close_power_segment(slot)
+    windows = power_segment_windows()
+    assert windows[0]["label"] == "Vmin 5%"
+    assert windows[0]["t1"] >= windows[0]["t0"]
+    assert windows[0]["dwell_s"] == 180.0
+    clear_power_segments()
+    assert power_segment_windows() == []

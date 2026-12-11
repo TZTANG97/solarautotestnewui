@@ -45,26 +45,42 @@ def test_handoff_visible_when_running_as_main(monkeypatch):
     assert mod._scpi_mod() is live
     assert handoff_has_awaiting_job() is True
 
+    class _ImmediateThread:
+        def __init__(self, target=None, args=(), kwargs=None, daemon=None, name=None):
+            self._target = target
+            self._args = args or ()
+            self._kwargs = kwargs or {}
+
+        def start(self):
+            if self._target:
+                self._target(*self._args, **self._kwargs)
+
+    monkeypatch.setattr(mod.threading, "Thread", _ImmediateThread)
     called = []
     released = []
     monkeypatch.setattr(mod, "_do_start", lambda *_a, **_k: called.append(1))
     monkeypatch.setattr(
         mod, "release_previous_cloud_job_for_new_round", lambda: released.append(42) or 42
     )
-    # 本机空闲时先尝试结案上一云任务；若 awaiting 仍在则仍不新开本地单
+    # release 没清掉 _awaiting 时，旧云任务不能再吞掉本机新开
+    with mod._lock:
+        mod._state["job_id"] = None
+        mod._state["exper_id"] = None
     notify_local_run_started("过欠压_过欠频")
     assert released == [42]
-    assert called == []
+    assert called == [1]
+    assert live._iot_ui_handoff_svc._awaiting is None
 
     called = []
     released = []
+    live._iot_ui_handoff_svc._awaiting = {"job_id": 111}
     monkeypatch.setattr(mod, "_do_start", lambda *_a, **_k: called.append(1))
     monkeypatch.setattr(
         mod, "release_previous_cloud_job_for_new_round", lambda: released.append(42) or 42
     )
     notify_local_run_started("过载能力测试")
     assert released == [42]
-    assert called == []
+    assert called == [1]
 
 
 def test_handoff_job_ctx_skips_during_start_test(monkeypatch):
@@ -304,6 +320,197 @@ def test_adopt_cloud_job_drops_previous_local_id(monkeypatch):
     assert current_local_job_id() is None
 
 
+class _ImmediateThread:
+    def __init__(self, target=None, args=(), kwargs=None, daemon=None, name=None):
+        self._target = target
+        self._args = args or ()
+        self._kwargs = kwargs or {}
+
+    def start(self):
+        if self._target:
+            self._target(*self._args, **self._kwargs)
+
+
+def _reset_local_job_state():
+    import utils.iot_local_run as mod
+
+    with mod._lock:
+        mod._state["job_id"] = None
+        mod._state["exper_id"] = None
+        mod._state["registering"] = False
+
+
+def test_stale_cloud_job_not_running_calls_local_run_start(monkeypatch, tmp_path):
+    """旧云任务已不在跑，但 release 因 status=进行中 不结案，_awaiting 仍在。
+
+    本机新开必须调用 local_run_start。不连真实 IOT。
+    """
+    import json
+
+    import utils.iot_local_run as mod
+
+    class _Svc:
+        def __init__(self):
+            self._job_ctx = None
+            self._awaiting = {"job_id": 88}
+            self.finished = []
+
+        def finish_awaiting_as_new_round(self):
+            aw = self._awaiting if isinstance(self._awaiting, dict) else {}
+            jid = int(aw.get("job_id") or 0)
+            self.finished.append(jid)
+            self._awaiting = None
+            return jid or None
+
+    svc = _Svc()
+    fake_sw = SimpleNamespace(
+        _iot_ui_handoff_svc=svc,
+        strTestStatusFlag="",
+        strArrayTest=[],
+        _run_progress_state={"status": "已结束", "started_at": 0},
+    )
+    monkeypatch.setitem(__import__("sys").modules, "SCPITestWave", fake_sw)
+    monkeypatch.setitem(
+        __import__("sys").modules,
+        "__main__",
+        SimpleNamespace(_iot_ui_handoff_svc=None),
+    )
+    monkeypatch.setattr(mod, "_repo_root", lambda: tmp_path)
+    (tmp_path / "status.json").write_text(
+        json.dumps({"project": {"jobId": 88, "status": "进行中"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    calls = []
+
+    class FakeClient:
+        def local_run_start(self, **kwargs):
+            calls.append(kwargs)
+            return {"jobId": 321, "experimentId": 12}
+
+    monkeypatch.setattr(mod, "_build_client", lambda: FakeClient())
+    monkeypatch.setattr(mod.threading, "Thread", _ImmediateThread)
+    _reset_local_job_state()
+    notify_local_run_started("转换效率")
+    assert svc.finished == [88]
+    assert svc._awaiting is None
+    assert len(calls) == 1
+    assert calls[0]["test_type"] == "转换效率"
+    assert current_local_job_id() == 321
+
+
+def test_new_round_running_flag_without_job_still_registers(monkeypatch, tmp_path):
+    """本局执行线程已把标志写成运行，但还没有本局任务号。
+
+    release/detach 都会因「运行」提前返回，旧 _awaiting 仍在。不能当成上一轮还在跑。
+    """
+    import json
+
+    import utils.iot_local_run as mod
+
+    class _Svc:
+        def __init__(self):
+            self._job_ctx = None
+            self._awaiting = {"job_id": 90}
+            self.finished = []
+
+        def finish_awaiting_as_new_round(self):
+            jid = int((self._awaiting or {}).get("job_id") or 0)
+            self.finished.append(jid)
+            self._awaiting = None
+            return jid or None
+
+    svc = _Svc()
+    fake_sw = SimpleNamespace(
+        _iot_ui_handoff_svc=svc,
+        strTestStatusFlag="运行",
+        strArrayTest=[],
+        _run_progress_state={"status": "进行中", "started_at": 1},
+    )
+    monkeypatch.setitem(__import__("sys").modules, "SCPITestWave", fake_sw)
+    monkeypatch.setattr(mod, "_repo_root", lambda: tmp_path)
+    (tmp_path / "status.json").write_text(
+        json.dumps({"project": {"jobId": 90, "status": "进行中"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    calls = []
+
+    class FakeClient:
+        def local_run_start(self, **kwargs):
+            calls.append(dict(kwargs))
+            return {"jobId": 322, "experimentId": 13}
+
+    monkeypatch.setattr(mod, "_build_client", lambda: FakeClient())
+    monkeypatch.setattr(mod.threading, "Thread", _ImmediateThread)
+    _reset_local_job_state()
+    notify_local_run_started("转换效率")
+    assert svc.finished == [90]
+    assert len(calls) == 1
+    assert calls[0]["test_type"] == "转换效率"
+
+
+def test_same_round_still_running_does_not_call_local_run_start_again(monkeypatch):
+    """本局已有任务号且仍在执行：不再调用 local_run_start。"""
+    import utils.iot_local_run as mod
+
+    fake_sw = SimpleNamespace(
+        _iot_ui_handoff_svc=SimpleNamespace(_awaiting=None, _job_ctx=None),
+        strTestStatusFlag="运行",
+        strArrayTest=[],
+    )
+    monkeypatch.setitem(__import__("sys").modules, "SCPITestWave", fake_sw)
+    calls = []
+
+    class FakeClient:
+        def local_run_start(self, **kwargs):
+            calls.append(kwargs)
+            return {"jobId": 999}
+
+    monkeypatch.setattr(mod, "_build_client", lambda: FakeClient())
+    monkeypatch.setattr(mod.threading, "Thread", _ImmediateThread)
+    with mod._lock:
+        mod._state["job_id"] = 75
+        mod._state["exper_id"] = 3
+    notify_local_run_started("转换效率")
+    assert calls == []
+    assert current_local_job_id() == 75
+    _reset_local_job_state()
+
+
+def test_register_failure_message_keeps_reason_hides_token(monkeypatch, tmp_path, capsys):
+    import json
+
+    import utils.iot_local_run as mod
+
+    fake_sw = SimpleNamespace(
+        _iot_ui_handoff_svc=SimpleNamespace(_awaiting=None, _job_ctx=None),
+        strTestStatusFlag="",
+        strArrayTest=[],
+    )
+    monkeypatch.setitem(__import__("sys").modules, "SCPITestWave", fake_sw)
+    monkeypatch.setattr(mod, "_repo_root", lambda: tmp_path)
+    (tmp_path / "status.json").write_text(
+        json.dumps({"project": {"status": "已结束"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    class FakeClient:
+        def local_run_start(self, **kwargs):
+            raise RuntimeError(
+                "HTTP 503 /api/solar-autotest/agent/local-run/start: "
+                "agent_token=SECRETTOKEN123 bench offline"
+            )
+
+    monkeypatch.setattr(mod, "_build_client", lambda: FakeClient())
+    monkeypatch.setattr(mod.threading, "Thread", _ImmediateThread)
+    _reset_local_job_state()
+    notify_local_run_started("转换效率")
+    out = capsys.readouterr().out
+    assert "本地开测登记失败" in out
+    assert "HTTP 503" in out
+    assert "bench offline" in out
+    assert "SECRETTOKEN123" not in out
+
+
 def test_bench_running_if_either_signal_says_so(monkeypatch):
     """进度已是进行中、执行标志还没写成运行时，也算占用。"""
     fake_sw = SimpleNamespace(strTestStatusFlag="", strArrayTest=[])
@@ -314,3 +521,70 @@ def test_bench_running_if_either_signal_says_so(monkeypatch):
     fake_sw.strTestStatusFlag = "运行"
     assert bench_is_running("") is True
     assert bench_is_running("已结束") is True
+
+
+def test_idle_bench_clears_stale_cloud_hold_when_status_json_still_running(monkeypatch, tmp_path):
+    """status.json 仍是进行中、执行标志是空的：旧云任务要结掉，开始按钮不能被占用拦住。"""
+    import json
+
+    import utils.iot_local_run as mod
+    from utils.iot_local_run import clear_stale_cloud_hold_for_idle_start
+
+    class _Svc:
+        def __init__(self):
+            self._job_ctx = None
+            self._awaiting = {"job_id": 88}
+
+        def finish_awaiting_as_new_round(self):
+            self._awaiting = None
+            return 88
+
+    svc = _Svc()
+    fake_sw = SimpleNamespace(
+        _iot_ui_handoff_svc=svc,
+        strTestStatusFlag="",
+        strArrayTest=[],
+    )
+    monkeypatch.setitem(__import__("sys").modules, "SCPITestWave", fake_sw)
+    monkeypatch.setitem(
+        __import__("sys").modules,
+        "__main__",
+        SimpleNamespace(_iot_ui_handoff_svc=None),
+    )
+    monkeypatch.setattr(mod, "_repo_root", lambda: tmp_path)
+    (tmp_path / "status.json").write_text(
+        json.dumps({"project": {"jobId": 88, "status": "进行中"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    clear_stale_cloud_hold_for_idle_start()
+    assert svc._awaiting is None
+    assert handoff_has_awaiting_job() is False
+
+
+def test_second_register_while_first_is_in_flight_does_not_open_another(monkeypatch):
+    """登记线程还没写回任务号时，再进一次不能把这一单摘掉重开。"""
+    import utils.iot_local_run as mod
+
+    fake_sw = SimpleNamespace(
+        _iot_ui_handoff_svc=SimpleNamespace(_awaiting=None, _job_ctx=None),
+        strTestStatusFlag="",
+        strArrayTest=[],
+        _run_progress_state={"status": "进行中"},
+    )
+    monkeypatch.setitem(__import__("sys").modules, "SCPITestWave", fake_sw)
+    calls = []
+
+    class FakeClient:
+        def local_run_start(self, **kwargs):
+            calls.append(kwargs)
+            return {"jobId": 75, "experimentId": 3}
+
+    monkeypatch.setattr(mod, "_build_client", lambda: FakeClient())
+    _reset_local_job_state()
+    with mod._lock:
+        mod._state["registering"] = True
+        mod._state["job_id"] = 75
+    notify_local_run_started("转换效率")
+    assert calls == []
+    assert current_local_job_id() == 75
+    _reset_local_job_state()

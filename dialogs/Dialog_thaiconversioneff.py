@@ -202,7 +202,7 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         browse.clicked.connect(_browse_save)
         file_name = QtWidgets.QTextEdit(dialog)
         file_name.setObjectName("textEdit_ConvFileName")
-        file_name.setPlainText("ConvEff_BR")
+        file_name.setPlainText("ConvEff")
         self.textEdit_ConvFileName = file_name
         read_btn = QtWidgets.QPushButton("读取已连接型号", dialog)
         read_btn.setObjectName("pushButton_ConvReadModels")
@@ -241,12 +241,12 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         note.setMinimumHeight(40)
         self.label_ConvMeterNote = note
         grid.addWidget(note, 1, 0, 1, 3)
-        grid.addWidget(QtWidgets.QLabel("合成文件目录"), 2, 0)
+        grid.addWidget(QtWidgets.QLabel("保存目录"), 2, 0)
         path_row = QtWidgets.QHBoxLayout()
         path_row.addWidget(save_path, 1)
         path_row.addWidget(browse, 0)
         grid.addLayout(path_row, 2, 1, 1, 2)
-        grid.addWidget(QtWidgets.QLabel("合成文件名"), 3, 0)
+        grid.addWidget(QtWidgets.QLabel("文件名前缀"), 3, 0)
         grid.addWidget(file_name, 3, 1, 1, 2)
 
         self.comboBox_ConvAcModel = QtWidgets.QComboBox()
@@ -384,13 +384,15 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
             if one:
                 note.setText(
                     "交流和直流接在功率计 1 的不同元件上，不用连接功率计 2。"
-                    "目录和文件名只填这里，不用写 .csv。"
-                    "停机时间按第③步每个功率点的测量时长自动算，不用填。"
+                    "每个功率段单独存一个文件，前缀后面加电压和功率，不用写 .csv。"
+                    "这一段的效率按积分计算。停机时间按这一段的测量时长自动算。"
                 )
             else:
                 note.setText(
-                    "两台读数合成这一个文件。目录和文件名只填这里，不用写 .csv。"
-                    "停机时间按第③步每个功率点的测量时长自动算，不用填。"
+                    "每个功率段单独存一个文件，这一段里两台读数写在一起。"
+                    "前缀后面加电压和功率，不用写 .csv。效率按积分计算。"
+                    "两台的更新率必须相同，不一致时不能追加。"
+                    "停机时间按这一段的测量时长自动算，不用填。"
                 )
 
     def _fit_meter_choices(self, stack) -> None:
@@ -498,6 +500,14 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
             ac_box.setChecked(text == "交流")
         if dc_box is not None and dc_box.isChecked() != (text == "直流"):
             dc_box.setChecked(text == "直流")
+        page = self._meter_measure_page(key)
+        element = (
+            page.findChild(QtWidgets.QCheckBox, "checkBox_SetElement%d" % number)
+            if page is not None
+            else None
+        )
+        if element is not None:
+            element.setChecked(text in ("交流", "直流"))
 
     def _put_channel_checks_on_radios(self, group, key: str) -> None:
         """交流、直流勾在型号那一行，不再在功率计页上面另起一块。"""
@@ -583,8 +593,9 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
             )
             any_checked = any_checked or used
             element = page.findChild(QtWidgets.QCheckBox, "checkBox_SetElement%d" % number)
-            if element is not None and element.isChecked() != used:
-                element.setChecked(used)
+            # 只补勾，不清掉。1806 这类页面没有交流/直流下拉，操作员直接勾的元件不能被刷掉。
+            if used and element is not None and not element.isChecked():
+                element.setChecked(True)
             combo = page.findChild(QtWidgets.QComboBox, "comboBox_%s_Side%d" % (key, number))
             if combo is not None:
                 text = "交流" if ac_box is not None and ac_box.isChecked() else (

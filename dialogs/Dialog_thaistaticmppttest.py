@@ -1243,6 +1243,18 @@ class Ui_Dialog_thaistaticmppttest(object):
             dl = getattr(self, "_doc_label_%s" % prefix, None)
             if dl is not None:
                 dl.setVisible(not bluesight)
+            for band in ("Vdc1", "Vdc2", "Vdc3"):
+                band_box = getattr(self, "checkBox_S1_%s_%s" % (prefix, band), None)
+                if band_box is not None:
+                    band_box.setVisible(not bluesight)
+        count_label = getattr(self, "label_49", None)
+        if count_label is not None:
+            count_label.setVisible(not bluesight)
+        count_box = getattr(self, "comboBox_S1_Vdc_Count", None)
+        if count_box is not None:
+            count_box.setVisible(not bluesight)
+            if bluesight:
+                count_box.setCurrentText("3")
         for te in getattr(self, "_softpanel_file_edits", []) or []:
             try:
                 te.setVisible(not bluesight)

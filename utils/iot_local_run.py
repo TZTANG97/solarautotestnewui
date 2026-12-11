@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import threading
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
-_state: Dict[str, Any] = {"job_id": None, "exper_id": None}
+_state: Dict[str, Any] = {"job_id": None, "exper_id": None, "registering": False}
 
 
 def _repo_root() -> Path:
@@ -155,6 +156,30 @@ def _ui_log(msg: str) -> None:
     print(msg, flush=True)
 
 
+def _public_fail_reason(exc: BaseException) -> str:
+    """登记失败原因进返回消息；令牌、Authorization 不打出来。"""
+    text = str(exc or "").replace("\r", " ").replace("\n", " ").strip()
+    if not text:
+        text = type(exc).__name__
+    text = re.sub(
+        r"(?i)(agent[_-]?token|x-solar-agent-token|authorization|bearer)\s*[:=]\s*\S+",
+        r"\1=(已隐藏)",
+        text,
+    )
+    try:
+        cfg_path = _repo_root() / "config" / "solar_agent.json"
+        token = ""
+        if cfg_path.is_file():
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                token = str(raw.get("agent_token") or raw.get("agentToken") or "").strip()
+        if token and len(token) >= 8 and token in text:
+            text = text.replace(token, "（已隐藏）")
+    except Exception:
+        pass
+    return text[:500]
+
+
 def _do_start(
     test_name: str,
     widgets: Optional[Dict[str, Any]] = None,
@@ -190,8 +215,17 @@ def _do_start(
         logger.info(msg)
         _ui_log(msg)
     except Exception as exc:
-        logger.info("本地开测 IOT 登记失败（试验仍继续）: %s", exc, exc_info=True)
-        _ui_log(f"[IOT] 本地开测登记失败（试验仍继续）: {exc}")
+        reason = _public_fail_reason(exc)
+        logger.info("本地开测 IOT 登记失败（试验仍继续）: %s", reason)
+        _ui_log(f"[IOT] 本地开测登记失败（试验仍继续）: {reason}")
+
+
+def _run_start(*args) -> None:
+    try:
+        _do_start(*args)
+    finally:
+        with _lock:
+            _state["registering"] = False
 
 
 def _do_done(job_id: int, aborted: bool) -> None:
@@ -507,6 +541,65 @@ def _local_run_title(test_name: str) -> str:
     return fallback[:240]
 
 
+def clear_stale_cloud_hold_for_idle_start() -> None:
+    """台架不在跑、云端也不是正在交接时，结掉挂着的旧云任务。
+
+    status.json 还写着「进行中」时，release 会直接返回，开始按钮不能再因此弹出
+    「云端任务占用」并放弃这一局。
+    """
+    if handoff_start_in_progress() or desktop_run_in_progress():
+        return
+    try:
+        release_previous_cloud_job_for_new_round()
+    except Exception:
+        logger.debug("开测前结案上一云任务跳过", exc_info=True)
+    if handoff_has_awaiting_job() and not handoff_start_in_progress():
+        _close_stale_cloud_hold_for_new_round()
+
+
+def _close_stale_cloud_hold_for_new_round() -> None:
+    """release/detach 没摘掉的旧云占用，结掉或清掉标记，好让本机新开一局能登记。
+
+    ``release_previous_cloud_job_for_new_round`` 在这些情况直接 return，
+    不会调用 ``finish_awaiting_as_new_round``，``_awaiting`` / ``_job_ctx`` 原样留下，
+    ``handoff_has_awaiting_job`` 仍为真：
+
+    - 执行标志已是运行/暂停。新局把 ``strTestFlag`` 置 1 后，1ms 定时器就会写成「运行」，
+      这时还没有本局任务号，并不是上一轮还在跑。
+    - ``status.json`` 已是进行中/暂停/运行。``RunProjectPush`` 在调用登记之前就把进度写成了进行中。
+    - ``_job_ctx`` 仍在。
+
+    ``detach_previous_job_for_fresh_start`` 只清 status.json 的任务号和停机单，
+    而且会把 ``_awaiting`` 里的号当成「当前交接」保留，同样不清 ``_awaiting``。
+    """
+    if handoff_start_in_progress():
+        return
+    sw = _scpi_mod()
+    svc = getattr(sw, "_iot_ui_handoff_svc", None) if sw is not None else None
+    if svc is None:
+        return
+    fin = getattr(svc, "finish_awaiting_as_new_round", None)
+    if callable(fin):
+        try:
+            fin()
+        except Exception:
+            logger.info("结案挂着的旧云任务失败", exc_info=True)
+    if handoff_start_in_progress():
+        return
+    try:
+        if getattr(svc, "_awaiting", None):
+            svc._awaiting = None
+    except Exception:
+        logger.debug("摘掉残留 _awaiting 失败", exc_info=True)
+    try:
+        ctx = getattr(svc, "_job_ctx", None)
+        has_job = isinstance(ctx, dict) and int(ctx.get("job_id") or 0) > 0
+        if ctx and not has_job:
+            svc._job_ctx = None
+    except Exception:
+        logger.debug("摘掉残留 _job_ctx 失败", exc_info=True)
+
+
 def notify_local_run_started(
     test_name: str,
     widgets: Optional[Dict[str, Any]] = None,
@@ -516,66 +609,57 @@ def notify_local_run_started(
     blockly_xml: str = "",
     conditions_by_test: Optional[list] = None,
 ) -> None:
-    """UI 线程调用：后台登记；handoff 占用时跳过。
+    """UI 线程调用：后台登记。云端正在交接本局时跳过。
 
     widgets / run_commands / blockly_* 应来自本机当前局实际 Dialog 与 strArrayTest，
     一并上报供 IOT 实验 Blockly 与步骤快照使用。
+
+    工况机新开的一局必须 ``local_run_start``。挂着没结的旧云任务先按
+    release / detach 结掉或摘掉；这两步之后 ``handoff_has_awaiting_job`` 仍为真时
+    不再跳过，否则网页上没有这一单。
     """
     if handoff_start_in_progress():
         logger.info("[iot_local_run] handoff 正在开测，跳过本地登记")
         return
-    # 中途追加后再点开始：命令已在同一 RunProject 队列里继续跑，
-    # 绝不能再 local_run_start，否则服务端会把还在跑的上一单结掉。
-    if desktop_run_in_progress():
-        jid = current_local_job_id() or _job_id_from_status_json()
+    with _lock:
+        if _state.get("registering"):
+            logger.info("[iot_local_run] 本局正在登记，跳过重复开单")
+            _ui_log("[IOT] 本局正在登记，不新开一单")
+            return
+    # 同一局已经登记过、执行线程仍在跑：不再开第二单。
+    # 服务端会把还在跑的上一单结掉。
+    # 新局刚开始时进度已经是「进行中」，内存里可能还留着上一单号，不能靠进度条判断。
+    # 点开始后、标志写成「运行」之前的重复点击，由开始按钮看 strTestFlag，以及下面的 registering。
+    bound = current_local_job_id()
+    if desktop_run_in_progress() and bound:
         logger.info(
             "[iot_local_run] 本机仍在执行中，跳过新开任务（保持 job #%s）",
-            jid or "?",
+            bound,
         )
-        _ui_log(
-            f"[IOT] 试验仍在执行中，追加项并入当前任务"
-            f"{f' #{jid}' if jid else ''}，不新开一单"
-        )
+        _ui_log(f"[IOT] 试验仍在执行中，追加项并入当前任务 #{bound}，不新开一单")
         return
-    # 本机空闲：先结案挂着的上一云任务，再决定是否还要沿用。
-    # 旧逻辑先判 _awaiting 再 release，跨项目本机开测会被残留云交接挡住，IOT 无记录。
+    # 先按原语义结案/摘掉上一云任务。status 已是进行中或标志已是运行时，
+    # release 与 detach 都会提前 return，_awaiting 还在。
     try:
         release_previous_cloud_job_for_new_round()
     except Exception:
         logger.debug("开测前结案上一云任务跳过", exc_info=True)
     try:
-        from utils.status_json_devices import project_status_is_live_local_run
-
-        sw_live = _scpi_mod()
-        live = project_status_is_live_local_run(
-            getattr(sw_live, "_run_progress_state", None) if sw_live else None,
-            _local_run_flag(),
-        )
+        detach_previous_job_for_fresh_start()
     except Exception:
-        live = False
-    if not live:
-        try:
-            detach_previous_job_for_fresh_start()
-        except Exception:
-            logger.debug("新开试验前摘掉上一单失败", exc_info=True)
-    # 云端仍在等本局结束：本局归属该云任务，勿再 local_run_start。
-    if handoff_has_awaiting_job():
-        jid = None
-        try:
-            sw = _scpi_mod()
-            aw = getattr(getattr(sw, "_iot_ui_handoff_svc", None), "_awaiting", None) or {}
-            jid = int(aw.get("job_id") or 0) or None
-        except Exception:
-            jid = current_local_job_id() or _job_id_from_status_json()
+        logger.debug("新开试验前摘掉上一单失败", exc_info=True)
+    if handoff_has_awaiting_job() and not handoff_start_in_progress():
         logger.info(
-            "[iot_local_run] handoff 等待结案中，跳过本地登记（沿用云任务 #%s）",
-            jid or "?",
+            "[iot_local_run] 结案/摘单后云端占用仍在，旧任务不是本局，清掉后再登记"
         )
-        _ui_log(
-            f"[IOT] 云端任务执行中"
-            f"{f' #{jid}' if jid else ''}，不另建本机任务"
-        )
+        _close_stale_cloud_hold_for_new_round()
+    if handoff_start_in_progress():
+        logger.info("[iot_local_run] handoff 正在开测，跳过本地登记")
         return
+    if handoff_has_awaiting_job():
+        # finish 没清掉标记也不能再吞掉本机新开的这一局。
+        logger.info("[iot_local_run] 旧云任务标记仍在，本机新开仍登记")
+        _ui_log("[IOT] 上一云任务未能完全结案，本机新开一局仍登记")
     name = _local_run_title(test_name)
     try:
         from utils.iot_run_upload import enrich_widgets_for_upload
@@ -586,8 +670,13 @@ def notify_local_run_started(
     cmds = list(run_commands) if isinstance(run_commands, list) else None
     code = (blockly_code or "").strip()
     xml = (blockly_xml or "").strip()
+    with _lock:
+        if _state.get("registering"):
+            logger.info("[iot_local_run] 本局正在登记，跳过重复开单")
+            return
+        _state["registering"] = True
     threading.Thread(
-        target=_do_start,
+        target=_run_start,
         args=(name, w, cmds, code, xml, conditions_by_test),
         daemon=True,
         name="iot-local-run-start",

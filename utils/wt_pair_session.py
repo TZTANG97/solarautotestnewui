@@ -5,6 +5,7 @@
 只接了一台时只读这一台，不另开一条空连接。"""
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Mapping, Optional, TypeVar
@@ -17,6 +18,7 @@ from utils.wt_pair_efficiency import (
     build_wired_table,
     integration_start_commands,
     integration_stop_commands,
+    meter_has_work,
     pair_connection_problems,
     write_meter_commands,
     write_paired_csv,
@@ -24,6 +26,61 @@ from utils.wt_pair_efficiency import (
 
 _last_csv = ""
 _last_error = ""
+_segment_lock = threading.Lock()
+_segment_marks: list = []
+
+
+def clear_power_segments() -> None:
+    """新开一局前清掉上一局的功率段，避免旧时间戳套到这次录波上。"""
+    with _segment_lock:
+        _segment_marks.clear()
+
+
+def note_power_segment_row(row) -> Optional[int]:
+    """驻留开始时记下这一功率段。不是转换效率的段标记则不动。"""
+    if not row or len(row) < 4:
+        return None
+    token = str(row[3] or "")
+    if not token.startswith("CONV_SEG|"):
+        return None
+    parts = token.split("|")
+    band = parts[1] if len(parts) > 1 else ""
+    pn = parts[2] if len(parts) > 2 else ""
+    dwell_s = 0.0
+    if len(row) > 9 and row[9] not in ("", None):
+        try:
+            dwell_s = float(row[9]) / 10.0
+        except (TypeError, ValueError):
+            dwell_s = 0.0
+    mark = {
+        "t0": time.time(),
+        "t1": None,
+        "dwell_s": dwell_s,
+        "band": band,
+        "pn": pn,
+        "label": ("%s %s%%" % (band, pn)).strip(),
+    }
+    with _segment_lock:
+        _segment_marks.append(mark)
+        return len(_segment_marks) - 1
+
+
+def close_power_segment(index) -> None:
+    """驻留结束时封口。暂停会把实际时长拉长，不能只用计划秒数。"""
+    if index is None:
+        return
+    try:
+        slot = int(index)
+    except (TypeError, ValueError):
+        return
+    with _segment_lock:
+        if 0 <= slot < len(_segment_marks) and _segment_marks[slot].get("t1") is None:
+            _segment_marks[slot]["t1"] = time.time()
+
+
+def power_segment_windows() -> list:
+    with _segment_lock:
+        return [dict(item) for item in _segment_marks]
 
 
 def last_csv() -> str:
@@ -245,8 +302,11 @@ def _run_wired_blocking(
         return False
     active = [
         meter for meter in pair.get("meters") or []
-        if list(meter.get("ac_elements") or []) or list(meter.get("dc_elements") or [])
+        if isinstance(meter, Mapping) and meter_has_work(meter)
     ]
+    if not active:
+        _last_error = "功率计没有勾选测量项"
+        return False
     jobs = []
     for meter in active:
         controller = by_slot.get(meter.get("slot"))
@@ -340,17 +400,26 @@ def _run_wired_blocking(
                 "items": job["items"],
                 "ac_elements": list(job["meter"].get("ac_elements") or []),
                 "dc_elements": list(job["meter"].get("dc_elements") or []),
+                "gather_start": float(getattr(job["collector"], "_gather_start", 0.0) or 0.0),
             })
-        header, table, eta = build_wired_table(recordings)
+        header, table, eta = build_wired_table(recordings, segments=power_segment_windows())
         csv_path = resolve_csv_path(config, file_index)
         if len(table) < 2 or not csv_path:
             _last_error = "功率计采点不足，未生成 CSV"
             return False
-        if eta is None:
-            _last_error = "没有同时采到交流有功和直流有功，未生成效率"
-            return False
         _last_csv = write_paired_csv(csv_path, header, table)
-        print("[wt_pair] rows=%d eta=%s csv=%s" % (len(table), eta, _last_csv))
+        if isinstance(eta, list):
+            parts = []
+            for label, value in eta:
+                if value is None:
+                    parts.append("%s 空" % label)
+                else:
+                    parts.append("%s %.6f" % (label, value))
+            print("[wt_pair] rows=%d 分段效率 %s csv=%s" % (len(table), "；".join(parts), _last_csv))
+        elif eta is None:
+            print("[wt_pair] rows=%d 效率列为空 csv=%s" % (len(table), _last_csv))
+        else:
+            print("[wt_pair] rows=%d eta=%s csv=%s" % (len(table), eta, _last_csv))
         return True
     finally:
         stops = []

@@ -22763,7 +22763,7 @@ def thaiconversioneffSend():
             )
             from utils.wt_pair_efficiency import apply_user_save_target, saved_csv_label
 
-            apply_user_save_target(strArrayTest, uiThaiConversionEff)
+            apply_user_save_target(strArrayTest, uiThaiConversionEff, keep_file_names=True)
             wt_rounds = int(plan.get("wt_rounds") or len(file_names) or 0)
             total_save_file = total_save_file + wt_rounds
             ui.textEdit_ReturnMessage.append(
@@ -25214,11 +25214,14 @@ def RunProjectPush():
             box.exec_()
             return
 
-        # 已在跑：中途追加的命令会由 RunProject while 接着执行，不要再点开始新开 IOT 单
+        # 已在跑：中途追加的命令会由 RunProject while 接着执行，不要再点开始新开 IOT 单。
+        # 点下开始后、执行线程把标志写成「运行」之前，strTestFlag 已经是 1。这个窗口里再点一次也会新开一单。
         _run_flag = str(globals().get("strTestStatusFlag") or "").strip()
-        if _run_flag in ("运行", "暂停"):
+        _starting = str(globals().get("strTestFlag") or "").strip() == "1"
+        if _starting or _run_flag in ("运行", "暂停"):
+            _shown = _run_flag or "启动"
             msg = (
-                f"试验已在「{_run_flag}」中。中途追加的项目会按同一命令队列继续执行，"
+                f"试验已在「{_shown}」中。中途追加的项目会按同一命令队列继续执行，"
                 "无需再次「开始试验」；再次开始会误把当前 IOT 任务结案并新开一单。"
             )
             ui.textEdit_ReturnMessage.append("[开始试验] " + msg)
@@ -25238,25 +25241,21 @@ def RunProjectPush():
             from utils.iot_local_run import (
                 handoff_has_awaiting_job,
                 handoff_start_in_progress,
-                release_previous_cloud_job_for_new_round,
             )
 
             if not handoff_start_in_progress():
                 try:
-                    release_previous_cloud_job_for_new_round()
+                    from utils.iot_local_run import clear_stale_cloud_hold_for_idle_start
+
+                    clear_stale_cloud_hold_for_idle_start()
                 except Exception as _rel_exc:
                     print(f"[RunProject] 结案上一云任务跳过: {_rel_exc}", flush=True)
             if handoff_has_awaiting_job() and not handoff_start_in_progress():
-                msg = "云端任务占用本台架，请先结束/中止云端任务后再本机开测"
+                msg = (
+                    "上一云任务标记还在。本机这一局继续开测，并另行登记到 IOT。"
+                )
                 ui.textEdit_ReturnMessage.append("[开始试验] " + msg)
                 logger.info(msg)
-                box = QMessageBox(None)
-                box.setIcon(QMessageBox.Warning)
-                box.setWindowTitle("台架占用")
-                box.setText(msg)
-                box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
-                box.exec_()
-                return
         except Exception as _iot_mutex_exc:
             print(f"[RunProject] IOT 互斥检查跳过: {_iot_mutex_exc}", flush=True)
 
@@ -26748,6 +26747,23 @@ def RunProject():
         strTestFlag = "0"
         # 进入执行态（可被暂停/结束按钮改变）
         strTestStatusFlag = "运行"
+        try:
+            from utils.wt_pair_session import clear_power_segments
+
+            clear_power_segments()
+        except Exception:
+            pass
+
+        def _finish_conv_seg(slot):
+            if slot is None:
+                return
+            try:
+                from utils.wt_pair_session import close_power_segment
+
+                close_power_segment(slot)
+            except Exception:
+                pass
+
         _volt_dwell_mark = None
         try:
             from utils.ac_voltage_guard import clear_projects_in_rows
@@ -27166,6 +27182,14 @@ def RunProject():
                                 prev_index = now_save_file
                                 if not (now_save_file == 0 and save_file_name == ''):
                                     now_save_file = now_save_file + 1
+                                if (
+                                    len(strArrayTest[i]) > 3
+                                    and str(strArrayTest[i][3] or "").startswith("CONV_SEG|")
+                                    and isinstance(config_dict, dict)
+                                ):
+                                    from utils.conversion_efficiency import apply_segment_stop
+
+                                    apply_segment_stop(config_dict, col6_raw)
                                 test_status = '1'
                                 WT_auto_messure_status = '1'
                                 _append_debug_log(
@@ -27178,6 +27202,13 @@ def RunProject():
 
                 if strArrayTest[i][1] == "wait":
                     # AC + wait：不发设备命令，仅作为流程编排等待
+                    _conv_seg = None
+                    try:
+                        from utils.wt_pair_session import note_power_segment_row
+
+                        _conv_seg = note_power_segment_row(strArrayTest[i])
+                    except Exception:
+                        _conv_seg = None
                     if (
                         i + 1 < len(strArrayTest)
                         and strArrayTest[i + 1][0] == "AC"
@@ -27185,6 +27216,7 @@ def RunProject():
                     ):
                         _volt_dwell_mark = time.time()
                     if strTestStatusFlag == "结束":
+                        _finish_conv_seg(_conv_seg)
                         break
                     strtimenow = now_to_datenow()
                     wait_reason = str(strArrayTest[i][2] or "").strip()
@@ -27212,6 +27244,7 @@ def RunProject():
                             force_full_dwell=_wait_force_full,
                         )
                     if strTestStatusFlag == "结束":
+                        _finish_conv_seg(_conv_seg)
                         break
                     if strArrayTest[i][8] != '':
                         _wait_command_dwell_01s(
@@ -27220,6 +27253,7 @@ def RunProject():
                             log_tag=f"wait,{reason_u or 'col8'}",
                             force_full_dwell=_wait_force_full,
                         )
+                    _finish_conv_seg(_conv_seg)
                     # OVUF/LVRT/IDN_NOP/RECORD_LEAD：纯驻留，禁止误切 WT 工程。
                     # PROJECT_GAP：只结束上一项（pop + 清空门闩）。下一项 Upper_WT_Config
                     # 会像单独开测一样重新 wt_is_check，不要在这里抢先配 Soft Panel。

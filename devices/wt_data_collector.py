@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import csv
 import os
-import re
 import threading
 import time
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -39,6 +38,22 @@ DEFAULT_WT_ITEMS = (
     "LAMBDA,SIGMA",
     "FU,1",
 )
+
+# 正在录波的采集器，按功率计控制器区分。实时页只读这里的最新行。
+_gathering_by_ctrl: Dict[int, "WtScpiCollector"] = {}
+
+
+def gathering_collector(ctrl):
+    """采集器正在这台功率计上录波时返回它，否则返回 None。"""
+    if ctrl is None:
+        return None
+    found = _gathering_by_ctrl.get(id(ctrl))
+    if found is None:
+        return None
+    if not found.is_gather.is_set() or getattr(found, "_ctrl", None) is not ctrl:
+        _gathering_by_ctrl.pop(id(ctrl), None)
+        return None
+    return found
 
 
 class WtScpiCollector:
@@ -157,12 +172,15 @@ class WtScpiCollector:
             self._rows = []
         self._gather_start = time.time()
         self.is_gather.set()
+        _gathering_by_ctrl[id(self._ctrl)] = self
         self._info("WT SCPI gathering started")
         return True
 
     def stop_gathering(self) -> bool:
         was = self.is_gather.is_set()
         self.is_gather.clear()
+        if _gathering_by_ctrl.get(id(self._ctrl)) is self:
+            _gathering_by_ctrl.pop(id(self._ctrl), None)
         if was:
             self._info(f"WT SCPI gathering stopped, rows={self.total_rows()}")
         return was
@@ -301,7 +319,9 @@ class WtScpiCollector:
         path = csv_path or self._save_path
         if not path:
             return None
-        rows = self.get_rows()
+        from utils.wt_pair_efficiency import drop_leading_blank_samples
+
+        rows = drop_leading_blank_samples(self.get_rows())
         if not rows:
             return None
         folder = os.path.dirname(path)
@@ -430,7 +450,7 @@ class WtScpiCollector:
             check = self._query(f":NUMERIC:NORMAL:ITEM{index}?")
             if check is None:
                 continue
-            # Reply often echoes "URMS,1" or ":NUMERIC:NORMAL:ITEM1 URMS,1"
+            # WH 回成 WP、长名回成短名都算接受。列名仍用下发的 token，不改成回读串。
             if item_echo_matches(token, check):
                 accepted.append(token)
             else:
@@ -476,21 +496,11 @@ class WtScpiCollector:
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
     def _parse_values(self, raw: str) -> Optional[List[float]]:
-        text = raw
-        if text.upper().startswith(":NUMERIC"):
-            match = re.search(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", text)
-            if match is None:
-                return None
-            text = text[match.start():]
-        parts = [p.strip() for p in text.replace(";", ",").split(",") if p.strip()]
-        if not parts:
+        from utils.live_measure_read import parse_numeric_list
+
+        out = parse_numeric_list(raw)
+        if not out:
             return None
-        out: List[float] = []
-        for part in parts:
-            try:
-                out.append(float(part))
-            except ValueError:
-                out.append(float("nan"))
         need = len(self._items)
         if need and len(out) > need:
             out = out[:need]

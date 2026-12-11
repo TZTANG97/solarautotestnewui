@@ -310,6 +310,16 @@ def test_item_echo_rejects_lookalike_tokens():
     assert not item_echo_matches("URMS,SIGMA", "URMS,SIGMAA")
     assert not item_echo_matches("URMS,1", "URMS,SIGM")
     assert not item_echo_matches("U,1", "URMS,SIGM")
+    # 菜单 WP 下发命令是 WH。仪器回 WP 仍算接受；P 不能被 WP 认走。
+    assert item_echo_matches("WH,1", ":NUMERIC:NORMAL:ITEM5 WP,1")
+    assert item_echo_matches("WH,1", "WP,1")
+    assert item_echo_matches("P,1", "P,1")
+    assert item_echo_matches("S,1", ":NUMERIC:NORMAL:ITEM4 S,1")
+    assert item_echo_matches("WHP,1", "WP+,1")
+    assert item_echo_matches("WHM,1", "WP-,1")
+    assert not item_echo_matches("P,1", "WP,1")
+    assert not item_echo_matches("WH,1", "P,1")
+    assert not item_echo_matches("WH,1", "NONE")
 
 
 def test_wt1806e_uses_manual_commands_for_sync_delta_and_crest():
@@ -430,4 +440,124 @@ def test_sigma_short_echo_kept_for_1800_3000_and_5000():
     ]
     assert collector._setup_numeric_items(wanted) == wanted
     assert collector.warnings() == []
+
+
+def test_wt1806e_checked_power_items_keep_p_s_and_wh():
+    """功率计页勾了 Element1、Urms、Irms、P、S、WP 时，命令按现有分组展开。"""
+    cfg = {
+        "Style": "Thai_WT1806E_Config",
+        "radio_S2_WT1806E": "1",
+        "checkBox_SetElement1": "1",
+        "checkBox_SetUrms": "1",
+        "checkBox_SetIrms": "1",
+        "checkBox_SetP": "1",
+        "checkBox_SetS": "1",
+        "checkBox_SetWP": "1",
+    }
+    items = items_from_wt_config(cfg, fallback=[])
+    assert items == ["URMS,1", "IRMS,1", "P,1", "S,1", "WH,1"]
+    assert macro_column_name("WH,1", cfg["Style"]) == "WP-1"
+    assert macro_column_name("P,1", cfg["Style"]) == "P-1"
+    assert macro_column_name("S,1", cfg["Style"]) == "S-1"
+
+
+def test_wh_echoed_as_wp_is_kept_by_collector():
+    """ITEM? 回 WP,1 时，下发的 WH,1 仍留下。P、S 回读对得上也不能被删。"""
+    from devices.wt_data_collector import WtScpiCollector
+
+    class _Handle:
+        def __init__(self):
+            self.items = {}
+
+        def write(self, command):
+            text = str(command).strip()
+            if text.upper().startswith(":NUMERIC:NORMAL:ITEM"):
+                head, _, token = text.partition(" ")
+                index = int("".join(ch for ch in head if ch.isdigit()))
+                self.items[index] = token.strip()
+
+        def query(self, command):
+            text = str(command).strip().upper()
+            if not text.startswith(":NUMERIC:NORMAL:ITEM"):
+                return "0"
+            index = int("".join(ch for ch in text if ch.isdigit()))
+            token = self.items.get(index, "NONE")
+            parts = token.split(",")
+            if parts and parts[0].upper() == "WH":
+                parts[0] = "WP"
+            return f":NUMERIC:NORMAL:ITEM{index} {','.join(parts)}"
+
+    class _Ctrl:
+        connected = True
+        handle = _Handle()
+
+    collector = WtScpiCollector(_Ctrl())
+    wanted = ["URMS,1", "IRMS,1", "P,1", "S,1", "WH,1"]
+    assert collector._setup_numeric_items(wanted) == wanted
+    assert collector.warnings() == []
+
+
+def test_rejected_item_still_warns_and_drops():
+    from devices.wt_data_collector import WtScpiCollector
+
+    class _Handle:
+        def write(self, command):
+            return None
+
+        def query(self, command):
+            text = str(command).strip().upper()
+            if not text.startswith(":NUMERIC:NORMAL:ITEM"):
+                return "0"
+            return ":NUMERIC:NORMAL:ITEM1 NONE"
+
+    class _Ctrl:
+        connected = True
+        handle = _Handle()
+
+    collector = WtScpiCollector(_Ctrl())
+    assert collector._setup_numeric_items(["NOPE,1"]) == []
+    assert collector.warnings()
+    assert "未接受" in collector.warnings()[0]
+
+
+def test_same_name_checkbox_any_checked_counts():
+    """同一页两个同名勾选，后面没勾的不能把勾了的盖掉。另一页的框不算。"""
+    from PyQt5 import QtWidgets
+
+    from utils.wt_pair_efficiency import _config_from_page
+
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        app = QtWidgets.QApplication([])
+
+    page = QtWidgets.QWidget()
+    checked_p = QtWidgets.QCheckBox(page)
+    checked_p.setObjectName("checkBox_SetP")
+    checked_p.setChecked(True)
+    later_p = QtWidgets.QCheckBox(page)
+    later_p.setObjectName("checkBox_SetP")
+    later_p.setChecked(False)
+
+    early_s = QtWidgets.QCheckBox(page)
+    early_s.setObjectName("checkBox_SetS")
+    early_s.setChecked(False)
+    later_s = QtWidgets.QCheckBox(page)
+    later_s.setObjectName("checkBox_SetS")
+    later_s.setChecked(True)
+
+    for _box in range(2):
+        box = QtWidgets.QCheckBox(page)
+        box.setObjectName("checkBox_SetWP")
+        box.setChecked(False)
+
+    other = QtWidgets.QWidget()
+    foreign = QtWidgets.QCheckBox(other)
+    foreign.setObjectName("checkBox_SetWP")
+    foreign.setChecked(True)
+
+    cfg = _config_from_page(page, "WT1806E")
+    assert cfg["checkBox_SetP"] == "1"
+    assert cfg["checkBox_SetS"] == "1"
+    assert cfg["checkBox_SetWP"] == "0"
+    assert cfg["radio_S2_WT1806E"] == "1"
 

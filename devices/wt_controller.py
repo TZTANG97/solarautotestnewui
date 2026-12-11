@@ -40,6 +40,16 @@ def _is_rsrc_nfound(exc) -> bool:
     return "RSRC_NFOUND" in text.upper() or "-1073807343" in text
 
 
+def _is_plain_vxi11(resource: str) -> bool:
+    """TCPIP0::192.168.40.28::INSTR，不含 inst0，也不带端口。"""
+    parts = [part.strip() for part in str(resource or "").split("::") if part.strip()]
+    return (
+        len(parts) == 3
+        and parts[0].upper().startswith("TCPIP")
+        and parts[2].upper() == "INSTR"
+    )
+
+
 def choose_wt_connect_error(last_error, socket_timeout_error=None, opened_idn_error=None):
     """后面的 INSTR 资源找不到时，保留已经打开的网口上的 *IDN? 结果。"""
     if socket_timeout_error is not None and (
@@ -127,6 +137,45 @@ class WT3000Controller:
                 seen.add(item)
                 ordered.append(item)
         return ordered
+
+    def _explicit_command_port(self, tcp_addr) -> str:
+        """地址里写明的命令口。裸 IP 返回空。"""
+        text = str(tcp_addr or "").strip()
+        upper = text.upper()
+        if upper.startswith(("GPIB", "ASRL", "USB")):
+            return ""
+        if upper.startswith("TCPIP"):
+            parts = [part.strip() for part in text.split("::") if part.strip()]
+            if len(parts) >= 3 and parts[2].isdigit():
+                return parts[2]
+            return ""
+        if ":" in text:
+            _host, port = text.rsplit(":", 1)
+            port = port.strip()
+            if port.isdigit():
+                return port
+        return ""
+
+    def _attempt_order(self, tcp_addr):
+        """先试哪条资源。
+
+        裸 IP 先试 TCPIP0::IP::INSTR。这台工控机上 WT1806 / WT5000 只认这一条，
+        5025、5024 和 10001 都会先失败。地址写明 5025、5024 或 10001 时仍先试那个口。
+        """
+        candidates = self._candidate_resources(tcp_addr)
+        sockets = [
+            item for item in candidates if str(item).upper().endswith("::SOCKET")
+        ]
+        instrs = [
+            item
+            for item in candidates
+            if "::INSTR" in str(item).upper() and not str(item).upper().endswith("::SOCKET")
+        ]
+        if self._explicit_command_port(tcp_addr) in {"5025", "5024", "10001"}:
+            return sockets + instrs
+        plain = [item for item in instrs if _is_plain_vxi11(item)]
+        rest = [item for item in instrs if item not in plain]
+        return plain + sockets + rest
 
     def _try_open(self, rm, resource_string):
         handle = rm.open_resource(resource_string)
@@ -297,15 +346,9 @@ class WT3000Controller:
         # 10001 一旦接通就只剩这一个名额。登录没完成时再开 5025 / VXI-11，
         # 仪器屏幕会弹出「忙碌」。拒绝连接（口上没人听）才可以试下一个口。
         session_held = False
-        candidates = self._candidate_resources(tcp_addr)
-        socket_resources = [
-            item for item in candidates if str(item).upper().endswith("::SOCKET")
-        ]
-        instr_resources = [
-            item for item in candidates if "::INSTR" in str(item).upper()
-        ]
+        attempt_order = self._attempt_order(tcp_addr)
 
-        for resource_string in socket_resources:
+        for resource_string in attempt_order:
             if self._is_legacy_socket(resource_string):
                 try:
                     legacy = self._try_legacy_ethernet(resource_string, legacy_tried)
@@ -364,32 +407,6 @@ class WT3000Controller:
                 break
             handle = None
 
-        if handle is None and not session_held:
-            for resource_string in instr_resources:
-                try:
-                    found, idn_error = self._open_socket_identified(resource_string)
-                except Exception as exc:
-                    last_error = exc
-                    self.logger.info(f"WT3000 connect error {exc}")
-                    print(f"WT3000 connect error {exc}")
-                    if _is_timeout_error(exc):
-                        socket_timeout_error = exc
-                        session_held = True
-                        break
-                    continue
-                got, used, err, held = self._accept_found(
-                    found, idn_error, resource_string
-                )
-                if got is not None:
-                    handle = got
-                    used_resource = used
-                    break
-                if err is not None:
-                    opened_idn_error = str(err)
-                    last_error = err
-                if held:
-                    session_held = True
-                    break
         if handle is None:
             try:
                 raise choose_wt_connect_error(

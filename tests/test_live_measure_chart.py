@@ -39,6 +39,17 @@ def test_group_series_by_quantity():
     assert "F@POWER/0" in groups["频率"]
 
 
+def test_two_meter_names_stay_on_the_same_axis():
+    names = ["URMS,1|功率计1", "URMS,1|功率计2", "P,4|功率计2"]
+    groups = dict(group_series(names))
+    assert names[0] in groups["电压 U"]
+    assert names[1] in groups["电压 U"]
+    assert names[2] in groups["功率 P/S/Q"]
+    assert short_label(names[0]) == "URMS1 · 功率计1"
+    assert short_label(names[1]) == "URMS1 · 功率计2"
+    assert short_label("U,1,TOTAL") == "U1"
+
+
 def test_short_label_and_y_range():
     assert short_label("U,1,TOTAL") == "U1"
     assert short_label("U,SIGMA,TOTAL") == "UΣ"

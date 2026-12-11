@@ -40,9 +40,20 @@ def series_color(index: int) -> str:
     return _COLORS[index % len(_COLORS)]
 
 
+def _meter_body(name: str) -> Tuple[str, str]:
+    """URMS,1|功率计2 → (URMS,1, 功率计2)。没有功率计标记时标记为空。"""
+    text = str(name or "").strip()
+    if "|" in text:
+        body, tag = text.rsplit("|", 1)
+        tag = tag.strip()
+        if tag.startswith("功率计"):
+            return body.strip(), tag
+    return text, ""
+
+
 def item_root(name: str) -> str:
     """取通道根名：U,1,TOTAL → U；AI 1/U1 → U1；P_t@POWER/0 → P_T。"""
-    text = str(name or "").strip()
+    text, _tag = _meter_body(name)
     if not text:
         return ""
     # 德威创/CEI：量名在 @ 前；AI 通道：取最后一节
@@ -56,7 +67,14 @@ def item_root(name: str) -> str:
 
 def short_label(name: str) -> str:
     """图例短名：U,1,TOTAL → U1；U,SIGMA,TOTAL → UΣ；P_t@POWER/0 → P_t。"""
-    text = str(name or "").strip()
+    text, tag = _meter_body(name)
+    label = _short_label_body(text)
+    if tag:
+        return f"{label} · {tag}"
+    return label
+
+
+def _short_label_body(text: str) -> str:
     if "@" in text:
         return text.split("@", 1)[0].strip()
     parts = [part.strip() for part in text.split(",") if part.strip()]

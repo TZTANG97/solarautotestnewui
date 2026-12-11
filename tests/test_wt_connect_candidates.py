@@ -12,6 +12,53 @@ def test_wt_candidates_for_ip_port():
     assert "TCPIP0::192.168.40.19::inst0::INSTR" in cands
 
 
+def test_bare_ip_tries_vxi11_first():
+    ctrl = WT3000Controller(lambda *a, **k: None, lambda *a, **k: None, rm=None)
+    order = ctrl._attempt_order("192.168.40.28")
+    assert order[0] == "TCPIP0::192.168.40.28::INSTR"
+    assert order.index("TCPIP0::192.168.40.28::INSTR") < order.index(
+        "TCPIP0::192.168.40.28::5025::SOCKET"
+    )
+    explicit = ctrl._attempt_order("192.168.40.19:5025")
+    assert explicit[0] == "TCPIP0::192.168.40.19::5025::SOCKET"
+    legacy = ctrl._attempt_order("192.168.40.19:10001")
+    assert legacy[0] == "TCPIP0::192.168.40.19::10001::SOCKET"
+
+
+def test_bare_ip_stops_when_vxi11_answers(monkeypatch):
+    opened = []
+
+    class Handle:
+        def query(self, cmd):
+            return "YOKOGAWA,WT1806-06,91P826663,F2.52"
+
+        def write(self, cmd):
+            return None
+
+        def close(self):
+            return None
+
+    class RM:
+        def open_resource(self, name):
+            opened.append(name)
+            if name != "TCPIP0::192.168.40.28::INSTR":
+                raise RuntimeError(f"should not open {name}")
+            return Handle()
+
+    ctrl = WT3000Controller(_Log(), lambda *a, **k: None, rm=RM())
+    import pyvisa
+
+    monkeypatch.setattr(
+        pyvisa,
+        "ResourceManager",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no @py")),
+    )
+    _handle, ok = ctrl.connect("192.168.40.28")
+    assert ok == "1"
+    assert opened == ["TCPIP0::192.168.40.28::INSTR"]
+    assert ctrl.resource == "TCPIP0::192.168.40.28::INSTR"
+
+
 def test_wt_candidates_for_bare_ip():
     ctrl = WT3000Controller(lambda *a, **k: None, lambda *a, **k: None, rm=None)
     cands = ctrl._candidate_resources("192.168.40.19")

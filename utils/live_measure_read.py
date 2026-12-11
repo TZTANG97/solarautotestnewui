@@ -17,7 +17,6 @@ def parse_numeric_list(raw: str) -> List[float]:
         parts = text.split(None, 1)
         text = parts[1] if len(parts) > 1 else ""
     out: List[float] = []
-    skipped_time = False
     for piece in text.split(","):
         token = piece.strip().strip('"').strip("'")
         if not token:
@@ -25,8 +24,8 @@ def parse_numeric_list(raw: str) -> List[float]:
         try:
             out.append(float(token))
         except ValueError:
-            if not skipped_time and not out:
-                skipped_time = True
+            # 日期和时间可能分成两段，开头的非数字都丢掉，避免占掉后面的测量列。
+            if not out:
                 continue
             out.append(float("nan"))
     return out
@@ -81,6 +80,8 @@ def split_item_names(raw: str) -> List[str]:
 
 _wt_prepared: Dict[int, Tuple[str, ...]] = {}
 _last_wt_model = "3000"
+_model_by_ctrl: Dict[int, str] = {}
+_extra_collectors: Dict[int, object] = {}
 
 _WT_STYLE = {
     "3000": "Thai_WT3000E_Config",
@@ -96,23 +97,41 @@ def wt_style_for_model(model: str) -> str:
 
 def detect_connected_wt_model() -> str:
     """3000 / 1800 / 1806 / 5000。录波中不再问 *IDN?，沿用上次识别。"""
-    global _last_wt_model
-    from utils.wt_scale_probe import detect_model_from_idn
-    from utils.wt_scpi_session import ensure_collector
+    ctrl = _controller_attr("wt3000_controller")
+    if ctrl is not None:
+        return model_for_controller(ctrl)
+    return _last_wt_model
 
-    collector = ensure_collector()
+
+def model_for_controller(ctrl) -> str:
+    """认出这一台功率计的型号。正在录波时不发 *IDN?。"""
+    global _last_wt_model
+    from devices.wt_data_collector import gathering_collector
+
+    active = gathering_collector(ctrl)
+    if active is not None:
+        inferred = _model_from_open_items(active.latest_item_map())
+        if inferred == "3000" or (inferred and _last_wt_model == "3000"):
+            _last_wt_model = inferred
+            _model_by_ctrl[id(ctrl)] = inferred
+        return _model_by_ctrl.get(id(ctrl), _last_wt_model)
+    cached = _model_by_ctrl.get(id(ctrl))
+    if cached in _WT_STYLE:
+        return cached
+    collector = _idle_collector(ctrl, None)
     if collector is None:
         return _last_wt_model
     if collector.is_gather.is_set():
-        inferred = _model_from_open_items(collector.latest_item_map())
-        if inferred == "3000" or (inferred and _last_wt_model == "3000"):
-            _last_wt_model = inferred
-        return _last_wt_model
+        return _model_by_ctrl.get(id(ctrl), _last_wt_model)
+    from utils.wt_scale_probe import detect_model_from_idn
+
     raw = collector._query("*IDN?")
     model = detect_model_from_idn(str(raw or ""))
     if model in _WT_STYLE:
         _last_wt_model = model
-    return _last_wt_model
+        _model_by_ctrl[id(ctrl)] = model
+        return model
+    return _model_by_ctrl.get(id(ctrl), _last_wt_model)
 
 
 def _model_from_open_items(measures: Mapping[str, float]) -> str:
@@ -134,13 +153,123 @@ def items_for_wt_checks(config: Mapping, model: str) -> List[str]:
     return items_from_wt_config(payload)
 
 
+def tag_meter_sample(sample: Mapping[str, float], label: str) -> Dict[str, float]:
+    """同一路 URMS,1 在两台功率计上各留一份，键名带上功率计。"""
+    tag = str(label or "").strip() or "功率计"
+    out: Dict[str, float] = {}
+    for key, value in sample.items():
+        name = str(key).strip()
+        if not name:
+            continue
+        out[f"{name}|{tag}"] = float(value)
+    return out
+
+
+def connected_wt_meters() -> List[Tuple[str, object]]:
+    """已连接的功率计。试验正在这台上录波时，即使连接标志闪一下也算上。"""
+    from devices.wt_data_collector import gathering_collector
+
+    found: List[Tuple[str, object]] = []
+    for label, attr in (("功率计1", "wt3000_controller"), ("功率计2", "wt2_controller")):
+        ctrl = _controller_attr(attr)
+        if ctrl is None:
+            continue
+        if getattr(ctrl, "connected", False) or gathering_collector(ctrl) is not None:
+            found.append((label, ctrl))
+    return found
+
+
+def _controller_attr(attr: str):
+    import sys
+
+    for name in ("SCPITestWave", "__main__"):
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
+        ctrl = getattr(mod, attr, None)
+        if ctrl is not None:
+            return ctrl
+    try:
+        from app.context import get_app_context
+
+        return getattr(get_app_context(), attr, None)
+    except Exception:
+        return None
+
+
 def read_wt_checks(config: Mapping) -> Tuple[Dict[str, float], str]:
-    model = detect_connected_wt_model()
+    """功率计 1、功率计 2 各读一帧。试验录波时不再改 NUMERIC 测量项。"""
+    meters = connected_wt_meters()
+    if not meters:
+        return {}, "WT 未连接"
+    merged: Dict[str, float] = {}
+    notes: List[str] = []
+    for label, ctrl in meters:
+        sample, note = _read_one_meter(ctrl, config, label)
+        merged.update(tag_meter_sample(sample, label))
+        if note:
+            notes.append(note)
+    return merged, " · ".join(notes) or "WT 实时"
+
+
+def _read_one_meter(ctrl, config: Mapping, label: str) -> Tuple[Dict[str, float], str]:
+    from devices.wt_data_collector import gathering_collector
+
+    active = gathering_collector(ctrl)
+    if active is not None:
+        row = active.latest_item_map()
+        if not row:
+            return {}, f"{label} 试验录波中，还没有数"
+        return row, f"{label} 试验录波"
+    model = model_for_controller(ctrl)
     items = items_for_wt_checks(config, model)
     if not items:
+        return {}, f"{label} 先勾选测量项"
+    collector = _idle_collector(ctrl, None)
+    if collector is None:
+        return {}, f"{label} 未连接"
+    row, note = _sample_idle_wt(collector, items)
+    if not row:
+        return {}, f"{label} {note}" if note else f"{label} 没有读到数"
+    return row, f"{label} WT{model}" + (f" {note}" if note and note != "WT 实时" else "")
+
+
+def _idle_collector(ctrl, logger):
+    from utils.wt_scpi_session import ensure_collector
+
+    shared = ensure_collector(logger)
+    if shared is not None and getattr(shared, "_ctrl", None) is ctrl:
+        return shared
+    slot = _extra_collectors.get(id(ctrl))
+    if slot is None or getattr(slot, "_ctrl", None) is not ctrl:
+        from devices.wt_data_collector import WtScpiCollector
+
+        slot = WtScpiCollector(ctrl, logger)
+        slot.start()
+        _extra_collectors[id(ctrl)] = slot
+    return slot
+
+
+def _sample_idle_wt(collector, items: Sequence[str]) -> Tuple[Dict[str, float], str]:
+    """空闲功率计按本页勾选读一帧。已经在录波的采集器不要走这里。"""
+    wanted = [str(item).strip() for item in items if str(item).strip()]
+    if not wanted:
         return {}, "先勾选测量项"
-    sample, message = read_snapshot("wt", items)
-    return sample, f"WT{model} · {message}"
+    key = tuple(wanted)
+    note = ""
+    if _wt_prepared.get(id(collector)) != key:
+        ok, _accepted, warnings = collector.prepare(
+            items=wanted, rate_text="500ms", save_path=""
+        )
+        if not ok:
+            _wt_prepared.pop(id(collector), None)
+            return {}, collector.last_error() or "WT 测量项配置失败"
+        _wt_prepared[id(collector)] = key
+        if warnings:
+            note = "；".join(str(item) for item in warnings[:2])
+    if not collector.sample_once():
+        return {}, collector.last_error() or note or "WT 没有读到数"
+    return collector.latest_item_map(), note or "WT 实时"
 
 
 def read_snapshot(kind: str, items: Sequence[str]) -> Tuple[Dict[str, float], str]:

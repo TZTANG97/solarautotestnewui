@@ -700,16 +700,35 @@ def _known_function_names() -> Set[str]:
 _KNOWN_FUNCTION_NAMES = _known_function_names()
 
 
+# 菜单名和命令名不是同一串。下发 WH/WHP/WHM，ITEM? 常回 WP/WP+/WP-。
+# 只认整组相等，避免 P 被 WP 认走。
+_FUNCTION_ECHO_GROUPS: Tuple[frozenset, ...] = (
+    frozenset({"WH", "WP"}),
+    frozenset({"WHP", "WP+", "WPPLUS"}),
+    frozenset({"WHM", "WP-", "WPMINUS"}),
+)
+
+
+def _same_function_alias(sent: str, echoed: str) -> bool:
+    if sent == echoed:
+        return True
+    for group in _FUNCTION_ECHO_GROUPS:
+        if sent in group and echoed in group:
+            return True
+    return False
+
+
 def _function_echo_ok(sent: str, echoed: str) -> bool:
     """长名下发、短名回读也算接受。LAMBda→LAMB，UPPeak→UPP，SPEed→SPE，TORQue→TORQ。
 
+    菜单上的 WP 命令名是 WH，仪器回读 WP 也算接受。
     短名至少 3 个字符，并且不能是另一条完整功能名，避免 U 认成 URMS、PHI 认成 PHI_U1U2。
     """
     sent_u = str(sent or "").upper()
     echo_u = str(echoed or "").upper()
     if not sent_u or not echo_u:
         return False
-    if sent_u == echo_u:
+    if _same_function_alias(sent_u, echo_u):
         return True
     if len(echo_u) < 3 or not sent_u.startswith(echo_u):
         return False

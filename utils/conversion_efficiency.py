@@ -2,7 +2,9 @@
 """转换效率：交流源输出后，按电压点 × 功率百分比发电源曲线并录功率计。
 
 指导书里的 5/10/20/25/30/50/75/100% 与静态 MPPT 的功率段相同，
-但记录的是功率计效率，不是 MPPT 跟踪效率。文件名用 ConvEff。
+但记录的是功率计效率，不是 MPPT 跟踪效率。
+每个功率段单独一个文件，不把整次试验合成一份。
+效率按这一段的积分计算：有 WP 用仪器积分增量，否则用功率乘采样间隔。
 """
 from __future__ import annotations
 
@@ -66,40 +68,130 @@ def _measure_after_first_curve(commands: List[Any]) -> List[Any]:
     return commands
 
 
+def _prefix_file_name(name: str, prefix: str) -> str:
+    """页面上的名字是前缀。ConvEff_Vmin_P5 配前缀 MyEff，得到 MyEff_Vmin_P5。"""
+    stem = str(prefix or "").strip() or "ConvEff"
+    body = str(name or "").strip()
+    if body.startswith("ConvEff_"):
+        body = body[len("ConvEff_"):]
+    elif body in ("", "ConvEff"):
+        body = ""
+    if not body or body == stem:
+        return stem
+    return "%s_%s" % (stem, body)
+
+
+def _settle_waits_do_not_start_a_file(commands: List[Any]) -> List[Any]:
+    """功率段之间的等待留在 col9。只有带 CONV_SEG 的驻留占 col6，才会新开一个文件。"""
+    for row in commands:
+        if not row or len(row) < 7:
+            continue
+        if row[0] != "AC" or row[1] != "query":
+            continue
+        if str(row[2] or "").strip().upper() != "*IDN?":
+            continue
+        if str(row[3] or "").startswith("CONV_SEG|"):
+            continue
+        try:
+            span = int(float(row[6]))
+        except (TypeError, ValueError):
+            continue
+        while len(row) < 10:
+            row.append("")
+        if row[9] in ("", None):
+            row[9] = span
+        row[6] = ""
+    return commands
+
+
+def _max_segment_01s(commands: List[Any]) -> int:
+    longest = 0
+    for row in commands:
+        if not row or not str(row[3] if len(row) > 3 else "").startswith("CONV_SEG|"):
+            continue
+        try:
+            longest = max(longest, int(float(row[6] or 0)))
+        except (TypeError, ValueError):
+            continue
+    return longest
+
+
 def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
-    """功率从 5% 走到 100%。功率计配置带上两台有功，供开测时左右拼表。"""
+    """功率从 5% 走到 100%。每个功率段单独录一个文件，两台仍写进这一个文件。"""
+    from utils.wt_recording_mode import MODE_SPLIT
+
     if "pn_order" not in kwargs:
         kwargs["pn_order"] = SOP_POWER_ORDER
     # 静态 MPPT 启机用额定 100%。转换效率要从 5% 轻载走起，不能先打满。
     kwargs["boot_at_first_point"] = True
+    kwargs["segment_tag"] = True
+    # 不看功率计页上的连续录。转换效率按功率段分文件。
+    kwargs["record_mode"] = MODE_SPLIT
     from utils.wt_pair_efficiency import merge_pair_into_config
 
     config = merge_pair_into_config(kwargs.get("wt_config_dict"), ui)
-    from utils.wt_pair_efficiency import uses_one_meter, wiring_gap
+    from utils.wt_pair_efficiency import rate_mismatch, uses_one_meter, wiring_gap
 
     if uses_one_meter(ui):
         gap = wiring_gap(config.get("wt_pair") or {})
         if gap:
             return {"ok": False, "error": gap}
+    else:
+        mismatch = rate_mismatch(ui)
+        if mismatch:
+            return {"ok": False, "error": mismatch}
     kwargs["wt_config_dict"] = config
     plan = build_static_mppt_bluesight_plan(ui, **kwargs)
     plan = retag_static_mppt_plan(plan)
-    plan["commands"] = _measure_after_first_curve(list(plan.get("commands") or []))
-    from utils.wt_pair_efficiency import apply_user_save_target
-    from utils.wt_recording_mode import patch_last_upper_wt_config
+    commands = _measure_after_first_curve(list(plan.get("commands") or []))
+    plan["commands"] = _settle_waits_do_not_start_a_file(commands)
+    from utils.wt_pair_efficiency import apply_user_save_target, save_target_from_ui
 
+    prefix = save_target_from_ui(ui).get("textEdit_FileNameList") or FILE_PREFIX
+    names = [_prefix_file_name(name, prefix) for name in (plan.get("file_names") or [])]
+    plan["file_names"] = names
+    for meta in plan.get("point_metas") or []:
+        if isinstance(meta, dict) and meta.get("file"):
+            meta["file"] = _prefix_file_name(meta["file"], prefix)
     apply_user_save_target(plan["commands"], ui)
-    if plan.get("ok") and plan.get("wt_continuous"):
-        # 页面上的停机时间是单台模板默认 5 分钟。到点会停表，后面的功率点驻留也会被跳过。
+    if plan.get("ok") and names:
+        from utils.wt_recording_mode import patch_last_upper_wt_config
+
+        # 配置里先写下最长那段的停机时间。开测时每一段会改成自己的时长，避免短段还在录时下一段曲线已经发出。
         patch_last_upper_wt_config(
             plan["commands"],
-            stop_time=stop_time_for_measure(plan.get("measure_01s_total")),
+            file_list_text=",".join(names),
+            stop_time=stop_time_for_segment(_max_segment_01s(plan["commands"])),
         )
     return plan
 
 
+# 测完这一段后再留几秒把最后几个点写完。必须短于录波收尾的 180 秒。
+SEGMENT_STOP_MARGIN_SEC = 5
+
+
+def apply_segment_stop(config, measure_01s) -> str:
+    """这一段自己的停机时间。多留几秒收尾，下一段曲线不会混进这个文件。"""
+    stop = stop_time_for_segment(measure_01s)
+    if isinstance(config, dict):
+        config["textEdit_StopTime"] = stop
+    return stop
+
+
+def stop_time_for_segment(measure_01s) -> str:
+    """分开录：停机时间等于这一段的测量时长，再留几秒。不要加成整次试验。"""
+    try:
+        span_01s = int(measure_01s or 0)
+    except (TypeError, ValueError):
+        span_01s = 0
+    stop_sec = max(20, int(round(span_01s / 10.0 + SEGMENT_STOP_MARGIN_SEC)))
+    hours, rem = divmod(stop_sec, 3600)
+    minutes, seconds = divmod(rem, 60)
+    return "%02d:%02d:%02d" % (hours, minutes, seconds)
+
+
 def stop_time_for_measure(measure_01s) -> str:
-    """按各功率点测量时长合计，再留 90 秒给启停。不用操作员填的停机时间。"""
+    """按各功率点测量时长合计，再留 90 秒给启停。连续录才用这个。"""
     try:
         total_01s = int(measure_01s or 0)
     except (TypeError, ValueError):

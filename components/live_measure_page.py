@@ -566,7 +566,10 @@ class LiveMeasurePage(QtWidgets.QWidget):
         header.addWidget(self.btn_start)
         root.addLayout(header)
 
-        hint = QtWidgets.QLabel("在曲线上按住拖动，查看这一段的时间和平均、最小、最大。新数继续走，这段统计不变。")
+        hint = QtWidgets.QLabel(
+            "功率计 1 和功率计 2 都连上时一起显示。试验正在录波时，直接看已经采到的数。"
+            "在曲线上按住拖动，查看这一段的时间和平均、最小、最大。"
+        )
         hint.setWordWrap(True)
         hint.setStyleSheet(f"font-size: 12px; color: {theme.MUTED}; background: transparent;")
         root.addWidget(hint)

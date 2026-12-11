@@ -22,7 +22,7 @@ from utils.safe_shutdown import (
     enabled_shutdown_dc_channels,
 )
 from utils.time_helpers import SetTimeFunction
-from utils.wt_recording_mode import MODE_CONTINUOUS
+from utils.wt_recording_mode import MODE_CONTINUOUS, MODE_SPLIT
 
 VOLTAGE_BANDS = ("Vmin", "Vnom", "Vmax")
 PN_PERCENT_CHECKS = (
@@ -263,6 +263,8 @@ def build_static_mppt_bluesight_plan(
     per_dc_factor=None,
     pn_order=None,
     boot_at_first_point=False,
+    segment_tag=False,
+    record_mode=None,
 ) -> Dict[str, Any]:
     """生成蓝电静态 MPPT 命令计划（普通 AC/DC/WT 行，无 MPPT_step*）。"""
     if wt_config_dict is None:
@@ -490,7 +492,8 @@ def build_static_mppt_bluesight_plan(
                     "dwell_01s": job_dwell,
                 })
 
-    record_mode = get_record_mode(ui)
+    if record_mode not in (MODE_CONTINUOUS, MODE_SPLIT):
+        record_mode = get_record_mode(ui)
     wt_continuous = record_mode == MODE_CONTINUOUS
     point_index = 0
     total_points = len(jobs)
@@ -540,6 +543,11 @@ def build_static_mppt_bluesight_plan(
         append_matrix_dwell(
             commands, point_rows, this_dwell, wt_continuous=wt_continuous
         )
+        if segment_tag and commands:
+            dwell_row = commands[-1]
+            while len(dwell_row) < 10:
+                dwell_row.append("")
+            dwell_row[3] = "CONV_SEG|%s|%s" % (band, "%g" % float(pct))
         tag = "StaticMPPT_%s_P%s" % (band, ("%g" % pct).replace(".", "p"))
         split_names.append(tag)
         point_metas.append({

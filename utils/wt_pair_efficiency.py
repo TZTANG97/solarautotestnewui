@@ -3,9 +3,9 @@
 
 同步线已经在仪器侧接好，软件不分主从。
 交流、直流按元件分。同一台可以两种都接，不按整台固定。
-更新率用各台测量页上的选择。自动量程只在勾选后才下发。
-每一行先把这一侧勾选的有功加总。整段效率是交流总量除以直流总量。
-两台更新率不同时，各自用全部采样，并按相邻两点的时间间隔加权，不把快的那台截短。
+更新率用各台测量页上的选择。两台一起用时更新率必须相同，追加前会拦住。自动量程只在勾选后才下发。
+每一行先把这一侧勾选的有功加总。效率按积分：勾了 WP 就用仪器积分的增量，没勾就用功率乘采样间隔。没分功率段时用整段；分了段就按每一段各自的积分。
+合成表以采样更密的那一台为时间轴，同一时刻写在同一行；两台列之间空一列。
 """
 from __future__ import annotations
 
@@ -290,6 +290,12 @@ def _radio_flags(model_name: str) -> Dict[str, str]:
 
 
 def _config_from_page(page, model_name: str) -> Dict[str, str]:
+    """只读这一页上的勾选。同名框里有一个勾上，就算勾上。
+
+    findChildren 会按树顺序把同名框扫多遍。后写若直接覆盖，
+    后面没勾的会把前面勾了的清掉，P、S、WP 就进不了测量项。
+    只看传入的这一页，不会把另一台功率计的勾选抄过来。
+    """
     from PyQt5 import QtWidgets
 
     cfg = _radio_flags(model_name)
@@ -299,8 +305,12 @@ def _config_from_page(page, model_name: str) -> Dict[str, str]:
         return cfg
     for box in page.findChildren(QtWidgets.QCheckBox):
         name = box.objectName()
-        if name:
-            cfg[name] = "1" if box.isChecked() else "0"
+        if not name:
+            continue
+        if box.isChecked():
+            cfg[name] = "1"
+        elif name not in cfg:
+            cfg[name] = "0"
     return cfg
 
 
@@ -395,6 +405,25 @@ def _meter_from_slot(ui, slot: str, stack_key: str) -> Dict[str, Any]:
     }
 
 
+def rate_mismatch(ui) -> str:
+    """两台功率计的更新率必须相同。只用一台时不查。空字符串表示可以追加。"""
+    if uses_one_meter(ui):
+        return ""
+    rates = []
+    for role, label in (("ac", "功率计 1"), ("dc", "功率计 2")):
+        _model, page = _side_page(ui, role)
+        rates.append((label, _page_rate(page)))
+    missing = [label for label, rate in rates if not rate]
+    if missing:
+        return "请为%s选择更新率。两台功率计的更新率必须相同。" % "、".join(missing)
+    if rates[0][1] != rates[1][1]:
+        return (
+            "两台功率计的更新率必须一致。功率计 1 是 %s，功率计 2 是 %s。请改成相同后再追加。"
+            % (rates[0][1], rates[1][1])
+        )
+    return ""
+
+
 def uses_one_meter(ui) -> bool:
     """页面选了只用功率计 1。没这个选项时仍按两台。"""
     radio = getattr(ui, "radioButton_ConvOneMeter", None)
@@ -460,14 +489,24 @@ def saved_csv_label(commands: Sequence[Sequence[Any]], fallback: str = "") -> st
     return fallback
 
 
-def apply_user_save_target(commands: Sequence[Sequence[Any]], ui) -> None:
-    """第②步写的目录和文件名覆盖自动生成的录波名。"""
+def apply_user_save_target(commands: Sequence[Sequence[Any]], ui, keep_file_names: bool = False) -> None:
+    """第②步写的目录和文件名覆盖自动生成的录波名。
+
+    keep_file_names：文件名已经按功率段写好（哪怕只有一个，也带时分秒）时只改目录。
+    """
     target = save_target_from_ui(ui)
     for row in reversed(list(commands or [])):
         if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict):
             if target.get("textEdit_SavePath"):
                 row[4]["textEdit_SavePath"] = target["textEdit_SavePath"]
-            if target.get("textEdit_FileNameList"):
+            existing = str(row[4].get("textEdit_FileNameList") or "")
+            # 多个功率段用逗号隔开。只有一段时没有逗号，也要留下防覆盖的时分秒。
+            if (
+                not keep_file_names
+                and target.get("textEdit_FileNameList")
+                and "," not in existing
+                and "，" not in existing
+            ):
                 row[4]["textEdit_FileNameList"] = target["textEdit_FileNameList"]
             return
 
@@ -484,8 +523,17 @@ def _active_wired_meters(pair: Mapping) -> Optional[List[Mapping]]:
     return [meter for meter in meters if isinstance(meter, Mapping)]
 
 
+def meter_has_work(meter: Mapping) -> bool:
+    """勾了测量项，或标了交流/直流，这台就要采。"""
+    return bool(
+        list(meter.get("items") or [])
+        or list(meter.get("ac_elements") or [])
+        or list(meter.get("dc_elements") or [])
+    )
+
+
 def slots_used_by_pair(pair: Mapping) -> List[str]:
-    """开测前要连上的功率计。没接线的那台不要求连接。"""
+    """开测前要连上的功率计。没勾测量项的那台不要求连接。"""
     meters = _active_wired_meters(pair)
     if meters is None:
         slots: List[str] = []
@@ -499,7 +547,7 @@ def slots_used_by_pair(pair: Mapping) -> List[str]:
         return slots
     slots = []
     for meter in meters:
-        if not (list(meter.get("ac_elements") or []) or list(meter.get("dc_elements") or [])):
+        if not meter_has_work(meter):
             continue
         slot = str(meter.get("slot") or "")
         if slot and slot not in slots:
@@ -508,17 +556,15 @@ def slots_used_by_pair(pair: Mapping) -> List[str]:
 
 
 def wiring_gap(pair: Mapping) -> str:
-    """交流、直流都要有元件。只用一台时，两侧都必须标在这一台上。"""
+    """没勾任何测量项才拦住。交流/直流只用来算效率，不挡采数和导出。"""
     meters = _active_wired_meters(pair)
     if meters is None:
         return ""
-    ac_count = sum(len(list(meter.get("ac_elements") or [])) for meter in meters)
-    dc_count = sum(len(list(meter.get("dc_elements") or [])) for meter in meters)
-    if ac_count and dc_count:
+    if any(meter_has_work(meter) for meter in meters):
         return ""
     if len(meters) == 1:
-        return "只用功率计 1 时，要在这一台上同时标出交流元件和直流元件。改完后重新点测试追加。"
-    return "请勾选交流元件和直流元件。同一台可以两种都勾。"
+        return "功率计 1 上还没有勾选测量项。勾上元件后再点测试追加。"
+    return "请在功率计上勾选要测的元件。勾上后再点测试追加。"
 
 
 def pair_connection_problems(pair: Mapping, by_slot: Mapping) -> str:
@@ -529,14 +575,7 @@ def pair_connection_problems(pair: Mapping, by_slot: Mapping) -> str:
     gap = wiring_gap(pair)
     if gap:
         return gap
-    active = [
-        meter for meter in meters
-        if list(meter.get("ac_elements") or []) or list(meter.get("dc_elements") or [])
-    ]
-    ac_count = sum(len(list(meter.get("ac_elements") or [])) for meter in active)
-    dc_count = sum(len(list(meter.get("dc_elements") or [])) for meter in active)
-    if ac_count == 0 or dc_count == 0:
-        return "请勾选交流元件和直流元件。同一台可以两种都勾。"
+    active = [meter for meter in meters if meter_has_work(meter)]
     missing = []
     for meter in active:
         slot = str(meter.get("slot") or "")
@@ -688,6 +727,85 @@ def _sample_seconds(rows: Sequence[Any], index: int) -> float:
     return gap if gap > 0 else 0.0
 
 
+def drop_leading_blank_samples(rows: Sequence[Any]) -> List[Any]:
+    """去掉开头测量值全空的几行。时间不改，后面的绝对时间仍对得上开录时刻。"""
+    kept = list(rows or [])
+    start = 0
+    while start < len(kept):
+        values = kept[start][1] if len(kept[start]) > 1 else None
+        if not _values_blank(values):
+            break
+        start += 1
+    return kept[start:]
+
+
+def _values_blank(values: Any) -> bool:
+    if not values:
+        return True
+    for value in values:
+        if value is None or value == "":
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number == number:
+            return False
+    return True
+
+
+def _energy_column_element(name: str) -> Optional[int]:
+    """WP/WH 的元件号。WH,1 和 WH,1,TOTAL 算，谐波阶次不算。"""
+    parts = _item_parts(name)
+    if len(parts) < 2 or parts[0] not in ("WH", "WP") or not parts[1].isdigit():
+        return None
+    if len(parts) >= 3 and parts[2] != "TOTAL":
+        return None
+    return int(parts[1])
+
+
+def _integrated_side(rows: Sequence[Any], names: Sequence[str], elements: Sequence[int]) -> Optional[float]:
+    """仪器积分。开录时已 RESET，这一侧用各元件 WP 的末值减初值。"""
+    wanted = {int(number) for number in elements}
+    if not wanted:
+        return None
+    indexes = []
+    for index, name in enumerate(names):
+        number = _energy_column_element(name)
+        if number in wanted:
+            indexes.append(index)
+    if not indexes:
+        return None
+    total = 0.0
+    seen = False
+    for index in indexes:
+        first = None
+        last = None
+        for row in rows:
+            values = row[1] if len(row) > 1 else ()
+            if index >= len(values):
+                continue
+            try:
+                number = float(values[index])
+            except (TypeError, ValueError):
+                continue
+            if number != number:
+                continue
+            if first is None:
+                first = number
+            last = number
+        if last is None:
+            continue
+        delta = last - (0.0 if first is None else first)
+        if delta < 0:
+            delta = last
+        total += delta
+        seen = True
+    if not seen:
+        return None
+    return total
+
+
 def _side_energy(rows: Sequence[Any], names: Sequence[str], elements: Sequence[int]) -> Optional[float]:
     if not rows or not elements:
         return None
@@ -704,60 +822,223 @@ def _side_energy(rows: Sequence[Any], names: Sequence[str], elements: Sequence[i
     return total
 
 
-def build_wired_table(recordings: Sequence[Mapping]):
-    """按元件把有功分进交流总量、直流总量。同一台的两侧来自同一次读数。
+_MENU_ITEM_NAME = {"WH": "WP", "WHP": "WP+", "WHM": "WP-"}
 
-    每台用自己的全部采样。效率是整段交流能量除以整段直流能量，不按行号截短。
-    """
-    usable = [dict(item) for item in recordings if item.get("rows")]
-    if not usable:
-        return [], [], None
-    header = ["Time [s]"]
+
+def _display_item_name(token: str) -> str:
+    """表头用菜单上的名字。命令 WH 在页面和文件里都是 WP。"""
+    parts = [part.strip() for part in str(token or "").split(",") if part.strip()]
+    if not parts:
+        return str(token or "")
+    parts[0] = _MENU_ITEM_NAME.get(parts[0].upper(), parts[0])
+    return ",".join(parts)
+
+
+def _sorted_samples(rows: Sequence[Any]) -> List[tuple]:
+    samples = [(float(stamp), values) for stamp, values in rows]
+    samples.sort(key=lambda sample: sample[0])
+    return samples
+
+
+def _sampling_rank(samples: Sequence[tuple]) -> tuple:
+    """点数多的更密。点数相同则平均间隔更短的更密。"""
+    count = len(samples)
+    if count <= 1:
+        return (count, 0.0)
+    gaps = [
+        samples[index + 1][0] - samples[index][0]
+        for index in range(count - 1)
+        if samples[index + 1][0] > samples[index][0]
+    ]
+    if not gaps:
+        return (count, 0.0)
+    return (count, -(sum(gaps) / float(len(gaps))))
+
+
+def _advance_hold(samples: Sequence[tuple], cursor: int, held: Any, stamp: float):
+    """不晚于 stamp 的最近一点。前面还没有点时，保持空。"""
+    while cursor < len(samples) and samples[cursor][0] <= stamp:
+        held = samples[cursor][1]
+        cursor += 1
+    return cursor, held
+
+
+def _window_bounds(segment: Mapping, gather_start: float):
+    """段界用采集起点换算成这一台的相对时间。测试可直接给 start_s/end_s。"""
+    gather = float(gather_start or 0.0)
+    if segment.get("t0") is not None and gather > 0:
+        start = float(segment["t0"]) - gather
+        if segment.get("t1") is not None:
+            end = float(segment["t1"]) - gather
+        else:
+            end = start + float(segment.get("dwell_s") or 0.0)
+        return start, end
+    return float(segment.get("start_s") or 0.0), float(segment.get("end_s") or 0.0)
+
+
+def _rows_between(rows: Sequence[Any], start: float, end: float) -> List[Any]:
+    kept = []
+    for row in rows:
+        try:
+            stamp = float(row[0])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if start <= stamp < end:
+            kept.append(row)
+    return kept
+
+
+def _segment_label(segment: Mapping) -> str:
+    label = str(segment.get("label") or "").strip()
+    if label:
+        return label
+    band = str(segment.get("band") or "").strip()
+    pn = str(segment.get("pn") or "").strip()
+    if band or pn:
+        return ("%s %s%%" % (band, pn)).strip()
+    return ""
+
+
+def _energy_eta(usable: Sequence[Mapping], rows_of) -> Optional[float]:
+    """优先用仪器 WP 积分。两侧没有 WP 时，改用功率乘采样间隔。"""
+    ac_wp = 0.0
+    dc_wp = 0.0
+    saw_ac_wp = False
+    saw_dc_wp = False
     for item in usable:
-        label = str(item.get("label") or item.get("slot") or "功率计")
-        names = list(item.get("items") or [])
-        item["names"] = names
-        header.extend("%s_%s" % (label, name) for name in names)
-    header.extend(["Pac_sum", "Pdc_sum", "Eta"])
+        names = item["names"]
+        rows = rows_of(item)
+        ac_integrated = _integrated_side(rows, names, list(item.get("ac_elements") or []))
+        dc_integrated = _integrated_side(rows, names, list(item.get("dc_elements") or []))
+        if ac_integrated is not None:
+            ac_wp += ac_integrated
+            saw_ac_wp = True
+        if dc_integrated is not None:
+            dc_wp += dc_integrated
+            saw_dc_wp = True
+    if saw_ac_wp and saw_dc_wp:
+        if dc_wp:
+            return ac_wp / dc_wp
+        return None
     ac_energy = 0.0
     dc_energy = 0.0
     saw_ac = False
     saw_dc = False
     for item in usable:
         names = item["names"]
-        pac = _side_energy(item["rows"], names, list(item.get("ac_elements") or []))
-        pdc = _side_energy(item["rows"], names, list(item.get("dc_elements") or []))
+        rows = rows_of(item)
+        pac = _side_energy(rows, names, list(item.get("ac_elements") or []))
+        pdc = _side_energy(rows, names, list(item.get("dc_elements") or []))
         if pac is not None:
             ac_energy += pac
             saw_ac = True
         if pdc is not None:
             dc_energy += pdc
             saw_dc = True
-    eta = ac_energy / dc_energy if saw_ac and saw_dc and dc_energy else None
-    events = []
-    for meter_index, item in enumerate(usable):
-        for stamp, values in item["rows"]:
-            events.append((float(stamp), meter_index, values))
-    events.sort(key=lambda event: (event[0], event[1]))
+    if saw_ac and saw_dc and dc_energy:
+        return ac_energy / dc_energy
+    return None
+
+
+def build_wired_table(recordings: Sequence[Mapping], segments: Optional[Sequence[Mapping]] = None):
+    """按元件把有功分进交流总量、直流总量。同一台的两侧来自同一次读数。
+
+    两台写在同一行。时间轴用采样更密的那一台，另一台取不晚于该时刻的最近点。
+    两台都在时，列中间空一列。只有一台时不加这列。每台仍用自己的测量项。
+    没给功率段时，效率是整段交流能量除以整段直流能量，每一行同一个数。
+    给了功率段时，每一段用自己时间窗里的采样单独算，换段就换一个效率。
+    每一行的 Pac_sum、Pdc_sum 用这一行对齐后的数值，按各自的交流、直流元件相加。
+    有开录时刻时，第一列是绝对时间，和单台录波、德威创一样，不从 0 开始。
+    """
+    from utils.wt_csv_abs_time import format_wall_time_for_csv
+
+    usable = []
+    for item in recordings:
+        if not item.get("rows"):
+            continue
+        copied = dict(item)
+        copied["rows"] = drop_leading_blank_samples(copied.get("rows") or [])
+        if copied["rows"]:
+            usable.append(copied)
+    if not usable:
+        return [], [], None
+    header = ["Time [s]"]
+    for index, item in enumerate(usable):
+        if index:
+            header.append("")
+        label = str(item.get("label") or item.get("slot") or "功率计")
+        names = list(item.get("items") or [])
+        item["names"] = names
+        header.extend("%s_%s" % (label, _display_item_name(name)) for name in names)
+    segment_list = [item for item in (segments or []) if isinstance(item, Mapping)]
+    if segment_list:
+        header.extend(["功率段", "Pac_sum", "Pdc_sum", "Eta"])
+    else:
+        header.extend(["Pac_sum", "Pdc_sum", "Eta"])
+    prepared = []
+    for segment in segment_list:
+        def _subset(item, _segment=segment):
+            start, end = _window_bounds(_segment, item.get("gather_start") or 0.0)
+            return _rows_between(item["rows"], start, end)
+
+        prepared.append({
+            "seg": segment,
+            "label": _segment_label(segment),
+            "eta": _energy_eta(usable, _subset),
+        })
+    eta = _energy_eta(usable, lambda item: item["rows"]) if not prepared else [
+        (item["label"], item["eta"]) for item in prepared
+    ]
+    samples = [_sorted_samples(item["rows"]) for item in usable]
+    axis = max(range(len(usable)), key=lambda index: _sampling_rank(samples[index]))
+    axis_start = float(usable[axis].get("gather_start") or 0.0)
+    use_abs = axis_start > 0
+    if use_abs:
+        header.insert(0, "Abs Time")
+    cursors = [0] * len(usable)
+    held: List[Any] = [None] * len(usable)
     rows = []
-    for stamp, meter_index, values in events:
+    for stamp, axis_values in samples[axis]:
         cells: List[Any] = []
-        pac = None
-        pdc = None
+        pac_parts: List[float] = []
+        pdc_parts: List[float] = []
         for index, item in enumerate(usable):
+            if index:
+                cells.append(None)
+            if index == axis:
+                values = axis_values
+            else:
+                cursors[index], held[index] = _advance_hold(
+                    samples[index], cursors[index], held[index], stamp
+                )
+                values = held[index]
             names = item["names"]
-            if index != meter_index:
+            if values is None:
                 cells.extend([None] * len(names))
                 continue
             padded = _pad(values, len(names))
             cells.extend(padded)
-            pac = _side_power(names, padded, list(item.get("ac_elements") or []))
-            pdc = _side_power(names, padded, list(item.get("dc_elements") or []))
-        rows.append(
-            ["%.3f" % stamp]
-            + [_cell(value) for value in cells]
-            + [_cell(pac), _cell(pdc), _cell(eta)]
-        )
+            side_ac = _side_power(names, padded, list(item.get("ac_elements") or []))
+            side_dc = _side_power(names, padded, list(item.get("dc_elements") or []))
+            if side_ac is not None:
+                pac_parts.append(side_ac)
+            if side_dc is not None:
+                pdc_parts.append(side_dc)
+        matched = None
+        if prepared:
+            for item in prepared:
+                start, end = _window_bounds(item["seg"], axis_start)
+                if start <= stamp < end:
+                    matched = item
+                    break
+        row_eta = matched["eta"] if matched is not None else (None if prepared else eta)
+        tail = [_cell(finite_sum(pac_parts)), _cell(finite_sum(pdc_parts)), _cell(row_eta)]
+        if prepared:
+            tail.insert(0, matched["label"] if matched is not None else "")
+        lead = ["%.3f" % stamp]
+        if use_abs:
+            lead.insert(0, format_wall_time_for_csv(axis_start + float(stamp)))
+        rows.append(lead + [_cell(value) for value in cells] + tail)
     return header, rows, eta
 
 
