@@ -223,6 +223,70 @@ def test_apply_append_mode_writes_globals():
     assert g["project_change"] == "1"
 
 
+def test_reconnect_validation_failure_drops_the_new_rows(monkeypatch):
+    import SCPITestWave as sw
+
+    class _Box:
+        def append(self, _text):
+            pass
+
+        def setText(self, _text):
+            self.text = _text
+
+    class _Ui:
+        textEdit_ReturnMessage = _Box()
+
+    class _Dialog:
+        label_append_count = _Box()
+
+    sw.ui = _Ui()
+    sw.uithaichonglian = _Dialog()
+    sw.strArrayTest = [["KEEP"]]
+    sw.strArrayTestStep = [[["STEP"]]]
+    sw.test_program = [["PROG"]]
+    sw.strSettingTestFlag = "1"
+    sw.strAddTestFlag = "1"
+    sw.project_now = "重连"
+    sw.project_change = "0"
+    sw.chonglian_append_count = 1
+    monkeypatch.setattr(sw, "_sync_start_end_buttons", lambda: None)
+    monkeypatch.setattr(sw, "_snapshot_dewetron_append", lambda _name: None)
+
+    def _bad_send():
+        sw.strArrayTest.append(["NEW"])
+        sw.test_program.append(["NEWP"])
+        sw.strArrayTestStep = []
+        sw.strSettingTestFlag = "0"
+
+    monkeypatch.setattr(sw, "thaichonglianSend", _bad_send)
+    sw.thaichonglianAppend()
+    assert sw.strArrayTest == [["KEEP"]]
+    assert sw.test_program == [["PROG"]]
+    assert sw.strArrayTestStep == [[["STEP"]]]
+    assert sw.chonglian_append_count == 1
+    assert sw.strSettingTestFlag == "1"
+
+
+def test_failed_append_puts_the_previous_queue_back():
+    from utils.append_mode import restore_append_lists, snapshot_append_lists
+
+    g = {
+        "strArrayTest": [["KEEP"]],
+        "strArrayTestStep": [[["STEP"]]],
+        "test_program": [["PROG"]],
+    }
+    saved = snapshot_append_lists(g)
+    g["strArrayTest"] = [["KEEP"], ["NEW"]]
+    g["test_program"] = [["PROG"], ["NEWP"]]
+    g["strArrayTestStep"] = []
+    restore_append_lists(g, saved)
+    assert g["strArrayTest"] == [["KEEP"]]
+    assert g["test_program"] == [["PROG"]]
+    assert g["strArrayTestStep"] == [[["STEP"]]]
+    g["strArrayTest"][0][0] = "TOUCHED"
+    assert saved["strArrayTest"][0][0] == "KEEP"
+
+
 def test_failed_send_does_not_finalize_on_stale_flag():
     """上次成功残留 flag=1 时，本轮失败不得再写 QUEUE 标记。"""
     g = {

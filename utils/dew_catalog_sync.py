@@ -29,6 +29,10 @@ def set_dew_overrides(mapping: Optional[Mapping[str, str]]) -> None:
     }
 
 
+def get_dew_overrides() -> Dict[str, str]:
+    return dict(_overrides)
+
+
 def clear_dew_overrides() -> None:
     _overrides.clear()
 

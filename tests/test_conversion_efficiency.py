@@ -328,6 +328,64 @@ def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
     dialog.close()
 
 
+def test_gap_wait_holds_the_new_power_before_the_next_file(qapp):
+    """10% 录完后切到 20%：先等设定时间，再开 20% 的文件。第一段前面不加这段等待。"""
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    ui.staticMpptPanel.textEdit_ConvSegWait.setText("30")
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=lambda *_args: ["BLUESIGHT:STC 1 111 0.8"],
+        per_dc_factor={"0": "Bluesight"},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Bluesight"},
+    )
+    assert plan["ok"], plan.get("error")
+    rows = plan["commands"]
+    dwell_at = [
+        index for index, row in enumerate(rows)
+        if row and str(row[3] if len(row) > 3 else "").startswith("CONV_SEG|")
+    ]
+    assert len(dwell_at) == 24
+
+    def gap_before(index):
+        earlier = rows[index - 1]
+        if not earlier or earlier[0] != "AC" or earlier[1] != "query":
+            return None
+        if str(earlier[3] or "").startswith("CONV_SEG|"):
+            return None
+        return earlier
+
+    assert gap_before(dwell_at[0]) is None
+    for index in dwell_at[1:]:
+        gap = gap_before(index)
+        assert gap is not None
+        assert gap[9] == 300
+        assert gap[6] in ("", None)
+        assert not str(gap[3] or "").startswith("CONV_SEG|")
+    ui.staticMpptPanel.textEdit_ConvSegWait.setText("abc")
+    bad = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Bluesight"},
+    )
+    assert bad["ok"] is False
+    dialog.close()
+
+
 def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
     """默认页：交流开、三电压 × 八段功率、每点 3 分钟、按功率段分文件、最后关机。"""
     from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand

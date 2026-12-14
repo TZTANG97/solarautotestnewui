@@ -8,7 +8,10 @@
 """
 from __future__ import annotations
 
+import copy
 from typing import Any, MutableMapping, Optional, Tuple
+
+_APPEND_LISTS = ("strArrayTest", "strArrayTestStep", "test_program")
 
 
 def resolve_append_mode(
@@ -211,6 +214,21 @@ def finalize_successful_append(
     """追加成功收尾：记住项目 + 写入/刷新 QUEUE 分段标记。"""
     mark_project_now(g, project_name)
     ensure_queue_end_marker(g, project_name, pause_after=pause_after)
+
+
+def snapshot_append_lists(g: MutableMapping[str, Any]) -> dict:
+    """记下这一轮追加前的命令队列。Send 失败时整份放回去。"""
+    saved = {}
+    for key in _APPEND_LISTS:
+        value = g.get(key)
+        saved[key] = copy.deepcopy(value) if isinstance(value, list) else []
+    return saved
+
+
+def restore_append_lists(g: MutableMapping[str, Any], saved: dict) -> None:
+    """校验失败或中途抛错：丢掉这一轮写下的行，保留原来的队列。"""
+    for key in _APPEND_LISTS:
+        g[key] = copy.deepcopy(saved.get(key) or [])
 
 
 def begin_append_attempt(g: MutableMapping[str, Any]) -> str:

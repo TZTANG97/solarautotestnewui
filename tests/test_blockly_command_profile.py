@@ -51,6 +51,98 @@ def test_whole_profile_replaces_model_then_blockly_maps():
     assert mapped[1]["op"] == "query"
 
 
+def test_profile_file_survives_restart_and_empty_pull(tmp_path):
+    """拉成功后写入本机文件。空档和 matched=false 不能把文件清掉。"""
+    path = tmp_path / "pulled_device_config.json"
+    store = CommandProfileStore(persist=True, path=path)
+    assert store.replace(PROFILE, equ_ids=["PV1"]) is True
+    assert path.is_file()
+
+    cold = CommandProfileStore(persist=True, path=path)
+    assert cold.lookup("PV1", "VOLT")["comContent"] == "VOLT {1}"
+    assert cold.lookup("AC1", "MEAS_VOLT")["comContent"] == "MEAS:VOLT?"
+
+    stale = dict(PROFILE)
+    stale["matched"] = False
+    stale["commands"] = [{"key": "VOLT", "comContent": "GONE {1}", "mode": "write"}]
+    assert cold.replace(stale) is False
+    empty = dict(PROFILE)
+    empty["commands"] = []
+    assert cold.replace(empty) is False
+
+    again = CommandProfileStore(persist=True, path=path)
+    assert again.lookup("AC1", "VOLT")["comContent"] == "VOLT {1}"
+    assert again.lookup("PV1", "VOLT")["comContent"] == "VOLT {1}"
+
+
+def test_live_lock_is_not_stolen_and_dead_lock_can_be_replaced(tmp_path):
+    import os
+
+    from utils.local_pulled_config import upsert_profile
+
+    path = tmp_path / "pulled_device_config.json"
+    store = CommandProfileStore(persist=True, path=path)
+    assert store.replace(PROFILE) is True
+    lock = path.with_suffix(".lock")
+    fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+    os.write(fd, ("%s:live" % os.getpid()).encode("ascii"))
+    old = os.path.getmtime(lock)
+    os.utime(lock, (old - 120, old - 120))
+    try:
+        other = dict(PROFILE)
+        other["equNum"] = "9999"
+        other["commands"] = [{"key": "VOLT", "comContent": "OTHER {1}", "mode": "write"}]
+        assert upsert_profile(other, path, lock_wait=0) is False
+    finally:
+        os.close(fd)
+        os.remove(lock)
+    assert CommandProfileStore(persist=True, path=path).lookup("AC1", "VOLT")["comContent"] == "VOLT {1}"
+
+    dead_pid = 1
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        for candidate in range(100000, 100400):
+            handle = kernel32.OpenProcess(0x1000, 0, candidate)
+            if handle:
+                kernel32.CloseHandle(handle)
+                continue
+            dead_pid = candidate
+            break
+    dead = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+    os.write(dead, ("%s:dead" % dead_pid).encode("ascii"))
+    os.close(dead)
+    os.utime(lock, (old - 120, old - 120))
+    taken = dict(PROFILE)
+    taken["commands"] = [{"key": "VOLT", "comContent": "TAKEN {1}", "mode": "write"}]
+    assert upsert_profile(taken, path, lock_wait=0) is True
+    assert not lock.exists()
+    assert CommandProfileStore(persist=True, path=path).lookup("AC1", "VOLT")["comContent"] == "TAKEN {1}"
+
+
+def test_profile_write_waits_instead_of_clobbering_locked_file(tmp_path):
+    import os
+
+    from utils.local_pulled_config import upsert_profile
+
+    path = tmp_path / "pulled_device_config.json"
+    store = CommandProfileStore(persist=True, path=path)
+    assert store.replace(PROFILE) is True
+    lock = path.with_suffix(".lock")
+    fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+    try:
+        other = dict(PROFILE)
+        other["equNum"] = "9999"
+        other["commands"] = [{"key": "VOLT", "comContent": "OTHER {1}", "mode": "write"}]
+        assert upsert_profile(other, path, lock_wait=0) is False
+    finally:
+        os.close(fd)
+        os.remove(lock)
+    cold = CommandProfileStore(persist=True, path=path)
+    assert cold.lookup("AC1", "VOLT")["comContent"] == "VOLT {1}"
+
+
 def test_unmatched_profile_does_not_overwrite():
     store = CommandProfileStore()
     store.replace(PROFILE)

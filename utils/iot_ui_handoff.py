@@ -165,6 +165,9 @@ def collect_widget_values(root_widget) -> Dict[str, Any]:
             raw = table.to_json()
             if raw:
                 out["TIMING_PROFILE_JSON"] = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        reconnect_list = getattr(root_widget, "RECONNECT_POINT_LIST_JSON", None)
+        if reconnect_list is not None and hasattr(reconnect_list, "toPlainText"):
+            out["RECONNECT_POINT_LIST_JSON"] = reconnect_list.toPlainText()
         panel = getattr(root_widget, "en50530Panel", None)
         if panel is not None and hasattr(panel, "get_bundle_json"):
             raw = panel.get_bundle_json()
@@ -290,6 +293,17 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
                 w = None
         if w is None and hasattr(root_widget, str(name)):
             w = getattr(root_widget, str(name), None)
+        if w is None:
+            for holder_name in ("analyzerModeSection", "dewetronPanel"):
+                holder = getattr(root_widget, holder_name, None)
+                if holder is None or not hasattr(holder, "findChild"):
+                    continue
+                try:
+                    w = holder.findChild(QWidget, str(name))
+                except Exception:
+                    w = None
+                if w is not None:
+                    break
         return w
 
     # 先切型号 / 分析仪模式，再写其它控件
@@ -356,6 +370,17 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
                         table.set_bundle_json(
                             val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
                         )
+                    continue
+            except Exception:
+                missing.append(key)
+                continue
+            missing.append(key)
+            continue
+        if key in ("RECONNECT_POINT_LIST_JSON", "reconnect_point_list_json"):
+            target = getattr(root_widget, "RECONNECT_POINT_LIST_JSON", None)
+            try:
+                if target is not None and hasattr(target, "setPlainText"):
+                    target.setPlainText("" if val is None else str(val))
                     continue
             except Exception:
                 missing.append(key)
@@ -2375,7 +2400,10 @@ class IotUiHandoffService(QObject):
                             )
                         for item in report["missing"][:8]:
                             self._log(f"  缺命令 {item.get('equId')} {item.get('key')}")
-                        self._log("  本次仍按原对话框执行")
+                        if exec_mode == "blockly_interpret":
+                            self._log("  已选积木下发，按配置档替换后的命令开始")
+                        else:
+                            self._log("  未选积木下发，仍按原对话框执行")
                     except Exception as map_exc:
                         self._log(f"Blockly 配置档映射跳过: {map_exc}")
                 # 影子对照只打日志，不改变执行路径
@@ -4159,50 +4187,72 @@ class IotUiHandoffService(QObject):
                     else:
                         project_append()
 
-                # 双路径：默认 dialog_append；仅显式 blockly_interpret 才进解释器。
-                # 未打开 / 还不支持的试验 / 解释失败 → 原样 Append，不改现网跑法。
+                # 默认仍是对话框追加。勾了积木下发才拆句、换配置档、把命令放进队列后开始。
+                # 这条失败不退回对话框，避免同一句积木跑两套。
                 used_blockly = False
                 try:
-                    from utils.iot_blockly_interpreter import try_run_blockly_interpret
+                    from utils.blockly_dispatch import try_dispatch_blockly
 
-                    handled, _msg, _detail = try_run_blockly_interpret(
-                        ui=real_ui,
-                        test_type=str(handler.get("key") or test_type or ""),
-                        params=params if isinstance(params, dict) else {},
-                        append_fn=_invoke_project_append,
+                    handled, _msg, _detail = try_dispatch_blockly(
+                        params if isinstance(params, dict) else {},
                         log=self._log,
-                        apply_widget_values=apply_widget_values,
                     )
+                    if not handled:
+                        handled, _msg, _detail = False, "", {}
                     used_blockly = bool(handled)
                     if handled:
                         appended = bool((_detail or {}).get("appended"))
                         self._log(
-                            f"blockly_interpret handled msg={_msg} "
-                            f"appended={appended} detail_keys={list((_detail or {}).keys())}"
+                            f"blockly_dispatch handled msg={_msg} appended={appended}"
                         )
-                        # fallbackDialogAppend=False 且未追加：勿当成成功继续开测
-                        if not appended and (params or {}).get("fallbackDialogAppend") is False:
+                        if not appended:
                             self._write_result_all(
                                 pending_path,
                                 job_id,
                                 {
                                     "status": "failed",
-                                    "fail_reason": (
-                                        f"blockly_interpret 未追加且禁止回退 Append: {_msg}"
-                                    )[:500],
+                                    "fail_reason": str(_msg or "积木下发未开始")[:500],
                                     "result_summary": {
                                         "handoff": True,
                                         "appended": False,
                                         "started": False,
-                                        "blockly_interpret": True,
+                                        "blockly_dispatch": True,
                                         "missingWidgets": missing,
                                     },
                                 },
                             )
                             self._move_pending_done(pending_path)
                             return
-                except Exception as _bi_exc:
-                    self._log(f"blockly_interpret 分支异常，改走 Append: {_bi_exc}")
+                except Exception as _bd_exc:
+                    _blk_mode = ""
+                    try:
+                        from utils.iot_blockly_interpreter import normalize_execution_mode
+
+                        _blk_mode = normalize_execution_mode(
+                            (params or {}).get("executionMode")
+                            or (params or {}).get("execution_mode")
+                        )
+                    except Exception:
+                        _blk_mode = ""
+                    if _blk_mode == "blockly_interpret":
+                        self._log(f"积木下发失败，未改走对话框: {_bd_exc}")
+                        self._write_result_all(
+                            pending_path,
+                            job_id,
+                            {
+                                "status": "failed",
+                                "fail_reason": f"积木下发失败: {_bd_exc}"[:500],
+                                "result_summary": {
+                                    "handoff": True,
+                                    "appended": False,
+                                    "started": False,
+                                    "blockly_dispatch": True,
+                                },
+                            },
+                        )
+                        self._move_pending_done(pending_path)
+                        return
+                    self._log(f"积木下发检查跳过，仍按对话框: {_bd_exc}")
                     used_blockly = False
 
                 if not used_blockly:
@@ -4231,7 +4281,7 @@ class IotUiHandoffService(QObject):
                         return
                 elif appended:
                     self._log(
-                        f"已按积木解释追加{handler['label']}（{append_mode_label}）"
+                        f"已按积木下发写入队列，等待开始（{append_mode_label}）"
                     )
 
             if desktop_running:

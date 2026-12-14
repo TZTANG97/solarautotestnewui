@@ -118,11 +118,11 @@ class TimingProfileSchema:
 
 LVRT_SCHEMA = TimingProfileSchema(
     key="lvrt",
-    fields=("u_pu", "l1", "l2", "l3"),
+    fields=("u_pu", "l1", "l2", "l3", "p_pct"),
     required=("u_pu",),
-    ranges={"u_pu": (0.0, 2.0)},
-    defaults={"u_pu": 0.2, "l1": True, "l2": True, "l3": True},
-    labels={"u_pu": "电压(p.u.)", "l1": "L1", "l2": "L2", "l3": "L3"},
+    ranges={"u_pu": (0.0, 2.0), "p_pct": (0.0, 100.0)},
+    defaults={"u_pu": 0.2, "l1": True, "l2": True, "l3": True, "p_pct": 100.0},
+    labels={"u_pu": "电压(p.u.)", "l1": "L1", "l2": "L2", "l3": "L3", "p_pct": "功率(%)"},
     bool_fields=("l1", "l2", "l3"),
 )
 

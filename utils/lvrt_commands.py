@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from utils.dc_channels import channel_numbers
 from utils.matrix_recording_commands import get_record_mode
 from utils.timing_profile import LVRT_SCHEMA, TimingProfileValidationError, time_to_ticks
 from utils.timing_profile_adapters import (
@@ -12,8 +13,10 @@ from utils.timing_profile_adapters import (
     append_acquisition_end,
     append_acquisition_start,
     baseline_ac_voltages,
+    baseline_dc_values,
     build_plan_context,
     command_row,
+    device_write_row,
     ensure_ten_column_rows,
     finalize_plan,
     format_number,
@@ -184,6 +187,7 @@ def append_lvrt_profile(
     nominal_voltages: Sequence[float],
     chroma_61800: Optional[bool] = None,
     grid_wait_01s: int = 50,
+    on_power=None,
 ) -> List[Dict[str, Any]]:
     """Append nominal→dip→nominal events with optional per-row phase mask.
 
@@ -199,7 +203,17 @@ def append_lvrt_profile(
     enabled = [p for p in profile if p.get("enabled", True)]
     metas: List[Dict[str, Any]] = []
     grid_wait = max(0, int(grid_wait_01s or 0))
+    prev_power = None
     for index, point in enumerate(enabled, 1):
+        power = point.get("p_pct")
+        try:
+            power_num = float(power) if power is not None and str(power).strip() != "" else None
+        except (TypeError, ValueError):
+            power_num = None
+        if on_power is not None and power_num is not None and power_num != prev_power:
+            extra = on_power(power_num) or []
+            out_rows.extend(extra)
+            prev_power = power_num
         u_pu = float(point["u_pu"])
         pre = time_to_ticks(point["t_pre"], point["t_pre_unit"])
         dwell = time_to_ticks(point["t_dwell"], point["t_dwell_unit"])
@@ -251,6 +265,7 @@ def append_lvrt_profile(
                 "l2": flags[1],
                 "l3": flags[2],
                 "phase_tag": _phase_tag(flags),
+                "p_pct": power_num,
                 "repeats": repeats,
                 "duration_01s": (pre + dwell + post) * repeats + extra_grid,
             }
@@ -283,6 +298,42 @@ def _error_result(message: str, existing_commands: Optional[Iterable[Sequence[An
         "band_duration_01s": 0,
         "max_band_duration_01s": 0,
     }
+
+
+def _lvrt_power_rows(ui: Any, resolver: Any):
+    """功率变化时，按步骤①已勾选的直流和已填 IV，重算曲线。"""
+    seen = {"pct": None}
+
+    def on_power(pct: float):
+        if resolver is None or pct == seen["pct"]:
+            return []
+        rows: List[List[Any]] = []
+        for channel in channel_numbers():
+            checkbox = getattr(ui, "checkBox_S1_DC%d" % channel, None)
+            if checkbox is None or not checkbox.isChecked():
+                continue
+            try:
+                baseline = baseline_dc_values(ui, channel)
+                code, iv_commands = resolver(
+                    baseline["vmp"],
+                    baseline["imp"],
+                    baseline["voc"],
+                    baseline["isc"],
+                    pct,
+                    channel - 1,
+                )
+            except Exception:
+                continue
+            if code != "ok" or not iv_commands:
+                continue
+            rows.append(wait_row(2, slot=8))
+            for command in iv_commands:
+                rows.append(device_write_row("DC%d" % channel, command))
+        if rows:
+            seen["pct"] = pct
+        return rows
+
+    return on_power
 
 
 def build_lvrt_plan(
@@ -318,6 +369,7 @@ def build_lvrt_plan(
             profile = read_ui_profile(ui, LVRT_SCHEMA)
             phase_mode, nominal = baseline_ac_voltages(ui)
             grid_wait = lvrt_grid_wait_01s(ui)
+            on_power = _lvrt_power_rows(ui, dc_iv_resolver)
             if continuous:
                 started = append_acquisition_start(context, profile_rows)
                 metas = append_lvrt_profile(
@@ -327,6 +379,7 @@ def build_lvrt_plan(
                     nominal_voltages=nominal,
                     chroma_61800=chroma_61800,
                     grid_wait_01s=grid_wait,
+                    on_power=on_power,
                 )
                 append_acquisition_end(started, profile_rows)
             else:
@@ -340,6 +393,7 @@ def build_lvrt_plan(
                         nominal_voltages=nominal,
                         chroma_61800=chroma_61800,
                         grid_wait_01s=0,
+                        on_power=on_power,
                     )
                     append_acquisition_end(started, profile_rows)
                     metas.extend(row_metas)

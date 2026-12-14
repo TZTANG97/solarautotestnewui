@@ -15,6 +15,7 @@ def parse_freq_hz_list(raw_text: str) -> List[str]:
         tok = tok.strip().replace("Hz", "").replace("hz", "")
         if not tok or tok.startswith("#"):
             continue
+        tok = tok.split("@", 1)[0].strip()
         try:
             v = float(tok)
         except ValueError:
@@ -62,6 +63,7 @@ def append_freq_point_rows(
     dwell_01s,
     *,
     skip_freq_write: bool = False,
+    before_wait=None,
 ) -> None:
     """单点：改频率后驻留。
 
@@ -81,7 +83,20 @@ def append_freq_point_rows(
         else:
             out_rows.append(_row_ac_write("INST:EDIT ALL"))
             out_rows.append(_row_ac_write(f"FREQ {freq_hz}"))
+    if before_wait is not None:
+        before_wait()
     out_rows.append(_row_ac_wait(dwell_01s))
+
+
+def parse_freq_ladder_token(token: str):
+    """``50.3``、``50.3@120`` 或 ``49.1@120@10`` → (频率, 驻留秒或 None, 起始功率%或 None)。"""
+    parts = [part.strip() for part in str(token or "").replace("Hz", "").replace("hz", "").split("@")]
+    freq = parts[0] if parts else ""
+    if not freq:
+        return "", None, None
+    dwell = parts[1] if len(parts) > 1 and parts[1] else None
+    power = parts[2] if len(parts) > 2 and parts[2] else None
+    return freq, dwell, power
 
 
 def collect_freq_ladder_from_ui(ui_dialog) -> Tuple[List[str], str, Any, str]:
@@ -148,7 +163,20 @@ def collect_freq_points_with_per_step_dwell(ui_dialog) -> Tuple[List[Tuple[str, 
         freqs, volt, dwell_01s, src = collect_freq_ladder_from_ui(ui_dialog)
         if src != "list" or not freqs:
             return [], ""
-        return [(f, volt, dwell_01s) for f in freqs], "list"
+        points: List[Tuple[str, str, Any]] = []
+        for tok in re.split(r"[,，\s]+", ladder_text):
+            freq, dwell_s, power = parse_freq_ladder_token(tok)
+            if not freq:
+                continue
+            if dwell_s is None:
+                point_dwell = dwell_01s
+            else:
+                point_dwell = SetTimeFunction(float(dwell_s), "秒")
+            if power is None:
+                points.append((freq, volt, point_dwell))
+            else:
+                points.append((freq, volt, point_dwell, power))
+        return points, "list"
 
     points: List[Tuple[str, str, Any]] = []
     for i in range(3, 18):
@@ -259,6 +287,7 @@ def append_freq_ladder_commands(
     points: Sequence[Tuple[str, str, Any]],
     *,
     initial_freq: str | None = None,
+    on_power=None,
 ) -> Tuple[int, int]:
     """把频率台阶写入命令队列。
 
@@ -270,9 +299,19 @@ def append_freq_ladder_commands(
     start_index = len(str_array_test)
     step_cmds: List[list] = []
     prev_freq = (str(initial_freq).strip() if initial_freq is not None else "") or None
-    for freq, volt, dwell_01s in points:
+    power_state = {"prev": None}
+    for item in points:
+        freq, volt, dwell_01s = item[0], item[1], item[2]
+        power = item[3] if len(item) > 3 else None
         before = len(str_array_test)
         skip = prev_freq is not None and _freq_equal(prev_freq, freq)
+
+        def _before_wait(power=power):
+            if power is None or on_power is None or power == power_state["prev"]:
+                return
+            on_power(power)
+            power_state["prev"] = power
+
         append_freq_point_rows(
             str_array_test,
             phase_mode,
@@ -280,10 +319,41 @@ def append_freq_ladder_commands(
             freq,
             dwell_01s,
             skip_freq_write=skip,
+            before_wait=_before_wait if on_power is not None else None,
         )
         step_cmds.extend(str_array_test[before:])
         prev_freq = str(freq).strip()
     if step_cmds:
         str_array_test_step.append(step_cmds)
     return len(points), start_index
+
+
+def apply_ladder_dc_power(ui, pct) -> None:
+    """阶梯里写了起始功率%时，用步骤①已填的 IV，按这个百分比重算已勾选的直流。"""
+    import SCPITestWave as wave
+
+    for index, name in ((0, "DC1"), (1, "DC2"), (2, "DC3"), (3, "DC4")):
+        cb = getattr(ui, "checkBox_S1_DC%d" % (index + 1), None)
+        if cb is None or not cb.isChecked():
+            continue
+
+        def _plain(suffix: str, channel: int = index + 1) -> str:
+            widget = getattr(ui, "textEdit_S1_DC%d_%s" % (channel, suffix), None)
+            if widget is None or not hasattr(widget, "toPlainText"):
+                return ""
+            return widget.toPlainText().strip()
+
+        try:
+            result = wave.DCGetIVValueFunction(
+                _plain("VOLT"),
+                _plain("CURR"),
+                _plain("Voc"),
+                _plain("Isc"),
+                str(pct),
+                index,
+            )
+        except Exception:
+            continue
+        if isinstance(result, list):
+            wave.DC_IV_Commands_Set([], result, name)
 

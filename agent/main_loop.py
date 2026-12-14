@@ -791,6 +791,14 @@ def main(argv: Optional[list] = None) -> int:
     except Exception:
         pass
 
+    # 没网也先用上次拉成功的配置档和命令库
+    try:
+        from utils.local_pulled_config import restore_pulled_config
+
+        restore_pulled_config()
+    except Exception:
+        logger.debug("本机配置档读取失败", exc_info=True)
+
     # 启动时拉取台架参数记忆（仪器/试验上次保存）
     try:
         from utils.iot_bench_prefs import pull_from_cloud

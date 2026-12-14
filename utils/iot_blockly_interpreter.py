@@ -37,6 +37,23 @@ _RECONN_WIDGET_RE = re.compile(
 _RECONN_TYPES = frozenset(
     {"reconnect", "chonglian", "reconn", "重连", "重联", "重连测试"}
 )
+_SKIP_RECONN_WRITE = frozenset({"outp", "output"})
+_WIDGET_PREFIXES = (
+    "textEdit_",
+    "comboBox_",
+    "checkBox_",
+    "radio_",
+    "radioButton_",
+    "lineEdit_",
+    "spinBox_",
+)
+_DC_IV_WIDGETS = {
+    "Vmp": "textEdit_S1_DC1_VOLT",
+    "Imp": "textEdit_S1_DC1_CURR",
+    "Voc": "textEdit_S1_DC1_Voc",
+    "Isc": "textEdit_S1_DC1_Isc",
+    "PF": "textEdit_S1_DC1_PF",
+}
 
 
 def normalize_execution_mode(raw: Any) -> str:
@@ -246,27 +263,95 @@ def reconnect_points_from_steps(steps: Sequence[Dict[str, Any]]) -> List[int]:
     return order
 
 
+def _check_on(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("1", "true", "yes", "on", "开", "开启")
+
+
+def _analyzer_step_on(key: str) -> bool:
+    return key.startswith(
+        (
+            "checkBox_Set",
+            "radio_wt",
+            "radio_dew",
+            "radio_S2",
+            "radioButton_S2",
+        )
+    )
+
+
 def reconnect_widgets_from_steps(steps: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    """ReconnNVolt/Freq/Time → 重连对话框 textEdit_S{n}_*。"""
+    """积木写值 → 重连对话框。
+
+    交流上电、直流 IV、功率分析仪勾选、重联点都写进去。
+    积木没写到的勾选不动。上电 OUT ON 写到交流开关；链尾的 OUT OFF 不再把它关掉。
+    """
     out: Dict[str, Any] = {}
+    saw_dc = False
+    saw_analyzer_on = False
+    saw_out_on = False
     for st in steps or []:
         key = str(st.get("writeKey") or "")
-        matched = _RECONN_WRITE_RE.match(key)
-        if not matched:
+        if not key or key.lower().startswith("solar_"):
             continue
-        idx = int(matched.group(1))
-        sn = idx + 2
-        kind = matched.group(2).lower()
+        if key.lower() in _SKIP_RECONN_WRITE:
+            raw_out = str(st.get("value") or "").strip().upper()
+            if raw_out in ("ON", "1", "开启"):
+                saw_out_on = True
+                out["comboBox_S1_AC"] = "开启"
+            elif raw_out in ("OFF", "0", "关闭") and not saw_out_on:
+                out["comboBox_S1_AC"] = "关闭"
+            continue
         value = st.get("value")
-        if kind == "volt":
-            out[f"textEdit_S{sn}_AC_VOLT"] = value
-        elif kind == "freq":
-            out[f"textEdit_S{sn}_AC_FR"] = value
-        elif kind == "time":
-            out[f"textEdit_S{sn}_TIME"] = value
-            unit = str(st.get("unit") or "").strip()
+        unit = str(st.get("unit") or "").strip()
+        matched = _RECONN_WRITE_RE.match(key)
+        if matched:
+            idx = int(matched.group(1))
+            sn = idx + 2
+            kind = matched.group(2).lower()
+            if kind == "volt":
+                out[f"textEdit_S{sn}_AC_VOLT"] = value
+            elif kind == "freq":
+                out[f"textEdit_S{sn}_AC_FR"] = value
+            elif kind == "time":
+                out[f"textEdit_S{sn}_TIME"] = value
+                if unit:
+                    out[f"comboBox_S{sn}_TIME"] = unit
+            continue
+        if key == "VOLT":
+            out["textEdit_S1_AC_VOLT"] = value
+            out["textEdit_S1_AC_VOLT_2"] = value
+            out["textEdit_S1_AC_VOLT_3"] = value
+            continue
+        if key == "FREQ":
+            out["textEdit_S1_AC_FR"] = value
+            continue
+        if key == "Single_or_Three_Phase":
+            raw = str(value or "").strip()
+            out["comboBox_S1_AC_2"] = "单相" if raw in ("Single", "单相", "1") else "三相"
+            continue
+        if key == "WaitTime":
+            out["textEdit_S1_ACWaitTIME"] = value
             if unit:
-                out[f"comboBox_S{sn}_TIME"] = unit
+                out["comboBox_S1_ACWaitTIME"] = unit
+            continue
+        if key in _DC_IV_WIDGETS:
+            saw_dc = True
+            out[_DC_IV_WIDGETS[key]] = value
+            continue
+        if key.startswith(_WIDGET_PREFIXES):
+            if key.startswith(("checkBox_", "radio")):
+                on = _check_on(value)
+                out[key] = on
+                if on and _analyzer_step_on(key):
+                    saw_analyzer_on = True
+            else:
+                out[key] = value
+    if saw_dc:
+        out["checkBox_S1_DC1"] = True
+    if saw_analyzer_on:
+        out["checkBox_S2"] = True
     return out
 
 
@@ -313,6 +398,27 @@ def _interpret_reconnect(
         return False, msg, {"plan": plan}
 
     detail: Dict[str, Any] = {"plan": plan, "mode": EXECUTION_BLOCKLY_INTERPRET}
+
+    def _append_once(fallback: bool) -> Tuple[bool, str, Dict[str, Any]]:
+        """追加只进一次。失败不再重试，交给交接记失败，避免队列叠两遍。"""
+        if not append_fn:
+            return True, "无 append 回调", {**detail, "appended": False}
+        try:
+            append_fn()
+        except Exception as exc:
+            log(f"blockly_interpret 重连追加失败: {exc}")
+            detail["error"] = str(exc)
+            detail["appendError"] = True
+            detail["appended"] = False
+            return True, f"append_failed:{exc}", detail
+        detail["appended"] = True
+        if fallback:
+            detail["fallback"] = True
+            return True, "fallback_append", detail
+        detail["segmentPasses"] = order or "dialog_checkboxes"
+        return True, "ok_reconnect_append", detail
+
+    order: List[int] = []
     try:
         widgets = reconnect_widgets_from_steps(plan.get("steps") or [])
         missing: List[str] = []
@@ -329,12 +435,6 @@ def _interpret_reconnect(
             f"blockly_interpret 重连 计划 steps={plan.get('stepCount')} "
             f"points={order} missing={len(missing)}"
         )
-        if not append_fn:
-            return True, "无 append 回调", {**detail, "appended": False}
-        append_fn()
-        detail["appended"] = True
-        detail["segmentPasses"] = order or "dialog_checkboxes"
-        return True, "ok_reconnect_append", detail
     except Exception as exc:
         fb = (params or {}).get("fallbackDialogAppend", True)
         log(f"blockly_interpret 重连失败: {exc}")
@@ -342,12 +442,8 @@ def _interpret_reconnect(
         if fb is False:
             return True, f"interpret_failed:{exc}", {**detail, "appended": False}
         log("blockly_interpret 重连失败，回退 Dialog Append")
-        if append_fn:
-            append_fn()
-            detail["appended"] = True
-            detail["fallback"] = True
-            return True, "fallback_append", detail
-        return True, f"interpret_failed:{exc}", detail
+        return _append_once(True)
+    return _append_once(False)
 
 
 def try_run_blockly_interpret(

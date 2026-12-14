@@ -32,6 +32,31 @@ def _append_dewetron_tail(values, ui):
     )
 
 
+_RECONNECT_LIST_COLUMN = "RECONNECT_POINT_LIST_JSON"
+
+
+def _append_reconnect_list(values, ui):
+    """名单列加在表尾，旧文件按列名读，不挪前面的下标。"""
+    widget = getattr(ui, _RECONNECT_LIST_COLUMN, None)
+    raw = widget.toPlainText() if widget is not None and hasattr(widget, "toPlainText") else ""
+    if _RECONNECT_LIST_COLUMN in arrayRow1:
+        index = arrayRow1.index(_RECONNECT_LIST_COLUMN)
+        while len(values) <= index:
+            values.append("")
+        values[index] = raw
+        return
+    arrayRow1.append(_RECONNECT_LIST_COLUMN)
+    values.append(raw)
+
+
+def _restore_reconnect_list(config_dict, ui):
+    raw = config_dict.get(_RECONNECT_LIST_COLUMN) if isinstance(config_dict, dict) else None
+    widget = getattr(ui, _RECONNECT_LIST_COLUMN, None)
+    if raw in (None, "") or widget is None or not hasattr(widget, "setPlainText"):
+        return
+    widget.setPlainText(str(raw))
+
+
 def _restore_dewetron_tail(headers, values, ui):
     """Restore named DEWETRON data without requiring a newer dialog build."""
     try:
@@ -394,6 +419,7 @@ def Save_File_ThaiChongLian(kwargs):
         arrayRow2.append(checkBox_S2_WT5000)
 
         _append_dewetron_tail(arrayRow2, uithaichonglian)
+        _append_reconnect_list(arrayRow2, uithaichonglian)
 
         if uithaichonglian.radioButton_S2_WT3000.isChecked():
             result = Save_File_ThaiWT3000_Config(_PageWidgetFinder(uithaichonglian._wtStacked.widget(0)))
@@ -1102,6 +1128,7 @@ def Open_File_ThaiChongLian(kwargs):
                         strFlag = 1
 
                     _restore_dewetron_tail(result_list[0], result_list[1], uithaichonglian)
+                    _restore_reconnect_list(config_dict, uithaichonglian)
                 else:
                     print("no")
                     strFlag = "1"

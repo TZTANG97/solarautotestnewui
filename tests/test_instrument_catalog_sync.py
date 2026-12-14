@@ -31,6 +31,59 @@ def teardown_function():
     clear_dew_overrides()
 
 
+def test_empty_wt_catalog_keeps_previous_tokens():
+    from utils.wt_measure_catalog_sync import apply_wt_measure_catalog_from_client
+    from utils.wt_scpi_items import (
+        clear_catalog_token_overrides,
+        get_catalog_token_overrides,
+        set_catalog_token_overrides,
+    )
+
+    clear_catalog_token_overrides()
+    try:
+        set_catalog_token_overrides("1806", {"checkBox_SetU": "URMS"})
+
+        class _Client:
+            def get_wt_measure_commands(self, model):
+                return {"data": {"tokens": {}}}
+
+        apply_wt_measure_catalog_from_client(_Client(), models=("1806",))
+        kept = get_catalog_token_overrides("1806")
+        assert kept.get("1806", {}).get("checkBox_SetU") == "URMS"
+    finally:
+        clear_catalog_token_overrides()
+
+
+def test_catalog_file_survives_restart_and_empty_pull(tmp_path):
+    from utils.local_pulled_config import (
+        apply_catalogs_from_disk,
+        persist_catalog_from_summary,
+    )
+
+    path = tmp_path / "pulled_device_config.json"
+    set_ac_source_overrides({"VOLT": "VOLT:AC"}, family="61800")
+    set_dc_source_overrides("Chroma", {"dc_mode_preamble": "OUTP:MODE TABLE"})
+    persist_catalog_from_summary(
+        {"ac": {"61800": 1}, "dc": {"Chroma": 1}, "wt": {"1806": 0}},
+        path=path,
+        force=True,
+    )
+    clear_ac_source_overrides()
+    clear_dc_source_overrides()
+    assert get_ac_scpi_verb("VOLT", "VOLT", family="61800") == "VOLT"
+    apply_catalogs_from_disk(path)
+    assert get_ac_scpi_verb("VOLT", "VOLT", family="61800") == "VOLT:AC"
+    assert get_dc_mode_preamble("Chroma") == ["OUTP:MODE TABLE"]
+
+    persist_catalog_from_summary({"ac": {"61800": 0}, "dc": {}}, path=path, force=True)
+    clear_ac_source_overrides()
+    clear_dc_source_overrides()
+    apply_catalogs_from_disk(path)
+    assert get_ac_scpi_verb("VOLT", "VOLT", family="61800") == "VOLT:AC"
+    clear_ac_source_overrides()
+    clear_dc_source_overrides()
+
+
 def test_ac_volt_verb_override_in_setpoints():
     set_ac_source_overrides({"VOLT": "VOLT:LIN"})
     assert get_ac_scpi_verb("VOLT", "VOLT") == "VOLT:LIN"

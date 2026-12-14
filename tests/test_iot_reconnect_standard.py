@@ -12,7 +12,8 @@ def test_resolve_and_options():
     assert resolve_reconnect_standard_id(widgets={"solarStandard": "en50549"}) == "en50549"
     assert resolve_reconnect_standard_id(widgets={}) == "thai"
     ids = {o["id"] for o in list_reconnect_standard_options()}
-    assert ids == set(RECONNECT_STANDARD_DEFAULTS)
+    assert set(RECONNECT_STANDARD_DEFAULTS) <= ids
+    assert {"it_cei016", "it_cei021", "th_pea2026", "th_mea230"} <= ids
 
 
 def test_defaults_pairwise_distinct():

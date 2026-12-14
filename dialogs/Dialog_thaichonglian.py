@@ -112,7 +112,7 @@ class Ui_Dialog_thaichonglian(object):
         topLayout.addStretch()
 
         self._step_labels = []
-        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 重联测试1", "④ 重联测试2", "⑤ 重联测试3", "⑥ 重联测试4", "⑦ 重联测试5", "⑧ 关机设置"]
+        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 重联列表", "④ 重联测试2", "⑤ 重联测试3", "⑥ 重联测试4", "⑦ 重联测试5", "⑧ 关机设置"]
         for i, title in enumerate(step_titles):
             lbl = QtWidgets.QLabel(title)
             lbl.setObjectName(f"step_indicator_{i}")
@@ -671,6 +671,12 @@ class Ui_Dialog_thaichonglian(object):
         layout = QtWidgets.QVBoxLayout(page)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
+
+        from components.reconnect_point_list import ReconnectPointList
+
+        self.reconnectPointList = ReconnectPointList()
+        self.RECONNECT_POINT_LIST_JSON = self.reconnectPointList
+        layout.addWidget(self.reconnectPointList, 1)
 
         self.groupBox_3 = QtWidgets.QGroupBox()
         self.groupBox_3.setObjectName("groupBox_3")

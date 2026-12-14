@@ -274,7 +274,7 @@ class Ui_Dialog_thaiguopinjiangzai(object):
         self.textEdit_FrequencyLadder.setPlaceholderText("Hz")
         self.textEdit_FrequencyLadder.setText(_DEFAULT_F_LIST)
         self.textEdit_FrequencyLadder.setPlaceholderText(
-            "逗号分隔，如 50,50.25,50.7,51.15,50.7,50.25,50；可任意多点交叉扫频"
+            "每行一个频率。写成 50.3@120 表示这一行停 120 秒；再加 @10 表示起始功率 10%。不写 @ 时用下面的共用驻留"
         )
         g.addWidget(self.textEdit_FrequencyLadder, 1, 1, 1, 3)
 

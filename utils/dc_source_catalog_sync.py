@@ -40,6 +40,10 @@ def set_dc_source_overrides(brand: str, mapping: Optional[Mapping[str, str]]) ->
     }
 
 
+def get_dc_source_override_map(brand: str) -> Dict[str, str]:
+    return dict(_overrides_by_brand.get(_normalize_brand(brand)) or {})
+
+
 def clear_dc_source_overrides() -> None:
     _overrides_by_brand.clear()
 

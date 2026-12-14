@@ -36,10 +36,7 @@ def apply_wt_measure_catalog_from_client(client: Any, *, models: Optional[tuple]
                     set_rate_scpi_prefix(str(rate_tok).strip())
                 loaded[model] = len(tokens)
                 any_ok = True
-            else:
-                # 空字典：该型号尚未灌库，清掉旧覆盖以免脏数据
-                set_catalog_token_overrides(model, None)
-                loaded[model] = 0
+            # 空表不覆盖。线上没返回时留下上次拉到的命令。
         except Exception:
             logger.debug("拉取 WT 采集命令库失败 model=%s", model, exc_info=True)
     if not any_ok and not loaded:

@@ -112,7 +112,7 @@ $xd = @(
 $xf = @(
     "/XF", "*.pyc", "*.pyo", "*.log", "log.txt", "*.zip", "*.7z",
     "solar_agent.json", "solar_agent.sim.json", "solar_machine_id", "iot_bootstrap.json",
-    "iot_bench_prefs.json", "任命函_正式版.docx",
+    "iot_bench_prefs.json", "pulled_device_config.json", "任命函_正式版.docx",
     "光伏自动化_IOT线上对接与真机验收.xlsx", "iot_online_hw_acceptance.xlsx",
     "GF-00-002 Document Issue (Update) List.202609.xlsx",
     "GF-00-002文件发行（更新）清单 Document Issue (Update) List.202609.xlsx",

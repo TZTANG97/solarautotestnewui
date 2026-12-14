@@ -1558,6 +1558,7 @@ def _save_device_status(device_name, connected, resource="", extra=None):
                 brand=brand,
                 model=str(snap.get("model") or ""),
                 idn=str(snap.get("idn") or ""),
+                resource=str(resource or ""),
             )
     except Exception:
         pass
@@ -9123,7 +9124,13 @@ def thaichonglianAppend():
     global strAddTestFlag, chonglian_append_count, project_change, project_now
     if 'chonglian_append_count' not in globals():
         chonglian_append_count = 0
-    from utils.append_mode import apply_append_mode, begin_append_attempt, commit_append_if_success
+    from utils.append_mode import (
+        apply_append_mode,
+        begin_append_attempt,
+        commit_append_if_success,
+        restore_append_lists,
+        snapshot_append_lists,
+    )
     _flag, _chg, mode = apply_append_mode(
         globals(), project_name='重连', local_count=chonglian_append_count
     )
@@ -9134,7 +9141,24 @@ def thaichonglianAppend():
     if snapshot is not None:
         snapshot['previous_setting_flag'] = _prev_setting
     before_count = chonglian_append_count
-    thaichonglianSend()
+    saved_lists = snapshot_append_lists(globals())
+
+    def _drop_failed_reconnect():
+        restore_append_lists(globals(), saved_lists)
+        globals()['chonglian_append_count'] = before_count
+        globals()['strSettingTestFlag'] = _prev_setting
+        uithaichonglian.label_append_count.setText(str(before_count))
+        _sync_start_end_buttons()
+
+    try:
+        thaichonglianSend()
+    except Exception:
+        if str(globals().get('strSettingTestFlag') or '') != '1':
+            _drop_failed_reconnect()
+        raise
+    if str(globals().get('strSettingTestFlag') or '') != '1':
+        _drop_failed_reconnect()
+        return
     if not _normalize_generated_dewetron_rows('重连', snapshot):
         chonglian_append_count = before_count
         uithaichonglian.label_append_count.setText(str(before_count))
@@ -9464,110 +9488,22 @@ def thaichonglianSend():
             last_point=last,
         )
 
-    # step3
-    if uithaichonglian.checkBox_S3.isChecked():
-        strArrayTestStepSingle = []
-        S3_TIME_VALUE = uithaichonglian.textEdit_S3_TIME.toPlainText()
-        S3_TIME_UNIT = uithaichonglian.comboBox_S3_TIME.currentText()
-        fS3SetTime = float(S3_TIME_VALUE)
-        fS3SetTime = SetTimeFunction(fS3SetTime, S3_TIME_UNIT)
+    from utils.reconnect_commands import reconnect_run_points
 
-        S3ACVOLT = uithaichonglian.textEdit_S3_AC_VOLT.toPlainText()
-        S3ACFR = uithaichonglian.textEdit_S3_AC_FR.toPlainText()
-
+    _reconn_points = reconnect_run_points(uithaichonglian)
+    if _reconn_points:
         print("单相电" if S1ACEACHStatus == "单相" else "三相电")
-        _bs = len(strArrayTest)
-        append_volt_set(strArrayTest, S1ACEACHStatus, S3ACVOLT)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        _bs = len(strArrayTest)
-        append_freq_set(strArrayTest, S1ACEACHStatus, S3ACFR)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        strArrayTestStep.append(strArrayTestStepSingle)
-        _reconn_measure(strArrayTestStepSingle, 3, fS3SetTime)
-        strArrayTestStep.append(strArrayTestStepSingle)
-
-    # step4
-    if uithaichonglian.checkBox_S4.isChecked():
+    for _step_no, _volt, _freq, _dwell, _unit in _reconn_points:
         strArrayTestStepSingle = []
-        S4_TIME_VALUE = uithaichonglian.textEdit_S4_TIME.toPlainText()
-        S4_TIME_UNIT = uithaichonglian.comboBox_S4_TIME.currentText()
-        fS4SetTime = float(S4_TIME_VALUE)
-        fS4SetTime = SetTimeFunction(fS4SetTime, S4_TIME_UNIT)
-
-        S4ACVOLT = uithaichonglian.textEdit_S4_AC_VOLT.toPlainText()
-        S4ACFR = uithaichonglian.textEdit_S4_AC_FR.toPlainText()
-
+        fSetTime = SetTimeFunction(float(_dwell), _unit or "秒")
         _bs = len(strArrayTest)
-        append_volt_set(strArrayTest, S1ACEACHStatus, S4ACVOLT)
+        append_volt_set(strArrayTest, S1ACEACHStatus, _volt)
         strArrayTestStepSingle.extend(strArrayTest[_bs:])
         _bs = len(strArrayTest)
-        append_freq_set(strArrayTest, S1ACEACHStatus, S4ACFR)
+        append_freq_set(strArrayTest, S1ACEACHStatus, _freq)
         strArrayTestStepSingle.extend(strArrayTest[_bs:])
         strArrayTestStep.append(strArrayTestStepSingle)
-        _reconn_measure(strArrayTestStepSingle, 4, fS4SetTime)
-        strArrayTestStep.append(strArrayTestStepSingle)
-
-    # step5
-    if uithaichonglian.checkBox_S5.isChecked():
-        strArrayTestStepSingle = []
-        S5_TIME_VALUE = uithaichonglian.textEdit_S5_TIME.toPlainText()
-        S5_TIME_UNIT = uithaichonglian.comboBox_S5_TIME.currentText()
-        fS5SetTime = float(S5_TIME_VALUE)
-        fS5SetTime = SetTimeFunction(fS5SetTime, S5_TIME_UNIT)
-
-        S5ACVOLT = uithaichonglian.textEdit_S5_AC_VOLT.toPlainText()
-        S5ACFR = uithaichonglian.textEdit_S5_AC_FR.toPlainText()
-
-        _bs = len(strArrayTest)
-        append_volt_set(strArrayTest, S1ACEACHStatus, S5ACVOLT)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        _bs = len(strArrayTest)
-        append_freq_set(strArrayTest, S1ACEACHStatus, S5ACFR)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        strArrayTestStep.append(strArrayTestStepSingle)
-        _reconn_measure(strArrayTestStepSingle, 5, fS5SetTime)
-        strArrayTestStep.append(strArrayTestStepSingle)
-
-    # step6
-    if uithaichonglian.checkBox_S6.isChecked():
-        strArrayTestStepSingle = []
-        S6_TIME_VALUE = uithaichonglian.textEdit_S6_TIME.toPlainText()
-        S6_TIME_UNIT = uithaichonglian.comboBox_S6_TIME.currentText()
-        fS6SetTime = float(S6_TIME_VALUE)
-        fS6SetTime = SetTimeFunction(fS6SetTime, S6_TIME_UNIT)
-
-        S6ACVOLT = uithaichonglian.textEdit_S6_AC_VOLT.toPlainText()
-        S6ACFR = uithaichonglian.textEdit_S6_AC_FR.toPlainText()
-
-        _bs = len(strArrayTest)
-        append_volt_set(strArrayTest, S1ACEACHStatus, S6ACVOLT)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        _bs = len(strArrayTest)
-        append_freq_set(strArrayTest, S1ACEACHStatus, S6ACFR)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        strArrayTestStep.append(strArrayTestStepSingle)
-        _reconn_measure(strArrayTestStepSingle, 6, fS6SetTime)
-        strArrayTestStep.append(strArrayTestStepSingle)
-
-    # step7
-    if uithaichonglian.checkBox_S7.isChecked():
-        strArrayTestStepSingle = []
-        S7_TIME_VALUE = uithaichonglian.textEdit_S7_TIME.toPlainText()
-        S7_TIME_UNIT = uithaichonglian.comboBox_S7_TIME.currentText()
-        fS7SetTime = float(S7_TIME_VALUE)
-        fS7SetTime = SetTimeFunction(fS7SetTime, S7_TIME_UNIT)
-
-        S7ACVOLT = uithaichonglian.textEdit_S7_AC_VOLT.toPlainText()
-        S7ACFR = uithaichonglian.textEdit_S7_AC_FR.toPlainText()
-
-        _bs = len(strArrayTest)
-        append_volt_set(strArrayTest, S1ACEACHStatus, S7ACVOLT)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        _bs = len(strArrayTest)
-        append_freq_set(strArrayTest, S1ACEACHStatus, S7ACFR)
-        strArrayTestStepSingle.extend(strArrayTest[_bs:])
-        strArrayTestStep.append(strArrayTestStepSingle)
-        _reconn_measure(strArrayTestStepSingle, 7, fS7SetTime)
+        _reconn_measure(strArrayTestStepSingle, _step_no, fSetTime)
         strArrayTestStep.append(strArrayTestStepSingle)
 
     # step_end
@@ -18747,6 +18683,7 @@ def thaiguopinjiangzaiSend():
     if uiThaiGuoPinJiangZai.checkBox_S3.isChecked():
         from utils.overfreq_ladder_commands import (
             append_freq_ladder_commands,
+            apply_ladder_dc_power,
             collect_freq_points_with_per_step_dwell,
             sync_freq_list_to_legacy_cards,
         )
@@ -18770,6 +18707,7 @@ def thaiguopinjiangzaiSend():
             S1ACEACHStatus,
             _pts,
             initial_freq=uiThaiGuoPinJiangZai.textEdit_S1_AC_FR.toPlainText(),
+            on_power=lambda pct, _ui=uiThaiGuoPinJiangZai: apply_ladder_dc_power(_ui, pct),
         )
         _src_label = "list" if _src == "list" else "旧卡片"
         ui.textEdit_ReturnMessage.append(
@@ -19191,6 +19129,7 @@ def thaiqianpinshengzaiSend():
     if uiThaiQianPinShengZai.checkBox_S3.isChecked():
         from utils.overfreq_ladder_commands import (
             append_freq_ladder_commands,
+            apply_ladder_dc_power,
             collect_freq_points_with_per_step_dwell,
             sync_freq_list_to_legacy_cards,
         )
@@ -19214,6 +19153,7 @@ def thaiqianpinshengzaiSend():
             S1ACEACHStatus,
             _pts,
             initial_freq=uiThaiQianPinShengZai.textEdit_S1_AC_FR.toPlainText(),
+            on_power=lambda pct, _ui=uiThaiQianPinShengZai: apply_ladder_dc_power(_ui, pct),
         )
         _src_label = "list" if _src == "list" else "旧卡片"
         ui.textEdit_ReturnMessage.append(
@@ -26938,6 +26878,15 @@ def RunProject():
                 f"[run_loop] parse command#{i+1}/{len(strArrayTest)}, now_save_file={now_save_file}, "
                 f"WT_auto_messure_status={WT_auto_messure_status}, test_status={test_status}"
             )
+            # 积木比较。写、读、等待仍走下面各仪器原来的分支。
+            if strArrayTest[i][0] == "BLOCKLY":
+                from utils.blockly_dispatch import execute_blockly_row
+
+                if execute_blockly_row(strArrayTest[i]) == "end":
+                    strTestStatusFlag = "结束"
+                    break
+                i += 1
+                continue
             # ---------------- AC 分支 ----------------
             if strArrayTest[i][0] == "AC":
                 if strArrayTest[i][1] == "volt_check":
@@ -32656,6 +32605,18 @@ if __name__ == "__main__":
         raise
     except Exception as _upd_exc:
         print("[更新] 检查失败，继续打开: %s" % _upd_exc, flush=True)
+    try:
+        from utils.local_pulled_config import restore_pulled_config
+
+        _pulled = restore_pulled_config()
+        if _pulled.get("profiles") or _pulled.get("catalogs"):
+            print(
+                "[配置档] 已载入本机 profiles=%s catalogs=%s"
+                % (_pulled.get("profiles"), _pulled.get("catalogs")),
+                flush=True,
+            )
+    except Exception as _pulled_exc:
+        print("[配置档] 本机读取失败，继续打开: %s" % _pulled_exc, flush=True)
     global EQUList,dialog_windowguoqianpin
     global rm,ui,projectSecondList,uithaiguoqianya
     global flagstopwave,uithaichonglian,uithaiguoqianpin,dialog_windowguoqianya

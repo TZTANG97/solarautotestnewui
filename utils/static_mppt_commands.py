@@ -264,6 +264,7 @@ def build_static_mppt_bluesight_plan(
     pn_order=None,
     boot_at_first_point=False,
     segment_tag=False,
+    segment_gap_01s=0,
     record_mode=None,
 ) -> Dict[str, Any]:
     """生成蓝电静态 MPPT 命令计划（普通 AC/DC/WT 行，无 MPPT_step*）。"""
@@ -538,6 +539,11 @@ def build_static_mppt_bluesight_plan(
             settle = _row_ac_wait_idn(wait_01s, slot=9 if wt_continuous else 6)
             commands.append(settle)
             point_rows.append(settle)
+        # 段与段之间：新功率曲线已经发出，先等这段时间，再让下一行驻留去开录。
+        if segment_tag and point_index > 0 and int(segment_gap_01s or 0) > 0:
+            gap = _row_ac_wait_idn(int(segment_gap_01s), slot=9)
+            commands.append(gap)
+            point_rows.append(gap)
         this_dwell = int(job.get("dwell_01s") or dwell_01s)
         measure_01s_total += this_dwell
         append_matrix_dwell(

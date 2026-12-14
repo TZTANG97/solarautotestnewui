@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-按已连接的那一台，向 IOT 拉命令库和配置档，写入进程内覆盖表。
+按已连接的那一台，向 IOT 拉命令库和配置档。
 
 开软件时不拉全部型号。连上交流、直流、功率计或 DEW 之后，只更新这一台。
+拉成功的写进 config_files/pulled_device_config.json。下次没网先读这份。
 """
 from __future__ import annotations
 
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,17 @@ _PROFILE_FIRM = {
 _link_online: Dict[str, bool] = {}
 
 
+def _profile_slot(device_name: str, kind: str) -> str:
+    """直流按路号分开存。不能把每一路都写成 dc，否则后连上的会盖掉 DC1。"""
+    if kind == "dc":
+        digits = "".join(ch for ch in str(device_name or "") if ch.isdigit())
+        number = int(digits) if digits else 1
+        if number < 1:
+            number = 1
+        return "dc%d" % number
+    return kind or ""
+
+
 def device_kind(device_name: str) -> str:
     name = str(device_name or "").strip()
     if name in ("交流电源", "交流源"):
@@ -232,20 +244,41 @@ def publish_dc_command_list() -> None:
         logger.debug("刷新界面直流命令表跳过", exc_info=True)
 
 
+def _runtime_identity() -> Tuple[str, str]:
+    try:
+        from agent.instruments_snapshot import _identity_ctx
+
+        return (
+            str(_identity_ctx.get("python_id") or ""),
+            str(_identity_ctx.get("machine_id") or ""),
+        )
+    except Exception:
+        return "", ""
+
+
 def sync_linked_device(
     *,
     device_name: str,
     brand: str = "",
     model: str = "",
     idn: str = "",
+    resource: str = "",
+    python_id: str = "",
+    machine_id: str = "",
     client: Any = None,
     store: Any = None,
     repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """连上某一台后，只拉这一台的命令库和配置档。"""
+    """连上某一台后，只拉这一台的命令库和配置档。没网时用本机上次那份。"""
     kind = device_kind(device_name)
     if not kind:
         return {}
+    try:
+        from utils.local_pulled_config import restore_pulled_config
+
+        restore_pulled_config()
+    except Exception:
+        logger.debug("读本机配置档失败", exc_info=True)
     owned = client or build_client_from_cfg(repo_root=repo_root)
     if owned is None:
         logger.info("未配置台架令牌，%s 继续使用本机命令表", device_name)
@@ -294,15 +327,33 @@ def sync_linked_device(
                 equ_num=model_text,
                 device_type=kind,
             )
-            from utils.blockly_command_profile import store_reported_profiles
+            from utils.blockly_command_profile import STORE, business_equ_ids
 
             if isinstance(profile, dict) and profile:
-                summary["profile"] = store_reported_profiles([profile], store=store)
+                stamped = dict(profile)
+                slot = _profile_slot(device_name, kind)
+                stamped["deviceType"] = slot
+                stamped["slot"] = slot
+                pid, mid = _runtime_identity()
+                ids = business_equ_ids(
+                    kind=slot,
+                    python_id=python_id or pid,
+                    resource=resource,
+                    machine_id=machine_id or mid,
+                )
+                target = store if store is not None else STORE
+                summary["profile"] = 1 if target.replace(stamped, ids) else 0
             else:
                 summary["profile"] = 0
         except Exception:
             logger.debug("按连接设备拉配置档失败 device=%s", device_name, exc_info=True)
             summary["profile"] = 0
+    try:
+        from utils.local_pulled_config import persist_catalog_from_summary
+
+        persist_catalog_from_summary(summary)
+    except Exception:
+        logger.debug("命令库写入本机失败 device=%s", device_name, exc_info=True)
     logger.info("已按连接设备更新线上配置 device=%s %s", device_name, summary)
     return summary
 
@@ -313,6 +364,7 @@ def schedule_sync_linked_device(
     brand: str = "",
     model: str = "",
     idn: str = "",
+    resource: str = "",
 ) -> None:
     import threading
 
@@ -323,6 +375,7 @@ def schedule_sync_linked_device(
             "brand": brand,
             "model": model,
             "idn": idn,
+            "resource": resource,
         },
         daemon=True,
         name="catalog-sync",

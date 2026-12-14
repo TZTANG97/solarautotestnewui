@@ -116,6 +116,24 @@ def _max_segment_01s(commands: List[Any]) -> int:
     return longest
 
 
+def segment_gap_01s_from_ui(ui) -> int:
+    """每段之间等待，单位 0.1 秒。0 表示功率一到就录。空着也是 0。"""
+    panel = getattr(ui, "staticMpptPanel", None)
+    widget = getattr(panel, "textEdit_ConvSegWait", None) if panel is not None else None
+    if widget is None:
+        widget = getattr(ui, "textEdit_ConvSegWait", None)
+    if widget is None:
+        return 0
+    raw = widget.text() if hasattr(widget, "text") else widget.toPlainText()
+    text = str(raw or "").strip()
+    if not text:
+        return 0
+    seconds = float(text)
+    if seconds < 0:
+        raise ValueError("negative")
+    return int(round(seconds * 10.0))
+
+
 def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
     """功率从 5% 走到 100%。每个功率段单独录一个文件，两台仍写进这一个文件。"""
     from utils.wt_recording_mode import MODE_SPLIT
@@ -125,6 +143,10 @@ def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
     # 静态 MPPT 启机用额定 100%。转换效率要从 5% 轻载走起，不能先打满。
     kwargs["boot_at_first_point"] = True
     kwargs["segment_tag"] = True
+    try:
+        kwargs["segment_gap_01s"] = segment_gap_01s_from_ui(ui)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "每段之间等待时间格式错误"}
     # 不看功率计页上的连续录。转换效率按功率段分文件。
     kwargs["record_mode"] = MODE_SPLIT
     from utils.wt_pair_efficiency import merge_pair_into_config

@@ -7,14 +7,51 @@ from utils.matrix_recording_commands import row_wt_async_marker
 from utils.wt_recording_mode import MODE_CONTINUOUS, reconnect_recommended_filenames
 
 
-def enabled_reconnect_steps(ui):
-    """返回已勾选的重连工况步骤号 [3..7]。"""
+def reconnect_run_points(ui):
+    """有重联列表时按表逐行；否则用五个固定页。
+
+    返回 [(步骤号, 电压, 频率, 采集值, 单位), ...]。列表行的步骤号从 3 起编，
+    只用于分开录的文件名，不表示还停在五个旧页上。
+    """
+    widget = getattr(ui, "RECONNECT_POINT_LIST_JSON", None)
+    raw = None
+    if widget is not None and hasattr(widget, "toPlainText"):
+        raw = widget.toPlainText()
+    elif isinstance(widget, str):
+        raw = widget
+    if raw is not None and str(raw).strip() not in ("", "[]"):
+        from utils.reconnect_point_list import enabled_reconnect_rows
+
+        rows = enabled_reconnect_rows(raw)
+        if rows:
+            return [
+                (index + 3, row["volt"], row["freq"], row["dwell"], row.get("unit") or "秒")
+                for index, row in enumerate(rows)
+            ]
     out = []
     for step_no in (3, 4, 5, 6, 7):
         cb = getattr(ui, "checkBox_S%d" % step_no, None)
-        if cb is not None and cb.isChecked():
-            out.append(step_no)
+        if cb is None or not cb.isChecked():
+            continue
+        volt = getattr(ui, "textEdit_S%d_AC_VOLT" % step_no, None)
+        freq = getattr(ui, "textEdit_S%d_AC_FR" % step_no, None)
+        dwell = getattr(ui, "textEdit_S%d_TIME" % step_no, None)
+        unit = getattr(ui, "comboBox_S%d_TIME" % step_no, None)
+        out.append(
+            (
+                step_no,
+                volt.toPlainText() if volt is not None else "",
+                freq.toPlainText() if freq is not None else "",
+                dwell.toPlainText() if dwell is not None else "",
+                unit.currentText() if unit is not None else "秒",
+            )
+        )
     return out
+
+
+def enabled_reconnect_steps(ui):
+    """返回要执行的重连步骤号。列表模式下从 3 连续编号。"""
+    return [item[0] for item in reconnect_run_points(ui)]
 
 
 def recommended_reconnect_names(ui, mode: str = MODE_CONTINUOUS):

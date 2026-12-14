@@ -52,6 +52,13 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
         self.comboBox_Static_ff.addItems(list(FF_BY_MATERIAL))
         grid.addWidget(QtWidgets.QLabel("每点测量时间 (min)"), 0, 0)
         grid.addWidget(self.textEdit_Static_measure_min, 0, 1)
+        self.label_ConvSegWait = QtWidgets.QLabel("每段之间等待 (s)")
+        self.label_ConvSegWait.setObjectName("label_ConvSegWait")
+        self.textEdit_ConvSegWait = self._line("textEdit_ConvSegWait", "0")
+        self.label_ConvSegWait.hide()
+        self.textEdit_ConvSegWait.hide()
+        grid.addWidget(self.label_ConvSegWait, 0, 2)
+        grid.addWidget(self.textEdit_ConvSegWait, 0, 3)
         grid.addWidget(QtWidgets.QLabel("Vmin (V)"), 1, 0)
         grid.addWidget(self.textEdit_Static_vmin, 1, 1)
         grid.addWidget(QtWidgets.QLabel("Vnom (V)"), 1, 2)
@@ -162,8 +169,11 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
         self._hint.setText(
             "三个电压点共用一个 Pmpp。功率从 5% 走到 100%。"
             "下面表格里的功率 P 和测量时间可以直接改，不改就跟上面的 Pmpp 和每点测量时间走。"
+            "换到下一段功率后，先等「每段之间等待」，再开始录这一段。0 表示功率一到就录。"
             "这里只给直流源发曲线。交流、直流有功由两台功率计测量。"
         )
+        self.label_ConvSegWait.show()
+        self.textEdit_ConvSegWait.show()
         self._plot_box.hide()
         self.label_eta.hide()
         self._emit()
