@@ -613,17 +613,14 @@ def append_ovuf_condition_sequence(
 
 
 def ovuf_sweep_project(step_no: int) -> str:
-    """步骤3/4扫电压，步骤5/6以及相位页附加段扫频率。
-
-    不再跟步骤7上的「测试项目」走，避免四段被收成同一种过欠压。
-    """
+    """步骤3/4扫电压，步骤5/6扫频率。"""
     if int(step_no) in (3, 4):
         return "过欠压"
     return "过欠频"
 
 
 def enabled_ovuf_segments(ui):
-    """优先工况列表；否则已勾选 S3~S8 扫段。"""
+    """优先工况列表；否则已勾选的过压、欠压、过频、欠频扫描表。"""
     cond = read_ovuf_condition_rows(ui)
     if cond:
         segs = []
@@ -649,7 +646,7 @@ def enabled_ovuf_segments(ui):
             )
         return segs
     segs = []
-    for step_no in (3, 4, 5, 6, 7, 8):
+    for step_no in (3, 4, 5, 6):
         cb = getattr(ui, "checkBox_S%d" % step_no, None)
         if cb is None or not cb.isChecked():
             continue

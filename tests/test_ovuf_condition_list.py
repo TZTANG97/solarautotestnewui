@@ -35,9 +35,11 @@ def ovuf_ui(qapp):
     return ui
 
 
-def test_dialog_keeps_eight_steps_and_empty_scan_lists(ovuf_ui):
-    assert len(ovuf_ui._step_labels) == 8
-    assert ovuf_ui.stackedWidget.count() == 8
+def test_dialog_keeps_seven_steps_and_empty_scan_lists(ovuf_ui):
+    assert len(ovuf_ui._step_labels) == 7
+    assert ovuf_ui.stackedWidget.count() == 7
+    assert "测试相位" not in ovuf_ui._step_labels[-2].text()
+    assert "关机" in ovuf_ui._step_labels[-1].text()
     assert not hasattr(ovuf_ui, "ovufConditionList")
     assert ovuf_ui.checkBox_S3 is not None
     assert ovuf_ui.textEdit_S3_Step_Size is not None

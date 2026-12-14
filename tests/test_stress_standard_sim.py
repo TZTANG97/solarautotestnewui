@@ -151,6 +151,14 @@ def test_pea_frequency_and_lvrt_lists_follow_the_sheet():
     assert lvrt[0]["l1"] is True and lvrt[0]["l3"] is True
     single = next(row for row in lvrt if row["label"].startswith("单相对地 L1 10%"))
     assert single["l1"] is True and single["l2"] is False and single["p_pct"] == 10
+    guopin_rows = json.loads(guopin["FREQ_LADDER_LIST_JSON"])
+    assert len(guopin_rows) == 8
+    assert guopin_rows[1]["volt"] == "220"
+    assert guopin_rows[1]["freq"] == "50.3"
+    assert guopin_rows[1]["dwell"] == "120"
+    assert guopin_rows[1]["power"] == "100"
+    qianpin_rows = json.loads(qianpin["FREQ_LADDER_LIST_JSON"])
+    assert any(row["freq"] == "49.1" and row["power"] == "10" and row["volt"] == "220" for row in qianpin_rows)
     assert guopin["textEdit_S1_AC_VOLT"] == "220"
     assert qianpin["textEdit_S1_AC_VOLT"] == "220"
     assert stress_widgets("lvrt", "th_pea2026")["textEdit_S1_AC_VOLT"] == "220"

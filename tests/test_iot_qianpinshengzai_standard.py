@@ -27,6 +27,9 @@ def test_defaults_pairwise_distinct():
 def test_apply_force_and_fill_empty():
     thai = apply_qianpinshengzai_standard_to_widgets({}, "thai", force=True)
     assert thai["textEdit_FrequencyLadder_TIME"] == "60"
+    import json
+    thai_rows = json.loads(thai["FREQ_LADDER_LIST_JSON"])
+    assert any(row["freq"] == "49.0" and row["volt"] == "230" and row["dwell"] == "60" for row in thai_rows)
     assert "49.0" in thai["textEdit_FrequencyLadder"]
     assert thai["comboBox_S1_AC_2"] == "单相"
 

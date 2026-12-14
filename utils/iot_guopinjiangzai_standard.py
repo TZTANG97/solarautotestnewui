@@ -158,7 +158,9 @@ def apply_guopinjiangzai_standard_to_widgets(
         cur = out.get(k)
         if cur is None or cur == "":
             out[k] = v
-    return out
+    from utils.freq_ladder_list import ensure_freq_ladder_list
+
+    return ensure_freq_ladder_list(out)
 
 
 def apply_guopinjiangzai_standard_to_ui(

@@ -518,6 +518,10 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             "_qianpinFList": "50@5@100,49.7@120@100,50@5@10,49.1@120@10,50@5@10,48.7@120@10,50@5@10,47.9@120@10,50@5@10,47@10@10",
         }
     )
+    from utils.freq_ladder_list import ensure_freq_ladder_list
+
+    guopin = ensure_freq_ladder_list(guopin)
+    qianpin = ensure_freq_ladder_list(qianpin)
 
     lvrt = _ac()
     lvrt.update(_rated_volts("220"))

@@ -112,7 +112,7 @@ class Ui_Dialog_thaiqianpinshengzai(object):
         topLayout.addStretch()
 
         self._step_labels = []
-        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 欠频设置", "④ 关机设置"]
+        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 频率台阶", "④ 关机设置"]
         for i, title in enumerate(step_titles):
             lbl = QtWidgets.QLabel(title)
             lbl.setObjectName(f"step_indicator_{i}")
@@ -251,55 +251,17 @@ class Ui_Dialog_thaiqianpinshengzai(object):
         layout.addWidget(self.checkBox_S3)
 
         _DEFAULT_F_LIST = "50,49.75,49.5,49.25,49.0,49.25,49.5,49.75,50"
-        ladder_grp = QtWidgets.QGroupBox("欠频频率 list（连续录 1 条；点数不限，可交叉往返）")
-        ladder_grp.setStyleSheet(
-            "QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; "
-            "padding-top: 8px; font-weight: bold; }"
+        from components.freq_ladder_point_list import install_freq_ladder_list
+
+        install_freq_ladder_list(
+            self,
+            page,
+            layout,
+            _DEFAULT_F_LIST,
+            "频率台阶（每行自己的电压、频率、驻留、起始功率）",
         )
-        g = QtWidgets.QGridLayout(ladder_grp)
-        g.setSpacing(8)
-        g.setContentsMargins(12, 20, 12, 12)
 
-        g.addWidget(QtWidgets.QLabel("交流电压(V)："), 0, 0)
-        self.textEdit_FrequencyLadder_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_FrequencyLadder_VOLT.setObjectName("textEdit_FrequencyLadder_VOLT")
-        self.textEdit_FrequencyLadder_VOLT.setFixedSize(80, 28)
-        self.textEdit_FrequencyLadder_VOLT.setText("230")
-        g.addWidget(self.textEdit_FrequencyLadder_VOLT, 0, 1)
-
-        g.addWidget(QtWidgets.QLabel("频率Hz(list)："), 1, 0)
-        from components.comma_segment_edit import CommaSegmentEdit
-        self.textEdit_FrequencyLadder = CommaSegmentEdit(value_header="频率", unit="Hz")
-        self.textEdit_FrequencyLadder.setObjectName("textEdit_FrequencyLadder")
-        self.textEdit_FrequencyLadder.setPlaceholderText("Hz")
-        self.textEdit_FrequencyLadder.setText(_DEFAULT_F_LIST)
-        self.textEdit_FrequencyLadder.setPlaceholderText(
-            "每行一个频率。写成 49.1@120@10 表示停 120 秒、起始功率 10%。不写 @ 时用下面的共用驻留"
-        )
-        g.addWidget(self.textEdit_FrequencyLadder, 1, 1, 1, 3)
-
-        g.addWidget(QtWidgets.QLabel("每点驻留："), 2, 0)
-        self.textEdit_FrequencyLadder_TIME = QtWidgets.QTextEdit()
-        self.textEdit_FrequencyLadder_TIME.setObjectName("textEdit_FrequencyLadder_TIME")
-        self.textEdit_FrequencyLadder_TIME.setFixedSize(80, 28)
-        self.textEdit_FrequencyLadder_TIME.setText("60")
-        g.addWidget(self.textEdit_FrequencyLadder_TIME, 2, 1)
-        self.comboBox_FrequencyLadder_TIME = QtWidgets.QComboBox()
-        self.comboBox_FrequencyLadder_TIME.setObjectName("comboBox_FrequencyLadder_TIME")
-        self.comboBox_FrequencyLadder_TIME.addItems(["秒", "毫秒", "分钟"])
-        self.comboBox_FrequencyLadder_TIME.setCurrentText("秒")
-        self.comboBox_FrequencyLadder_TIME.setFixedWidth(80)
-        g.addWidget(self.comboBox_FrequencyLadder_TIME, 2, 2)
-
-        tip = QtWidgets.QLabel(
-            "与过频降载 / 静态 QU 相同：填 list 即可，不再受 15 个固定步骤限制。"
-            "提交后 WT 连续录 1 条曲线，整段变频都会进同一文件。"
-        )
-        tip.setStyleSheet("color: #64748b; font-weight: normal; font-size: 11px;")
-        tip.setWordWrap(True)
-        g.addWidget(tip, 3, 0, 1, 4)
-        layout.addWidget(ladder_grp)
-
+        visible_s3 = self.checkBox_S3
         legacy = QtWidgets.QWidget()
         legacy.setVisible(False)
         legacy_layout = QtWidgets.QVBoxLayout(legacy)
@@ -309,16 +271,21 @@ class Ui_Dialog_thaiqianpinshengzai(object):
             suffix = f"S{step_index}"
             title = f"欠频 {i + 1}"
             card = self._build_underfreq_card(step_index, suffix, title)
+            if step_index == 3:
+                hidden_cb = card.findChild(QtWidgets.QCheckBox, "checkBox_S3")
+                if hidden_cb is not None and hidden_cb is not visible_s3:
+                    hidden_cb.setObjectName("checkBox_S3_legacy")
             legacy_layout.addWidget(card)
-        main_s3 = self.checkBox_S3
         layout.addWidget(legacy)
-        self.checkBox_S3 = main_s3
+        self.checkBox_S3 = visible_s3
 
         layout.addStretch()
         self.stackedWidget.addWidget(page)
 
         def _toggle_ladder(checked):
-            ladder_grp.setEnabled(checked)
+            group = getattr(self, "freqLadderGroup", None)
+            if group is not None:
+                group.setEnabled(checked)
 
         self.checkBox_S3.toggled.connect(_toggle_ladder)
 

@@ -611,6 +611,9 @@ def Save_File_ThaiGuoPinJiangZai(kwargs):
         arrayRow2.append(_flu.currentIndex() if _flu is not None else 0)
 
         _append_dewetron_tail(arrayRow2, uithaiGuoPinJiangZai)
+        from utils.freq_ladder_list import append_freq_ladder_column
+
+        append_freq_ladder_column(arrayRow1, arrayRow2, uithaiGuoPinJiangZai)
 
         if uithaiGuoPinJiangZai.radioButton_S2_WT3000.isChecked():
             result = Save_File_ThaiWT3000_Config(_PageWidgetFinder(uithaiGuoPinJiangZai._wtStacked.widget(0)))
@@ -1701,6 +1704,9 @@ def Open_File_ThaiGuoPinJiangZai(kwargs):
                                     pass
                         if not _has_ladder:
                             sync_legacy_cards_to_freq_list(uithaiGuoPinJiangZai)
+                        from utils.freq_ladder_list import restore_freq_ladder_list
+
+                        restore_freq_ladder_list(uithaiGuoPinJiangZai, config_dict)
                     except Exception:
                         pass
 

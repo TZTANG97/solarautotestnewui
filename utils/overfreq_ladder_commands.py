@@ -63,25 +63,29 @@ def append_freq_point_rows(
     dwell_01s,
     *,
     skip_freq_write: bool = False,
+    write_volt: bool = False,
     before_wait=None,
 ) -> None:
     """单点：改频率后驻留。
 
     三相必须用 INST:EDIT ALL + 一次 FREQ（对齐过欠频免疫），禁止 EACH/NSEL
     分相逐相改频：分相切换期间三相频率短暂不一致，易触发逆变器延时跳机。
-    电压已在 S1 设定，台阶内不再反复写 VOLT，避免额外扰动。
+    电压和上一点相同不再写 VOLT。这一行电压变了才补 VOLT。
 
     skip_freq_write: 与上一频点（或 S1）相同时只驻留、不重发 FREQ，
     避免并网后再写同一频率造成短时扰动跳机。
     """
     volt = str(volt).strip() or "230"
     freq_hz = str(freq_hz).strip()
-    if not skip_freq_write:
-        if phase_mode == "单相":
-            out_rows.append(_row_ac_write(f"VOLT {volt}"))
-            out_rows.append(_row_ac_write(f"FREQ {freq_hz}"))
-        else:
+    single = phase_mode == "单相"
+    emit_freq = not skip_freq_write
+    emit_volt = bool(write_volt) or (single and emit_freq)
+    if emit_volt or emit_freq:
+        if not single:
             out_rows.append(_row_ac_write("INST:EDIT ALL"))
+        if emit_volt:
+            out_rows.append(_row_ac_write(f"VOLT {volt}"))
+        if emit_freq:
             out_rows.append(_row_ac_write(f"FREQ {freq_hz}"))
     if before_wait is not None:
         before_wait()
@@ -148,16 +152,52 @@ def collect_freq_ladder_from_ui(ui_dialog) -> Tuple[List[str], str, Any, str]:
     return freqs, volt, dwell_01s, "cards"
 
 
+def _points_from_ladder_table(ui_dialog):
+    """表格里有行就按行取电压、频率、驻留、起始功率。没有这张表时返回 None。"""
+    widget = getattr(ui_dialog, "FREQ_LADDER_LIST_JSON", None)
+    if widget is None or not hasattr(widget, "toPlainText"):
+        return None
+    from utils.freq_ladder_list import parse_freq_ladder_list
+
+    parsed = parse_freq_ladder_list(widget.toPlainText())
+    if not parsed:
+        return None
+    points: List[Tuple[str, str, Any]] = []
+    for row in parsed:
+        if row.get("enabled") is False:
+            continue
+        freq = str(row.get("freq") or "").strip()
+        if not freq:
+            continue
+        volt = str(row.get("volt") or "").strip() or "230"
+        raw = str(row.get("dwell") or "").strip() or "60"
+        unit = str(row.get("unit") or "秒").strip() or "秒"
+        try:
+            dwell_01s = SetTimeFunction(float(raw), unit)
+        except (TypeError, ValueError):
+            dwell_01s = SetTimeFunction(60.0, "秒")
+        power = str(row.get("power") or "").strip()
+        if power:
+            points.append((freq, volt, dwell_01s, power))
+        else:
+            points.append((freq, volt, dwell_01s))
+    return points
+
+
 def collect_freq_points_with_per_step_dwell(ui_dialog) -> Tuple[List[Tuple[str, str, Any]], str]:
     """
-    返回 [(freq, volt, dwell_01s), ...] 与 source。
-    list 模式：每点共用 volt/dwell；cards 模式：每点可用各自时间。
+    返回 [(freq, volt, dwell_01s) 或再加起始功率, ...] 与 source。
+    有频率台阶表时每行用自己的电压；否则仍读旧的频率串或卡片。
     """
     ladder = getattr(ui_dialog, "textEdit_FrequencyLadder", None)
     ladder_text = ladder.toPlainText().strip() if ladder is not None else ""
     master = getattr(ui_dialog, "checkBox_S3", None)
     if master is not None and not master.isChecked():
         return [], ""
+
+    table_points = _points_from_ladder_table(ui_dialog)
+    if table_points is not None:
+        return table_points, "list"
 
     if ladder_text:
         freqs, volt, dwell_01s, src = collect_freq_ladder_from_ui(ui_dialog)
@@ -200,8 +240,44 @@ def collect_freq_points_with_per_step_dwell(ui_dialog) -> Tuple[List[Tuple[str, 
     return points, ("cards" if points else "")
 
 
+def _write_legacy_cards(ui_dialog, rows, max_cards: int) -> None:
+    for i in range(max_cards):
+        step = i + 3
+        cb = getattr(ui_dialog, f"checkBox_S{step}", None)
+        fr_w = getattr(ui_dialog, f"textEdit_S{step}_AC_FR", None)
+        v_w = getattr(ui_dialog, f"textEdit_S{step}_AC_VOLT", None)
+        t_w = getattr(ui_dialog, f"textEdit_S{step}_TIME", None)
+        t_u = getattr(ui_dialog, f"comboBox_S{step}_TIME", None)
+        if i < len(rows):
+            row = rows[i]
+            if cb is not None and cb.text() != "启用频率台阶":
+                cb.setChecked(True)
+            if fr_w is not None:
+                fr_w.setPlainText(str(row["freq"]))
+            if v_w is not None:
+                v_w.setPlainText(str(row["volt"]))
+            if t_w is not None:
+                t_w.setPlainText(str(row["dwell"]))
+            if t_u is not None and hasattr(t_u, "setCurrentText"):
+                t_u.setCurrentText(str(row.get("unit") or "秒"))
+        elif cb is not None and cb.text() != "启用频率台阶":
+            cb.setChecked(False)
+
+
 def sync_freq_list_to_legacy_cards(ui_dialog, max_cards: int = 15) -> None:
-    """把 FrequencyLadder 展开写入 S3~S17，供旧 Open/Save 格式兼容。"""
+    """把频率台阶写入 S3~S17，供旧 Open/Save 格式兼容。有表时每张卡片用自己的电压和驻留。"""
+    widget = getattr(ui_dialog, "FREQ_LADDER_LIST_JSON", None)
+    if widget is not None and hasattr(widget, "toPlainText"):
+        from utils.freq_ladder_list import parse_freq_ladder_list
+
+        rows = [
+            row
+            for row in parse_freq_ladder_list(widget.toPlainText())
+            if row.get("enabled") is not False and str(row.get("freq") or "").strip()
+        ]
+        _write_legacy_cards(ui_dialog, rows, max_cards)
+        return
+
     ladder = getattr(ui_dialog, "textEdit_FrequencyLadder", None)
     if ladder is None:
         return
@@ -280,6 +356,71 @@ def sync_legacy_cards_to_freq_list(ui_dialog) -> None:
         time_u.setCurrentIndex(unit_idx)
 
 
+def freq_ladder_dwell_01s(ui_dialog):
+    """台阶驻留合计（0.1 秒）和点数。有表时按每一行相加，不再用第一行乘点数。"""
+    master = getattr(ui_dialog, "checkBox_S3", None)
+    if master is not None and hasattr(master, "isChecked") and not master.isChecked():
+        return 0.0, 0
+
+    table_points = _points_from_ladder_table(ui_dialog)
+    if table_points is not None:
+        total = 0.0
+        for item in table_points:
+            try:
+                total += float(item[2])
+            except (TypeError, ValueError):
+                continue
+        return total, len(table_points)
+
+    ladder = getattr(ui_dialog, "textEdit_FrequencyLadder", None)
+    ladder_text = ladder.toPlainText().strip() if ladder is not None else ""
+    if ladder_text:
+        time_w = getattr(ui_dialog, "textEdit_FrequencyLadder_TIME", None)
+        time_u = getattr(ui_dialog, "comboBox_FrequencyLadder_TIME", None)
+        raw = (time_w.toPlainText().strip() if time_w is not None else "60") or "60"
+        unit = time_u.currentText() if time_u is not None else "秒"
+        try:
+            shared = float(SetTimeFunction(float(raw), unit))
+        except (TypeError, ValueError):
+            shared = 600.0
+        total = 0.0
+        count = 0
+        for tok in re.split(r"[,，\s]+", ladder_text):
+            freq, dwell_s, _power = parse_freq_ladder_token(tok)
+            if not freq:
+                continue
+            if dwell_s is None:
+                total += shared
+            else:
+                try:
+                    total += float(SetTimeFunction(float(dwell_s), "秒"))
+                except (TypeError, ValueError):
+                    total += shared
+            count += 1
+        if count:
+            return total, count
+
+    total = 0.0
+    count = 0
+    for i in range(3, 18):
+        cb = getattr(ui_dialog, f"checkBox_S{i}", None)
+        if cb is None or not cb.isChecked():
+            continue
+        te = getattr(ui_dialog, f"textEdit_S{i}_TIME", None)
+        combo = getattr(ui_dialog, f"comboBox_S{i}_TIME", None)
+        if te is None or combo is None:
+            continue
+        raw = (te.toPlainText() or "").strip()
+        if raw == "":
+            continue
+        try:
+            total += float(SetTimeFunction(float(raw), combo.currentText()))
+            count += 1
+        except (TypeError, ValueError):
+            continue
+    return total, count
+
+
 def append_freq_ladder_commands(
     str_array_test: List[list],
     str_array_test_step: List[list],
@@ -287,24 +428,29 @@ def append_freq_ladder_commands(
     points: Sequence[Tuple[str, str, Any]],
     *,
     initial_freq: str | None = None,
+    initial_volt: str | None = None,
     on_power=None,
 ) -> Tuple[int, int]:
     """把频率台阶写入命令队列。
 
     返回 (点数, 台阶起始下标)。initial_freq 为 S1 已设定频率时，
     首点若相同则跳过 FREQ 重写，只保留驻留。
+    initial_volt 为 S1 已设定电压时，这一行电压没变就不重写 VOLT。
     """
     if not points:
         return 0, len(str_array_test)
     start_index = len(str_array_test)
     step_cmds: List[list] = []
     prev_freq = (str(initial_freq).strip() if initial_freq is not None else "") or None
+    prev_volt = (str(initial_volt).strip() if initial_volt is not None else "") or None
     power_state = {"prev": None}
     for item in points:
         freq, volt, dwell_01s = item[0], item[1], item[2]
         power = item[3] if len(item) > 3 else None
         before = len(str_array_test)
         skip = prev_freq is not None and _freq_equal(prev_freq, freq)
+        point_volt = str(volt).strip() or "230"
+        write_volt = prev_volt is not None and not _freq_equal(prev_volt, point_volt)
 
         def _before_wait(power=power):
             if power is None or on_power is None or power == power_state["prev"]:
@@ -315,14 +461,16 @@ def append_freq_ladder_commands(
         append_freq_point_rows(
             str_array_test,
             phase_mode,
-            volt,
+            point_volt,
             freq,
             dwell_01s,
             skip_freq_write=skip,
+            write_volt=write_volt,
             before_wait=_before_wait if on_power is not None else None,
         )
         step_cmds.extend(str_array_test[before:])
         prev_freq = str(freq).strip()
+        prev_volt = point_volt
     if step_cmds:
         str_array_test_step.append(step_cmds)
     return len(points), start_index

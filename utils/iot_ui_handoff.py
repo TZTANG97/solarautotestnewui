@@ -168,6 +168,9 @@ def collect_widget_values(root_widget) -> Dict[str, Any]:
         reconnect_list = getattr(root_widget, "RECONNECT_POINT_LIST_JSON", None)
         if reconnect_list is not None and hasattr(reconnect_list, "toPlainText"):
             out["RECONNECT_POINT_LIST_JSON"] = reconnect_list.toPlainText()
+        freq_ladder = getattr(root_widget, "FREQ_LADDER_LIST_JSON", None)
+        if freq_ladder is not None and hasattr(freq_ladder, "toPlainText"):
+            out["FREQ_LADDER_LIST_JSON"] = freq_ladder.toPlainText()
         panel = getattr(root_widget, "en50530Panel", None)
         if panel is not None and hasattr(panel, "get_bundle_json"):
             raw = panel.get_bundle_json()
@@ -378,6 +381,17 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
             continue
         if key in ("RECONNECT_POINT_LIST_JSON", "reconnect_point_list_json"):
             target = getattr(root_widget, "RECONNECT_POINT_LIST_JSON", None)
+            try:
+                if target is not None and hasattr(target, "setPlainText"):
+                    target.setPlainText("" if val is None else str(val))
+                    continue
+            except Exception:
+                missing.append(key)
+                continue
+            missing.append(key)
+            continue
+        if key in ("FREQ_LADDER_LIST_JSON", "freq_ladder_list_json"):
+            target = getattr(root_widget, "FREQ_LADDER_LIST_JSON", None)
             try:
                 if target is not None and hasattr(target, "setPlainText"):
                     target.setPlainText("" if val is None else str(val))

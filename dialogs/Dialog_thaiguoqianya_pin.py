@@ -11,6 +11,7 @@ from components.wt_config_content import (
 
 class Ui_Dialog_thaiguoqianya_pin(object):
     def setupUi(self, Dialog_thaiguoqianya_pin):
+        self._dialog = Dialog_thaiguoqianya_pin
         Dialog_thaiguoqianya_pin.setObjectName("Dialog_thaiguoqianya_pin")
         Dialog_thaiguoqianya_pin.resize(1362, 1049)
         icon = QtGui.QIcon()
@@ -118,8 +119,7 @@ class Ui_Dialog_thaiguoqianya_pin(object):
             "④ 欠压扫描",
             "⑤ 过频扫描",
             "⑥ 欠频扫描",
-            "⑦ 测试相位",
-            "⑧ 关机设置",
+            "⑦ 关机设置",
         ]
         # 步骤多时顶部可横向滚动，避免 Soft Panel 窄屏裁掉后面几步
         step_scroll = QtWidgets.QScrollArea()
@@ -170,7 +170,7 @@ class Ui_Dialog_thaiguoqianya_pin(object):
         self._build_step4()
         self._build_step5()
         self._build_step6()
-        self._build_step7()
+        self._build_step7_hidden()
         self._build_step8()
 
         # ── DC 联动（step1 → 关机步骤） ──
@@ -879,9 +879,8 @@ class Ui_Dialog_thaiguoqianya_pin(object):
         )
 
     # ══════════════════════════════════════
-    # Step 8: 测试相位
-    # ══════════════════════════════════════
-    def _build_step7(self):
+    # 测试相位、附加过频、附加欠频已不进步骤条。控件仍挂在对话框上，旧配置列还能读写。
+    def _build_step7_hidden(self):
         page = QtWidgets.QWidget()
         page.setStyleSheet("background-color: white;")
         layout = QtWidgets.QVBoxLayout(page)
@@ -1055,7 +1054,9 @@ class Ui_Dialog_thaiguoqianya_pin(object):
 
         layout.addWidget(self.groupBox_15)
         layout.addStretch()
-        self.stackedWidget.addWidget(page)
+        page.setParent(self._dialog)
+        page.hide()
+        self._legacy_phase_page = page
 
     # ══════════════════════════════════════
     # Step 9: 关机设置
