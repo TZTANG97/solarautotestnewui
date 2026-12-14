@@ -295,14 +295,19 @@ OVUF_STANDARD_OPTIONS = (
 )
 
 def list_ovuf_standard_options() -> List[Dict[str, str]]:
-    return [dict(x) for x in OVUF_STANDARD_OPTIONS]
+    rows = [dict(x) for x in OVUF_STANDARD_OPTIONS]
+    from utils.iot_stress_defaults import stress_options
+    rows.extend(stress_options("ovuf"))
+    return rows
 
 
 def normalize_ovuf_standard_id(raw: Optional[str]) -> str:
     s = str(raw or "").strip().lower().replace("-", "_").replace(" ", "")
     aliases = {"iec": "iec61727", "cn_gb": "en50549"}
     s = aliases.get(s, s)
-    if s in OVUF_STANDARD_DEFAULTS:
+    from utils.iot_stress_defaults import canonical_stress_id, has_stress
+    s = canonical_stress_id(s)
+    if s in OVUF_STANDARD_DEFAULTS or has_stress("ovuf", s):
         return s
     return ""
 
@@ -331,7 +336,8 @@ def apply_ovuf_standard_to_widgets(
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
     sid = normalize_ovuf_standard_id(standard_id) or "thai"
-    defaults = OVUF_STANDARD_DEFAULTS.get(sid) or {}
+    from utils.iot_stress_defaults import stress_widgets
+    defaults = stress_widgets("ovuf", sid) or OVUF_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
         if force:
@@ -351,6 +357,23 @@ def apply_ovuf_standard_to_widgets(
     return out
 
 
+def _load_ovuf_scan_for_standard(ui: Any, scan: Any) -> None:
+    """应力标准的多档写进 S3–S6 扫描表。没有扫描表时按刚写入的起止各留一行。"""
+    if not hasattr(ui, "_legacy_scan_row"):
+        return
+    payload: Dict[str, Any] = {}
+    incoming = scan if isinstance(scan, dict) else {}
+    for step_no in (3, 4, 5, 6):
+        rows = incoming.get(str(step_no), incoming.get(step_no))
+        if isinstance(rows, list):
+            payload[str(step_no)] = rows
+            continue
+        payload[str(step_no)] = [ui._legacy_scan_row(step_no)]
+    from utils.ovuf_recording import load_ovuf_scan_lists
+
+    load_ovuf_scan_lists(ui, payload)
+
+
 def apply_ovuf_standard_to_ui(
     ui: Any,
     standard_id: str,
@@ -367,6 +390,8 @@ def apply_ovuf_standard_to_ui(
         return sid
     defaults = apply_ovuf_standard_to_widgets({}, sid, force=True)
     apply_defaults_dict_to_ui(ui, defaults, force=force)
+    if force:
+        _load_ovuf_scan_for_standard(ui, defaults.get("OVUF_SCAN_LIST_JSON"))
     dwell = defaults.get("_ovufDwellSec")
     if dwell not in (None, ""):
         setattr(ui, "_ovufDwellSec", str(dwell))

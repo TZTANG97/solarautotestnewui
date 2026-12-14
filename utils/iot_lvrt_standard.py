@@ -91,14 +91,19 @@ LVRT_STANDARD_OPTIONS = (
 )
 
 def list_lvrt_standard_options() -> List[Dict[str, str]]:
-    return [dict(x) for x in LVRT_STANDARD_OPTIONS]
+    rows = [dict(x) for x in LVRT_STANDARD_OPTIONS]
+    from utils.iot_stress_defaults import stress_options
+    rows.extend(stress_options("lvrt"))
+    return rows
 
 
 def normalize_lvrt_standard_id(raw: Optional[str]) -> str:
     s = str(raw or "").strip().lower().replace("-", "_").replace(" ", "")
     aliases = {"iec": "iec61727", "cn_gb": "en50549"}
     s = aliases.get(s, s)
-    if s in LVRT_STANDARD_DEFAULTS:
+    from utils.iot_stress_defaults import canonical_stress_id, has_stress
+    s = canonical_stress_id(s)
+    if s in LVRT_STANDARD_DEFAULTS or has_stress("lvrt", s):
         return s
     return ""
 
@@ -127,7 +132,8 @@ def apply_lvrt_standard_to_widgets(
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
     sid = normalize_lvrt_standard_id(standard_id) or "thai"
-    defaults = LVRT_STANDARD_DEFAULTS.get(sid) or {}
+    from utils.iot_stress_defaults import stress_widgets
+    defaults = stress_widgets("lvrt", sid) or LVRT_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
         if force:

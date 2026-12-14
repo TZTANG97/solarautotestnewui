@@ -249,14 +249,40 @@ def apply_ovuf_critical_widgets(
 
 
 def _apply_scan_list(root: Any, widgets: Optional[Dict[str, Any]]) -> None:
-    """IOT 工况表写入 Dialog。空表或没有该键时不改桌面列表，起止+步长仍有效。"""
+    """IOT 扫描表写入 Dialog。没带表、且桌面还是一行时，起止同步仍然有效。
+
+    上一套标准留下的多行不会被新的起止盖住，这里收成一行。
+    """
     if root is None or not isinstance(widgets, dict):
         return
     raw = widgets.get("OVUF_SCAN_LIST_JSON")
     if raw is None:
         raw = widgets.get("ovuf_scan_list_json")
-    if raw is None or raw == "" or raw == {}:
-        return
+    if isinstance(raw, str) and raw.strip():
+        import json
+
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return
     from utils.ovuf_recording import load_ovuf_scan_lists
 
-    load_ovuf_scan_lists(root, raw)
+    if isinstance(raw, dict) and raw:
+        load_ovuf_scan_lists(root, raw)
+        return
+    if not hasattr(root, "_legacy_scan_row"):
+        return
+    payload = {}
+    for step_no in (3, 4, 5, 6):
+        widget = getattr(root, "ovufScanListS%d" % step_no, None)
+        if widget is None or not hasattr(widget, "get_rows"):
+            continue
+        try:
+            current = list(widget.get_rows(include_disabled=True) or [])
+        except Exception:
+            continue
+        if len(current) <= 1:
+            continue
+        payload[str(step_no)] = [root._legacy_scan_row(step_no)]
+    if payload:
+        load_ovuf_scan_lists(root, payload)

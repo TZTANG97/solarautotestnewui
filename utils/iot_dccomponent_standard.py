@@ -99,14 +99,19 @@ DCCOMPONENT_STANDARD_OPTIONS = (
 
 
 def list_dccomponent_standard_options() -> List[Dict[str, str]]:
-    return [dict(x) for x in DCCOMPONENT_STANDARD_OPTIONS]
+    rows = [dict(x) for x in DCCOMPONENT_STANDARD_OPTIONS]
+    from utils.iot_stress_defaults import stress_options
+    rows.extend(stress_options("dccomponent"))
+    return rows
 
 
 def normalize_dccomponent_standard_id(raw: Optional[str]) -> str:
     s = str(raw or "").strip().lower().replace("-", "_").replace(" ", "")
     aliases = {"iec": "iec61727", "cn_gb": "en50549"}
     s = aliases.get(s, s)
-    if s in DCCOMPONENT_STANDARD_DEFAULTS:
+    from utils.iot_stress_defaults import canonical_stress_id, has_stress
+    s = canonical_stress_id(s)
+    if s in DCCOMPONENT_STANDARD_DEFAULTS or has_stress("dccomponent", s):
         return s
     return ""
 
@@ -135,7 +140,8 @@ def apply_dccomponent_standard_to_widgets(
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
     sid = normalize_dccomponent_standard_id(standard_id) or "thai"
-    defaults = DCCOMPONENT_STANDARD_DEFAULTS.get(sid) or {}
+    from utils.iot_stress_defaults import stress_widgets
+    defaults = stress_widgets("dccomponent", sid) or DCCOMPONENT_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
         if force:

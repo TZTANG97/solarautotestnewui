@@ -178,7 +178,9 @@ def normalize_flicker_standard_id(raw: Optional[str]) -> str:
     s = str(raw or "").strip().lower().replace("-", "_").replace(" ", "")
     aliases = {"iec": "iec61727", "cn_gb": "en50549"}
     s = aliases.get(s, s)
-    if s in FLICKER_STANDARD_DEFAULTS:
+    from utils.iot_stress_defaults import canonical_stress_id, has_stress
+    s = canonical_stress_id(s)
+    if s in FLICKER_STANDARD_DEFAULTS or has_stress("flicker", s):
         return s
     return ""
 
@@ -224,7 +226,8 @@ def apply_flicker_standard_to_widgets(
     """把标准默认合并进 widgets；force 时覆盖同名键（空/_ 元数据除外的标准键）。"""
     out = dict(widgets or {})
     sid = normalize_flicker_standard_id(standard_id) or "thai"
-    defaults = FLICKER_STANDARD_DEFAULTS.get(sid) or {}
+    from utils.iot_stress_defaults import stress_widgets
+    defaults = stress_widgets("flicker", sid) or FLICKER_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
         if force:
@@ -250,7 +253,10 @@ FLICKER_STANDARD_OPTIONS = (
 
 
 def list_flicker_standard_options() -> list:
-    return [dict(x) for x in FLICKER_STANDARD_OPTIONS]
+    rows = [dict(x) for x in FLICKER_STANDARD_OPTIONS]
+    from utils.iot_stress_defaults import stress_options
+    rows.extend(stress_options("flicker"))
+    return rows
 
 
 def apply_flicker_standard_to_ui(

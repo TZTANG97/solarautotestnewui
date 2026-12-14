@@ -83,14 +83,19 @@ GUOQIANPIN_IMMUN_STANDARD_OPTIONS = (
 )
 
 def list_guoqianpin_immun_standard_options() -> List[Dict[str, str]]:
-    return [dict(x) for x in GUOQIANPIN_IMMUN_STANDARD_OPTIONS]
+    rows = [dict(x) for x in GUOQIANPIN_IMMUN_STANDARD_OPTIONS]
+    from utils.iot_stress_defaults import stress_options
+    rows.extend(stress_options("guoqianpin_immun"))
+    return rows
 
 
 def normalize_guoqianpin_immun_standard_id(raw: Optional[str]) -> str:
     s = str(raw or "").strip().lower().replace("-", "_").replace(" ", "")
     aliases = {"iec": "iec61727", "cn_gb": "en50549"}
     s = aliases.get(s, s)
-    if s in GUOQIANPIN_IMMUN_STANDARD_DEFAULTS:
+    from utils.iot_stress_defaults import canonical_stress_id, has_stress
+    s = canonical_stress_id(s)
+    if s in GUOQIANPIN_IMMUN_STANDARD_DEFAULTS or has_stress("guoqianpin_immun", s):
         return s
     return ""
 
@@ -119,7 +124,8 @@ def apply_guoqianpin_immun_standard_to_widgets(
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
     sid = normalize_guoqianpin_immun_standard_id(standard_id) or "thai"
-    defaults = GUOQIANPIN_IMMUN_STANDARD_DEFAULTS.get(sid) or {}
+    from utils.iot_stress_defaults import stress_widgets
+    defaults = stress_widgets("guoqianpin_immun", sid) or GUOQIANPIN_IMMUN_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
         if force:
