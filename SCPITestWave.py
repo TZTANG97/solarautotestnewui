@@ -32869,6 +32869,12 @@ if __name__ == "__main__":
 
             print("[DEBUG_STARTUP] 5/9 QApplication...", flush=True)
             # printingwave()
+            try:
+                from utils.windows_app_icon import pin_taskbar_app_id
+
+                pin_taskbar_app_id()
+            except Exception as _appid_exc:
+                print("[DEBUG_STARTUP]    taskbar app id skip: %s" % _appid_exc, flush=True)
             app = QApplication(sys.argv)
             try:
                 from components.ui_theme import apply_app_theme
@@ -32921,20 +32927,12 @@ if __name__ == "__main__":
             except Exception as _scale_exc:
                 print(f"[DEBUG_STARTUP]    ui scale skip: {_scale_exc}", flush=True)
             try:
-                from PyQt5.QtGui import QIcon
-                from pathlib import Path as _Path
-                _icon = None
-                for _cand in (
-                    _Path("ui_files") / "logo.ico",
-                    _Path("ui_files") / "logo.jpg",
-                ):
-                    if _cand.is_file():
-                        _icon = QIcon(str(_cand))
-                        break
-                if _icon is not None and not _icon.isNull():
-                    app.setWindowIcon(_icon)
-                    main_window.setWindowIcon(_icon)
+                from utils.windows_app_icon import apply_taskbar_icon
+
+                if apply_taskbar_icon(app, main_window):
                     print("[DEBUG_STARTUP]    window icon applied", flush=True)
+                else:
+                    print("[DEBUG_STARTUP]    window icon missing", flush=True)
             except Exception as _icon_exc:
                 print(f"[DEBUG_STARTUP]    window icon skip: {_icon_exc}", flush=True)
 
