@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import json
+
 from utils.iot_reconnect_standard import (
     RECONNECT_STANDARD_DEFAULTS,
     apply_reconnect_standard_to_ui,
@@ -29,6 +31,11 @@ def test_apply_force_and_fill_empty():
     assert thai["checkBox_S7"] is True
     assert thai["textEdit_S3_TIME"] == "2.5"
     assert thai["_reconnectPointCount"] == "5"
+    thai_rows = json.loads(thai["RECONNECT_POINT_LIST_JSON"])
+    assert len(thai_rows) == 5
+    assert thai_rows[0]["dwell"] == "2.5"
+    de = apply_reconnect_standard_to_widgets({}, "de_vde", force=True)
+    assert len(json.loads(de["RECONNECT_POINT_LIST_JSON"])) == 2
 
     kept = apply_reconnect_standard_to_widgets(
         {"textEdit_S3_TIME": "99", "solarStandard": "en50549"},

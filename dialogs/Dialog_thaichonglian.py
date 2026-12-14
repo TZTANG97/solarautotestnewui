@@ -112,7 +112,7 @@ class Ui_Dialog_thaichonglian(object):
         topLayout.addStretch()
 
         self._step_labels = []
-        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 重联列表", "④ 重联测试2", "⑤ 重联测试3", "⑥ 重联测试4", "⑦ 重联测试5", "⑧ 关机设置"]
+        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 重联列表", "④ 关机设置"]
         for i, title in enumerate(step_titles):
             lbl = QtWidgets.QLabel(title)
             lbl.setObjectName(f"step_indicator_{i}")
@@ -138,11 +138,8 @@ class Ui_Dialog_thaichonglian(object):
         # ── 构建各步骤页面 ──
         self._build_step0()
         self._build_step1()
+        self._hold_legacy_reconnect_slots(Dialog_thaichonglian)
         self._build_step2()
-        self._build_step3()
-        self._build_step4()
-        self._build_step5()
-        self._build_step6()
         self._build_step7()
 
         # 默认显示第一页
@@ -210,88 +207,6 @@ class Ui_Dialog_thaichonglian(object):
         if checked:
             rb.setChecked(True)
         return rb
-
-    def _build_reconnect_step(self, step_index, step_num, group_box_name, check_box_name):
-        """构建重连步骤页面（AC 电压 + 频率 + 数据采集时间）"""
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        groupBox = QtWidgets.QGroupBox()
-        groupBox.setObjectName(group_box_name)
-        groupBox.setTitle(f"重连 {step_num} 设置")
-        groupBox.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        gLayout = QtWidgets.QGridLayout(groupBox)
-        gLayout.setSpacing(10)
-        gLayout.setContentsMargins(16, 24, 16, 12)
-
-        # 行 0: 标题行
-        lbl_ac_source = QtWidgets.QLabel("交流电源")
-        lbl_ac_source.setStyleSheet("font-weight: bold; color: #475569;")
-        gLayout.addWidget(lbl_ac_source, 0, 0)
-
-        lbl_ac_volt_title = QtWidgets.QLabel("交流电压")
-        lbl_ac_volt_title.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_ac_volt_title.setAlignment(QtCore.Qt.AlignCenter)
-        gLayout.addWidget(lbl_ac_volt_title, 0, 1)
-
-        lbl_freq_title = QtWidgets.QLabel("频率")
-        lbl_freq_title.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_freq_title.setAlignment(QtCore.Qt.AlignCenter)
-        gLayout.addWidget(lbl_freq_title, 0, 2)
-
-        lbl_data_title = QtWidgets.QLabel("数据采集")
-        lbl_data_title.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_data_title.setAlignment(QtCore.Qt.AlignCenter)
-        gLayout.addWidget(lbl_data_title, 0, 3)
-
-        # 行 1: 内容行
-        checkBox = QtWidgets.QCheckBox(f"step{step_num}")
-        checkBox.setChecked(True)
-        checkBox.setObjectName(check_box_name)
-        gLayout.addWidget(checkBox, 1, 0)
-
-        # AC_VOLT
-        ac_volt_edit = QtWidgets.QTextEdit()
-        ac_volt_edit.setObjectName(f"textEdit_S{step_num}_AC_VOLT")
-        ac_volt_edit.setFixedSize(100, 31)
-        ac_volt_edit.setText("230")
-        gLayout.addWidget(ac_volt_edit, 1, 1)
-        setattr(self, f"textEdit_S{step_num}_AC_VOLT", ac_volt_edit)
-        lbl_v_unit = QtWidgets.QLabel("V")
-        lbl_v_unit.setStyleSheet("color: #64748b;")
-        gLayout.addWidget(lbl_v_unit, 1, 1, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-
-        # AC_FR
-        ac_fr_edit = QtWidgets.QTextEdit()
-        ac_fr_edit.setObjectName(f"textEdit_S{step_num}_AC_FR")
-        ac_fr_edit.setFixedSize(100, 31)
-        ac_fr_edit.setText("50")
-        gLayout.addWidget(ac_fr_edit, 1, 2)
-        setattr(self, f"textEdit_S{step_num}_AC_FR", ac_fr_edit)
-        lbl_hz_unit = QtWidgets.QLabel("Hz")
-        lbl_hz_unit.setStyleSheet("color: #64748b;")
-        gLayout.addWidget(lbl_hz_unit, 1, 2, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-
-        # TIME + combo
-        time_edit = QtWidgets.QTextEdit()
-        time_edit.setObjectName(f"textEdit_S{step_num}_TIME")
-        time_edit.setFixedSize(100, 31)
-        time_edit.setText("2.5")
-        gLayout.addWidget(time_edit, 1, 3)
-        setattr(self, f"textEdit_S{step_num}_TIME", time_edit)
-        time_combo = QtWidgets.QComboBox()
-        time_combo.setObjectName(f"comboBox_S{step_num}_TIME")
-        time_combo.addItems(["秒", "毫秒", "分钟"])
-        time_combo.setFixedWidth(100)
-        gLayout.addWidget(time_combo, 1, 4)
-        setattr(self, f"comboBox_S{step_num}_TIME", time_combo)
-
-        layout.addWidget(groupBox)
-        layout.addStretch()
-        self.stackedWidget.addWidget(page)
 
     # ══════════════════════════════════════════════
     # Step 0: AC + DC 电源设置 + 时序
@@ -662,8 +577,28 @@ class Ui_Dialog_thaichonglian(object):
         self.set_checked_fields = self.set_checked_export_fields
         layout.addWidget(self.analyzerModeSection)
 
+    def _hold_legacy_reconnect_slots(self, parent):
+        """旧设定文件仍按 S3–S7 列读写。页面上不再显示这五个点。"""
+        holder = QtWidgets.QWidget(parent)
+        holder.setObjectName("legacyReconnectSlots")
+        holder.hide()
+        for step_no in range(3, 8):
+            cb = QtWidgets.QCheckBox(holder)
+            cb.setObjectName("checkBox_S%d" % step_no)
+            cb.setChecked(True)
+            setattr(self, "checkBox_S%d" % step_no, cb)
+            for suffix, value in (("AC_VOLT", "230"), ("AC_FR", "50"), ("TIME", "2.5")):
+                edit = QtWidgets.QTextEdit(holder)
+                edit.setObjectName("textEdit_S%d_%s" % (step_no, suffix))
+                edit.setText(value)
+                setattr(self, "textEdit_S%d_%s" % (step_no, suffix), edit)
+            combo = QtWidgets.QComboBox(holder)
+            combo.setObjectName("comboBox_S%d_TIME" % step_no)
+            combo.addItems(["秒", "毫秒", "分钟"])
+            setattr(self, "comboBox_S%d_TIME" % step_no, combo)
+
     # ══════════════════════════════════════════════
-    # Step 2: 重连 1 (AC_VOLT, AC_FR, TIME)
+    # Step 2: 重联列表
     # ══════════════════════════════════════════════
     def _build_step2(self):
         page = QtWidgets.QWidget()
@@ -676,343 +611,17 @@ class Ui_Dialog_thaichonglian(object):
 
         self.reconnectPointList = ReconnectPointList()
         self.RECONNECT_POINT_LIST_JSON = self.reconnectPointList
+        from utils.reconnect_point_list import dump_reconnect_list, legacy_slot_rows
+
+        slots = {}
+        for step_no in range(3, 8):
+            slots["checkBox_S%d" % step_no] = self.__dict__["checkBox_S%d" % step_no].isChecked()
+            slots["textEdit_S%d_AC_VOLT" % step_no] = self.__dict__["textEdit_S%d_AC_VOLT" % step_no].toPlainText()
+            slots["textEdit_S%d_AC_FR" % step_no] = self.__dict__["textEdit_S%d_AC_FR" % step_no].toPlainText()
+            slots["textEdit_S%d_TIME" % step_no] = self.__dict__["textEdit_S%d_TIME" % step_no].toPlainText()
+            slots["comboBox_S%d_TIME" % step_no] = self.__dict__["comboBox_S%d_TIME" % step_no].currentText()
+        self.reconnectPointList.setPlainText(dump_reconnect_list(legacy_slot_rows(slots)))
         layout.addWidget(self.reconnectPointList, 1)
-
-        self.groupBox_3 = QtWidgets.QGroupBox()
-        self.groupBox_3.setObjectName("groupBox_3")
-        self.groupBox_3.setTitle("重连 1 设置")
-        self.groupBox_3.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        g3Layout = QtWidgets.QGridLayout(self.groupBox_3)
-        g3Layout.setSpacing(10)
-        g3Layout.setContentsMargins(16, 24, 16, 12)
-
-        # 行 0: 标题
-        lbl_ac_src = QtWidgets.QLabel("交流电源")
-        lbl_ac_src.setStyleSheet("font-weight: bold; color: #475569;")
-        g3Layout.addWidget(lbl_ac_src, 0, 0)
-
-        lbl_ac_volt = QtWidgets.QLabel("交流电压")
-        lbl_ac_volt.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_ac_volt.setAlignment(QtCore.Qt.AlignCenter)
-        g3Layout.addWidget(lbl_ac_volt, 0, 1)
-
-        lbl_freq = QtWidgets.QLabel("频率")
-        lbl_freq.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_freq.setAlignment(QtCore.Qt.AlignCenter)
-        g3Layout.addWidget(lbl_freq, 0, 2)
-
-        lbl_data = QtWidgets.QLabel("数据采集")
-        lbl_data.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_data.setAlignment(QtCore.Qt.AlignCenter)
-        g3Layout.addWidget(lbl_data, 0, 3)
-
-        # 行 1: 内容
-        self.checkBox_S3 = QtWidgets.QCheckBox("step3")
-        self.checkBox_S3.setChecked(True)
-        self.checkBox_S3.setObjectName("checkBox_S3")
-        g3Layout.addWidget(self.checkBox_S3, 1, 0)
-
-        self.textEdit_S3_AC_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_S3_AC_VOLT.setObjectName("textEdit_S3_AC_VOLT")
-        self.textEdit_S3_AC_VOLT.setFixedSize(100, 31)
-        self.textEdit_S3_AC_VOLT.setText("230")
-        g3Layout.addWidget(self.textEdit_S3_AC_VOLT, 1, 1)
-
-        self.textEdit_S3_AC_FR = QtWidgets.QTextEdit()
-        self.textEdit_S3_AC_FR.setObjectName("textEdit_S3_AC_FR")
-        self.textEdit_S3_AC_FR.setFixedSize(100, 31)
-        self.textEdit_S3_AC_FR.setText("50")
-        g3Layout.addWidget(self.textEdit_S3_AC_FR, 1, 2)
-
-        self.textEdit_S3_TIME = QtWidgets.QTextEdit()
-        self.textEdit_S3_TIME.setObjectName("textEdit_S3_TIME")
-        self.textEdit_S3_TIME.setFixedSize(100, 31)
-        self.textEdit_S3_TIME.setText("2.5")
-        g3Layout.addWidget(self.textEdit_S3_TIME, 1, 3)
-        self.comboBox_S3_TIME = QtWidgets.QComboBox()
-        self.comboBox_S3_TIME.setObjectName("comboBox_S3_TIME")
-        self.comboBox_S3_TIME.addItems(["秒", "毫秒", "分钟"])
-        self.comboBox_S3_TIME.setFixedWidth(100)
-        g3Layout.addWidget(self.comboBox_S3_TIME, 1, 4)
-
-        layout.addWidget(self.groupBox_3)
-        layout.addStretch()
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 3: 重连 2
-    # ══════════════════════════════════════════════
-    def _build_step3(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self.groupBox_6 = QtWidgets.QGroupBox()
-        self.groupBox_6.setObjectName("groupBox_6")
-        self.groupBox_6.setTitle("重连 2 设置")
-        self.groupBox_6.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        g6Layout = QtWidgets.QGridLayout(self.groupBox_6)
-        g6Layout.setSpacing(10)
-        g6Layout.setContentsMargins(16, 24, 16, 12)
-
-        lbl_ac_src = QtWidgets.QLabel("交流电源")
-        lbl_ac_src.setStyleSheet("font-weight: bold; color: #475569;")
-        g6Layout.addWidget(lbl_ac_src, 0, 0)
-
-        lbl_ac_volt = QtWidgets.QLabel("交流电压")
-        lbl_ac_volt.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_ac_volt.setAlignment(QtCore.Qt.AlignCenter)
-        g6Layout.addWidget(lbl_ac_volt, 0, 1)
-
-        lbl_freq = QtWidgets.QLabel("频率")
-        lbl_freq.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_freq.setAlignment(QtCore.Qt.AlignCenter)
-        g6Layout.addWidget(lbl_freq, 0, 2)
-
-        lbl_data = QtWidgets.QLabel("数据采集")
-        lbl_data.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_data.setAlignment(QtCore.Qt.AlignCenter)
-        g6Layout.addWidget(lbl_data, 0, 3)
-
-        self.checkBox_S4 = QtWidgets.QCheckBox("step4")
-        self.checkBox_S4.setChecked(True)
-        self.checkBox_S4.setObjectName("checkBox_S4")
-        g6Layout.addWidget(self.checkBox_S4, 1, 0)
-
-        self.textEdit_S4_AC_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_S4_AC_VOLT.setObjectName("textEdit_S4_AC_VOLT")
-        self.textEdit_S4_AC_VOLT.setFixedSize(100, 31)
-        self.textEdit_S4_AC_VOLT.setText("230")
-        g6Layout.addWidget(self.textEdit_S4_AC_VOLT, 1, 1)
-
-        self.textEdit_S4_AC_FR = QtWidgets.QTextEdit()
-        self.textEdit_S4_AC_FR.setObjectName("textEdit_S4_AC_FR")
-        self.textEdit_S4_AC_FR.setFixedSize(100, 31)
-        self.textEdit_S4_AC_FR.setText("50")
-        g6Layout.addWidget(self.textEdit_S4_AC_FR, 1, 2)
-
-        self.textEdit_S4_TIME = QtWidgets.QTextEdit()
-        self.textEdit_S4_TIME.setObjectName("textEdit_S4_TIME")
-        self.textEdit_S4_TIME.setFixedSize(100, 31)
-        self.textEdit_S4_TIME.setText("2.5")
-        g6Layout.addWidget(self.textEdit_S4_TIME, 1, 3)
-        self.comboBox_S4_TIME = QtWidgets.QComboBox()
-        self.comboBox_S4_TIME.setObjectName("comboBox_S4_TIME")
-        self.comboBox_S4_TIME.addItems(["秒", "毫秒", "分钟"])
-        self.comboBox_S4_TIME.setFixedWidth(100)
-        g6Layout.addWidget(self.comboBox_S4_TIME, 1, 4)
-
-        layout.addWidget(self.groupBox_6)
-        layout.addStretch()
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 4: 重连 3
-    # ══════════════════════════════════════════════
-    def _build_step4(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self.groupBox_7 = QtWidgets.QGroupBox()
-        self.groupBox_7.setObjectName("groupBox_7")
-        self.groupBox_7.setTitle("重连 3 设置")
-        self.groupBox_7.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        g7Layout = QtWidgets.QGridLayout(self.groupBox_7)
-        g7Layout.setSpacing(10)
-        g7Layout.setContentsMargins(16, 24, 16, 12)
-
-        lbl_ac_src = QtWidgets.QLabel("交流电源")
-        lbl_ac_src.setStyleSheet("font-weight: bold; color: #475569;")
-        g7Layout.addWidget(lbl_ac_src, 0, 0)
-
-        lbl_ac_volt = QtWidgets.QLabel("交流电压")
-        lbl_ac_volt.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_ac_volt.setAlignment(QtCore.Qt.AlignCenter)
-        g7Layout.addWidget(lbl_ac_volt, 0, 1)
-
-        lbl_freq = QtWidgets.QLabel("频率")
-        lbl_freq.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_freq.setAlignment(QtCore.Qt.AlignCenter)
-        g7Layout.addWidget(lbl_freq, 0, 2)
-
-        lbl_data = QtWidgets.QLabel("数据采集")
-        lbl_data.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_data.setAlignment(QtCore.Qt.AlignCenter)
-        g7Layout.addWidget(lbl_data, 0, 3)
-
-        self.checkBox_S5 = QtWidgets.QCheckBox("step5")
-        self.checkBox_S5.setChecked(True)
-        self.checkBox_S5.setObjectName("checkBox_S5")
-        g7Layout.addWidget(self.checkBox_S5, 1, 0)
-
-        self.textEdit_S5_AC_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_S5_AC_VOLT.setObjectName("textEdit_S5_AC_VOLT")
-        self.textEdit_S5_AC_VOLT.setFixedSize(100, 31)
-        self.textEdit_S5_AC_VOLT.setText("230")
-        g7Layout.addWidget(self.textEdit_S5_AC_VOLT, 1, 1)
-
-        self.textEdit_S5_AC_FR = QtWidgets.QTextEdit()
-        self.textEdit_S5_AC_FR.setObjectName("textEdit_S5_AC_FR")
-        self.textEdit_S5_AC_FR.setFixedSize(100, 31)
-        self.textEdit_S5_AC_FR.setText("50")
-        g7Layout.addWidget(self.textEdit_S5_AC_FR, 1, 2)
-
-        self.textEdit_S5_TIME = QtWidgets.QTextEdit()
-        self.textEdit_S5_TIME.setObjectName("textEdit_S5_TIME")
-        self.textEdit_S5_TIME.setFixedSize(100, 31)
-        self.textEdit_S5_TIME.setText("2.5")
-        g7Layout.addWidget(self.textEdit_S5_TIME, 1, 3)
-        self.comboBox_S5_TIME = QtWidgets.QComboBox()
-        self.comboBox_S5_TIME.setObjectName("comboBox_S5_TIME")
-        self.comboBox_S5_TIME.addItems(["秒", "毫秒", "分钟"])
-        self.comboBox_S5_TIME.setFixedWidth(100)
-        g7Layout.addWidget(self.comboBox_S5_TIME, 1, 4)
-
-        layout.addWidget(self.groupBox_7)
-        layout.addStretch()
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 5: 重连 4
-    # ══════════════════════════════════════════════
-    def _build_step5(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self.groupBox_8 = QtWidgets.QGroupBox()
-        self.groupBox_8.setObjectName("groupBox_8")
-        self.groupBox_8.setTitle("重连 4 设置")
-        self.groupBox_8.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        g8Layout = QtWidgets.QGridLayout(self.groupBox_8)
-        g8Layout.setSpacing(10)
-        g8Layout.setContentsMargins(16, 24, 16, 12)
-
-        lbl_ac_src = QtWidgets.QLabel("交流电源")
-        lbl_ac_src.setStyleSheet("font-weight: bold; color: #475569;")
-        g8Layout.addWidget(lbl_ac_src, 0, 0)
-
-        lbl_ac_volt = QtWidgets.QLabel("交流电压")
-        lbl_ac_volt.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_ac_volt.setAlignment(QtCore.Qt.AlignCenter)
-        g8Layout.addWidget(lbl_ac_volt, 0, 1)
-
-        lbl_freq = QtWidgets.QLabel("频率")
-        lbl_freq.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_freq.setAlignment(QtCore.Qt.AlignCenter)
-        g8Layout.addWidget(lbl_freq, 0, 2)
-
-        lbl_data = QtWidgets.QLabel("数据采集")
-        lbl_data.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_data.setAlignment(QtCore.Qt.AlignCenter)
-        g8Layout.addWidget(lbl_data, 0, 3)
-
-        self.checkBox_S6 = QtWidgets.QCheckBox("step6")
-        self.checkBox_S6.setChecked(True)
-        self.checkBox_S6.setObjectName("checkBox_S6")
-        g8Layout.addWidget(self.checkBox_S6, 1, 0)
-
-        self.textEdit_S6_AC_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_S6_AC_VOLT.setObjectName("textEdit_S6_AC_VOLT")
-        self.textEdit_S6_AC_VOLT.setFixedSize(100, 31)
-        self.textEdit_S6_AC_VOLT.setText("230")
-        g8Layout.addWidget(self.textEdit_S6_AC_VOLT, 1, 1)
-
-        self.textEdit_S6_AC_FR = QtWidgets.QTextEdit()
-        self.textEdit_S6_AC_FR.setObjectName("textEdit_S6_AC_FR")
-        self.textEdit_S6_AC_FR.setFixedSize(100, 31)
-        self.textEdit_S6_AC_FR.setText("50")
-        g8Layout.addWidget(self.textEdit_S6_AC_FR, 1, 2)
-
-        self.textEdit_S6_TIME = QtWidgets.QTextEdit()
-        self.textEdit_S6_TIME.setObjectName("textEdit_S6_TIME")
-        self.textEdit_S6_TIME.setFixedSize(100, 31)
-        self.textEdit_S6_TIME.setText("2.5")
-        g8Layout.addWidget(self.textEdit_S6_TIME, 1, 3)
-        self.comboBox_S6_TIME = QtWidgets.QComboBox()
-        self.comboBox_S6_TIME.setObjectName("comboBox_S6_TIME")
-        self.comboBox_S6_TIME.addItems(["秒", "毫秒", "分钟"])
-        self.comboBox_S6_TIME.setFixedWidth(100)
-        g8Layout.addWidget(self.comboBox_S6_TIME, 1, 4)
-
-        layout.addWidget(self.groupBox_8)
-        layout.addStretch()
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 6: 重连 5
-    # ══════════════════════════════════════════════
-    def _build_step6(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self.groupBox_10 = QtWidgets.QGroupBox()
-        self.groupBox_10.setObjectName("groupBox_10")
-        self.groupBox_10.setTitle("重连 5 设置")
-        self.groupBox_10.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        g10Layout = QtWidgets.QGridLayout(self.groupBox_10)
-        g10Layout.setSpacing(10)
-        g10Layout.setContentsMargins(16, 24, 16, 12)
-
-        lbl_ac_src = QtWidgets.QLabel("交流电源")
-        lbl_ac_src.setStyleSheet("font-weight: bold; color: #475569;")
-        g10Layout.addWidget(lbl_ac_src, 0, 0)
-
-        lbl_ac_volt = QtWidgets.QLabel("交流电压")
-        lbl_ac_volt.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_ac_volt.setAlignment(QtCore.Qt.AlignCenter)
-        g10Layout.addWidget(lbl_ac_volt, 0, 1)
-
-        lbl_freq = QtWidgets.QLabel("频率")
-        lbl_freq.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_freq.setAlignment(QtCore.Qt.AlignCenter)
-        g10Layout.addWidget(lbl_freq, 0, 2)
-
-        lbl_data = QtWidgets.QLabel("数据采集")
-        lbl_data.setStyleSheet("font-weight: bold; color: #475569;")
-        lbl_data.setAlignment(QtCore.Qt.AlignCenter)
-        g10Layout.addWidget(lbl_data, 0, 3)
-
-        self.checkBox_S7 = QtWidgets.QCheckBox("step7")
-        self.checkBox_S7.setChecked(True)
-        self.checkBox_S7.setObjectName("checkBox_S7")
-        g10Layout.addWidget(self.checkBox_S7, 1, 0)
-
-        self.textEdit_S7_AC_VOLT = QtWidgets.QTextEdit()
-        self.textEdit_S7_AC_VOLT.setObjectName("textEdit_S7_AC_VOLT")
-        self.textEdit_S7_AC_VOLT.setFixedSize(100, 31)
-        self.textEdit_S7_AC_VOLT.setText("230")
-        g10Layout.addWidget(self.textEdit_S7_AC_VOLT, 1, 1)
-
-        self.textEdit_S7_AC_FR = QtWidgets.QTextEdit()
-        self.textEdit_S7_AC_FR.setObjectName("textEdit_S7_AC_FR")
-        self.textEdit_S7_AC_FR.setFixedSize(100, 31)
-        self.textEdit_S7_AC_FR.setText("50")
-        g10Layout.addWidget(self.textEdit_S7_AC_FR, 1, 2)
-
-        self.textEdit_S7_TIME = QtWidgets.QTextEdit()
-        self.textEdit_S7_TIME.setObjectName("textEdit_S7_TIME")
-        self.textEdit_S7_TIME.setFixedSize(100, 31)
-        self.textEdit_S7_TIME.setText("2.5")
-        g10Layout.addWidget(self.textEdit_S7_TIME, 1, 3)
-        self.comboBox_S7_TIME = QtWidgets.QComboBox()
-        self.comboBox_S7_TIME.setObjectName("comboBox_S7_TIME")
-        self.comboBox_S7_TIME.addItems(["秒", "毫秒", "分钟"])
-        self.comboBox_S7_TIME.setFixedWidth(100)
-        g10Layout.addWidget(self.comboBox_S7_TIME, 1, 4)
-
-        layout.addWidget(self.groupBox_10)
-        layout.addStretch()
         self.stackedWidget.addWidget(page)
 
     # ══════════════════════════════════════════════

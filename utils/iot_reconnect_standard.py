@@ -236,7 +236,9 @@ def apply_reconnect_standard_to_widgets(
         cur = out.get(k)
         if cur is None or cur == "":
             out[k] = v
-    return out
+    from utils.reconnect_point_list import ensure_reconnect_list
+
+    return ensure_reconnect_list(out)
 
 
 def apply_reconnect_standard_to_ui(

@@ -48,3 +48,49 @@ def dump_reconnect_list(rows: Optional[List[Dict[str, Any]]]) -> str:
 
 def enabled_reconnect_rows(raw: Any) -> List[Dict[str, Any]]:
     return [row for row in parse_reconnect_list(raw) if row.get("enabled", True)]
+
+
+def _slot_checked(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(value)
+
+
+def legacy_slot_rows(widgets: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """五个旧槽里勾选的点。页面不再显示这些槽，只在列表为空时用来填表。"""
+    src = widgets if isinstance(widgets, dict) else {}
+    rows: List[Dict[str, Any]] = []
+    for step_no in range(3, 8):
+        key = "checkBox_S%d" % step_no
+        if key in src and not _slot_checked(src.get(key)):
+            continue
+        if key not in src:
+            continue
+        volt = str(src.get("textEdit_S%d_AC_VOLT" % step_no) or "").strip() or "230"
+        freq = str(src.get("textEdit_S%d_AC_FR" % step_no) or "").strip() or "50"
+        dwell = str(src.get("textEdit_S%d_TIME" % step_no) or "").strip() or "2.5"
+        unit = str(src.get("comboBox_S%d_TIME" % step_no) or "").strip() or "秒"
+        rows.append(
+            {
+                "enabled": True,
+                "note": "",
+                "volt": volt,
+                "freq": freq,
+                "dwell": dwell,
+                "unit": unit,
+            }
+        )
+    return rows
+
+
+def ensure_reconnect_list(widgets: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """列表已有行就不动。空列表时用五个旧槽补上，避免选标准后页面是空的。"""
+    out = dict(widgets or {})
+    if parse_reconnect_list(out.get("RECONNECT_POINT_LIST_JSON")):
+        return out
+    rows = legacy_slot_rows(out)
+    if rows:
+        out["RECONNECT_POINT_LIST_JSON"] = dump_reconnect_list(rows)
+    else:
+        out.setdefault("RECONNECT_POINT_LIST_JSON", "[]")
+    return out

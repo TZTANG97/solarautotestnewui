@@ -19,15 +19,14 @@ def reconnect_run_points(ui):
         raw = widget.toPlainText()
     elif isinstance(widget, str):
         raw = widget
-    if raw is not None and str(raw).strip() not in ("", "[]"):
+    if raw is not None:
         from utils.reconnect_point_list import enabled_reconnect_rows
 
         rows = enabled_reconnect_rows(raw)
-        if rows:
-            return [
-                (index + 3, row["volt"], row["freq"], row["dwell"], row.get("unit") or "秒")
-                for index, row in enumerate(rows)
-            ]
+        return [
+            (index + 3, row["volt"], row["freq"], row["dwell"], row.get("unit") or "秒")
+            for index, row in enumerate(rows)
+        ]
     out = []
     for step_no in (3, 4, 5, 6, 7):
         cb = getattr(ui, "checkBox_S%d" % step_no, None)
