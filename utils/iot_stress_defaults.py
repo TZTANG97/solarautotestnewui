@@ -103,7 +103,7 @@ def _span_step(start: str, end: str) -> str:
 
 
 def _scan_row(kind: str, start: str, end: str, dwell: str, rated_v: str, rated_f: str) -> Dict[str, Any]:
-    """一行扫描。电压段只改电压，频率段只改频率，另一轴停在额定。"""
+    """一行扫描。保护档起止都写施加值，步长为 0，只停这一点。另一轴停在额定。"""
     if kind == "F":
         return {
             "enabled": True,
@@ -171,10 +171,10 @@ def _ovuf_pack(
 ) -> Dict[str, Any]:
     """过压进 S3，欠压进 S4，过频进 S5，欠频进 S6。多档写在该步的扫描表里。"""
     groups = {
-        3: [_scan_row("V", rated_v, end, dwell, rated_v, rated_f) for end, dwell in (over_v or [])],
-        4: [_scan_row("V", rated_v, end, dwell, rated_v, rated_f) for end, dwell in (under_v or [])],
-        5: [_scan_row("F", rated_f, end, dwell, rated_v, rated_f) for end, dwell in (over_f or [])],
-        6: [_scan_row("F", rated_f, end, dwell, rated_v, rated_f) for end, dwell in (under_f or [])],
+        3: [_scan_row("V", end, end, dwell, rated_v, rated_f) for end, dwell in (over_v or [])],
+        4: [_scan_row("V", end, end, dwell, rated_v, rated_f) for end, dwell in (under_v or [])],
+        5: [_scan_row("F", end, end, dwell, rated_v, rated_f) for end, dwell in (over_f or [])],
+        6: [_scan_row("F", end, end, dwell, rated_v, rated_f) for end, dwell in (under_f or [])],
     }
     out = _ac(rated_f)
     out["textEdit_S1_AC_VOLT"] = rated_v
