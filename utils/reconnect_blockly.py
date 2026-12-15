@@ -257,6 +257,13 @@ def _append_generic(
     rows.append(_device_row(column, "write", command))
 
 
+def _interpreter_wait(tenths: int) -> List[Any]:
+    """台架自己等待。运行环认 BLOCKLY wait，不发给交流源。"""
+    row = _empty_row()
+    row[0], row[1], row[3] = "BLOCKLY", "wait", str(int(tenths))
+    return row
+
+
 def _boot_row(ctx: Dict[str, Any]) -> Optional[List[Any]]:
     if "checkBox_S1" in ctx and not _truthy(ctx.get("checkBox_S1"), True):
         return None
@@ -265,9 +272,7 @@ def _boot_row(ctx: Dict[str, Any]) -> Optional[List[Any]]:
     tenths = _dwell_tenths(amount, unit)
     if tenths is None or tenths <= 0:
         return None
-    row = _empty_row()
-    row[0], row[1], row[2], row[9] = "AC", "query", "*IDN?", tenths
-    return row
+    return _interpreter_wait(tenths)
 
 
 def _shutdown_gap() -> List[Any]:
@@ -344,6 +349,9 @@ def plan_reconnect_rows(
     boot_done = False
     volt_b = str(ctx.get("textEdit_S1_AC_VOLT_2") or "").strip()
     volt_c = str(ctx.get("textEdit_S1_AC_VOLT_3") or "").strip()
+    sentence_boot = None
+    reconnect_program = _is_reconnect_program(planned)
+    ac_is_off = False
 
     def flush_volt() -> None:
         nonlocal pending_volt
@@ -358,7 +366,7 @@ def plan_reconnect_rows(
             return int(text[2:])
         return 1
 
-    def flush_iv(equ_id: str) -> None:
+    def flush_iv(equ_id: str, output_on: Optional[bool] = None) -> None:
         fields = pending_iv.pop(equ_id, None)
         if not fields:
             return
@@ -371,13 +379,21 @@ def plan_reconnect_rows(
         if missing:
             errors.append("直流%d曲线缺 %s，未开始" % (number, ",".join(missing)))
             return
-        commands, err = iv_commands_for(store, equ_id or "DC1", fields)
+        commands, err, column = iv_commands_for(store, equ_id or "DC1", fields)
         if err or not commands:
             errors.append(err or "直流%d曲线无法生成" % number)
             return
-        end_key = "comboBox_S1_DC%d" % number
-        output_on = str(ctx.get(end_key) or "开启").strip() not in ("关闭", "OFF", "off")
-        column = append_dc_setup(rows, equ_id=equ_id or "DC1", commands=commands, output_on=output_on)
+        number = int(column[2:]) if str(column).startswith("DC") and str(column)[2:].isdigit() else number
+        if output_on is None:
+            end_key = "comboBox_S1_DC%d" % number
+            output_on = str(ctx.get(end_key) or "开启").strip() not in ("关闭", "OFF", "off")
+        column = append_dc_setup(
+            rows,
+            equ_id=equ_id or "DC1",
+            commands=commands,
+            output_on=output_on,
+            column=column,
+        )
         if column not in started_dc:
             started_dc.append(column)
 
@@ -387,12 +403,57 @@ def plan_reconnect_rows(
 
     def maybe_boot() -> None:
         nonlocal boot_done
-        if boot_done or not startup_done or seen_point:
+        if boot_done or not startup_done or seen_point or ac_is_off:
             return
-        boot = _boot_row(ctx)
+        if sentence_boot is not None:
+            boot_done = True
+            amount, unit = sentence_boot
+            tenths = _dwell_tenths(amount, unit or "min")
+            if not tenths:
+                return
+            rows.append(_interpreter_wait(tenths))
+            return
+        # 5 分钟启机是重连对话框的步骤。静态 MPPT 等经典链没有这句话，也不能在关机后再补。
+        if not reconnect_program:
+            return
         boot_done = True
+        boot = _boot_row(ctx)
         if boot is not None:
             rows.append(boot)
+
+    dc_equ_ids = {
+        str(item.get("equId") or "")
+        for item in planned
+        if isinstance(item, dict) and item.get("op") == "dc_iv_field" and item.get("equId")
+    }
+
+    def outp_column(equ_id: str) -> str:
+        from utils.blockly_bench_rows import resolve_dc_binding
+        from utils.blockly_command_profile import _profile_family
+        from utils.blockly_dispatch import device_column
+
+        profile = store.profile_for(equ_id) if store is not None and hasattr(store, "profile_for") else None
+        if isinstance(profile, dict) and _profile_family(profile) == "ac":
+            return "AC"
+        if isinstance(profile, dict) and _profile_family(profile) == "dc":
+            column, _index, _brand = resolve_dc_binding(store, equ_id)
+            return column or "DC1"
+        column = device_column(equ_id, store)
+        if column == "AC" or (str(column).startswith("DC") and str(column)[2:].isdigit()):
+            return column
+        if equ_id in dc_equ_ids:
+            column, _index, _brand = resolve_dc_binding(store, equ_id)
+            return column or "DC1"
+        return "AC"
+
+    explicit_dc_out = set()
+    for item in planned:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("op") or "") == "write" and str(item.get("key") or "").upper() == "OUTP":
+            column = outp_column(str(item.get("equId") or ""))
+            if str(column).startswith("DC"):
+                explicit_dc_out.add(column)
 
     index = 0
     while index < len(planned):
@@ -400,6 +461,21 @@ def plan_reconnect_rows(
         op = str(item.get("op") or "")
         if op == "reconnect_phase":
             phase = phase_mode_text(item.get("value"))
+            index += 1
+            continue
+        if op == "ac_phase_volt":
+            value = str(item.get("value") or "").strip()
+            if item.get("phase") == "c":
+                volt_c = value or volt_c
+            else:
+                volt_b = value or volt_b
+            index += 1
+            continue
+        if op == "boot_time":
+            sentence_boot = (item.get("amount"), item.get("unit") or "min")
+            flush_all_iv()
+            if startup_done and not seen_point:
+                maybe_boot()
             index += 1
             continue
         if op == "dc_iv_field":
@@ -411,7 +487,21 @@ def plan_reconnect_rows(
                 bucket = pending_iv.setdefault(equ_id, {})
             bucket[str(item.get("field") or "")] = item.get("value")
             if all(name in bucket for name in ("vmp", "imp", "voc", "isc", "pf")):
-                flush_iv(equ_id)
+                output_on = None
+                step = 1
+                nxt = planned[index + 1] if index + 1 < len(planned) else None
+                if (
+                    isinstance(nxt, dict)
+                    and str(nxt.get("op") or "") == "write"
+                    and str(nxt.get("key") or "").upper() == "OUTP"
+                    and str(outp_column(str(nxt.get("equId") or ""))).startswith("DC")
+                ):
+                    state = str((nxt.get("args") or ["ON"])[0] or "ON").strip()
+                    output_on = state not in ("关闭", "OFF", "off", "0")
+                    step = 2
+                flush_iv(equ_id, output_on)
+                index += step
+                continue
             index += 1
             continue
         if op == "bench_test":
@@ -456,6 +546,24 @@ def plan_reconnect_rows(
             index += 1
             continue
         key = str(item.get("key") or "")
+        if op == "write" and key.upper() == "VOLT" and (startup_done or seen_point):
+            flush_volt()
+            flush_all_iv()
+            maybe_boot()
+            seen_point = True
+            args = item.get("args") or []
+            append_volt_set(rows, phase, args[0] if args else "", chroma_61800=chroma)
+            index += 1
+            continue
+        if op == "write" and key.upper() == "FREQ" and (startup_done or seen_point):
+            flush_volt()
+            flush_all_iv()
+            maybe_boot()
+            seen_point = True
+            args = item.get("args") or []
+            append_freq_set(rows, phase, args[0] if args else "", chroma_61800=chroma)
+            index += 1
+            continue
         if op == "write" and key.upper() == "VOLT" and not seen_point:
             if pending_volt is not None:
                 flush_volt()
@@ -463,7 +571,7 @@ def plan_reconnect_rows(
             pending_volt = str(args[0] if args else "").strip()
             index += 1
             continue
-        if op == "write" and key.upper() == "FREQ" and not seen_point and pending_volt is not None:
+        if op == "write" and key.upper() == "FREQ" and not seen_point and not startup_done and pending_volt is not None:
             args = item.get("args") or []
             freq = str(args[0] if args else "").strip()
             va = pending_volt
@@ -484,6 +592,14 @@ def plan_reconnect_rows(
             flush_volt()
             args = item.get("args") or []
             state = str(args[0] if args else "").strip() or "OFF"
+            column = outp_column(str(item.get("equId") or ""))
+            if str(column).startswith("DC"):
+                row = _empty_row()
+                row[0], row[1], row[2] = column, "write", "OUTP %s" % state
+                rows.append(row)
+                rows.append(_shutdown_gap())
+                index += 1
+                continue
             row = _empty_row()
             row[0], row[1], row[2] = "AC", "write", "OUTP %s" % state
             nxt = planned[index + 1] if index + 1 < len(planned) else None
@@ -494,26 +610,42 @@ def plan_reconnect_rows(
                     row[9] = tenths
                 consumed = 2
             rows.append(row)
-            trailing = True
+            later_point = False
+            later_ac_out = False
             for later in planned[index + consumed :]:
                 later_op = str(later.get("op") or "")
                 if later_op in ("reconnect_volt", "reconnect_freq", "reconnect_dwell"):
-                    trailing = False
+                    later_point = True
+                    break
+                if later_op == "write" and str(later.get("key") or "").upper() in (
+                    "VOLT",
+                    "FREQ",
+                ):
+                    later_point = True
                     break
                 if later_op == "write" and str(later.get("key") or "").upper() == "OUTP":
-                    trailing = False
-                    break
-            if trailing and ("checkBox_S_End" not in ctx or _truthy(ctx.get("checkBox_S_End"), True)):
+                    if outp_column(str(later.get("equId") or "")) == "AC":
+                        later_ac_out = True
+                        break
+            if state in ("OFF", "关闭", "off", "0") and not later_point:
+                ac_is_off = True
+            if (
+                not later_point
+                and not later_ac_out
+                and ("checkBox_S_End" not in ctx or _truthy(ctx.get("checkBox_S_End"), True))
+            ):
                 rows.append(_shutdown_gap())
                 ending = []
-                for column in started_dc:
-                    digits = str(column)[2:]
+                for started in started_dc:
+                    if started in explicit_dc_out:
+                        continue
+                    digits = str(started)[2:]
                     number = int(digits) if digits.isdigit() else 1
                     end_key = "checkBox_S_End_DC%d" % number
                     if end_key in ctx and not _truthy(ctx.get(end_key), True):
                         continue
                     combo = str(ctx.get("comboBox_S_End_DC%d" % number) or "关闭").strip()
-                    ending.append((column, combo in ("开启", "ON", "on")))
+                    ending.append((started, combo in ("开启", "ON", "on")))
                 append_dc_shutdown(rows, ending)
             index += consumed
             continue

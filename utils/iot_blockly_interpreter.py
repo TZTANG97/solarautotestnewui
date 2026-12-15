@@ -243,15 +243,27 @@ def shadow_compare_plan(
 
 
 def reconnect_points_from_steps(steps: Sequence[Dict[str, Any]]) -> List[int]:
-    """积木里出现的重联点 1…5，按首次出现顺序。对应对话框步骤 S3…S7。"""
+    """积木里出现的重联点 1…5，按首次出现顺序。对应对话框步骤 S3…S7。
+
+    第一组 VOLT/FREQ 是上电。后面的电压，或采集时长，才是重联点。
+    """
     order: List[int] = []
     seen = set()
+    volt_seen = 0
+    meas_seen = 0
     for st in steps or []:
         key = str(st.get("writeKey") or st.get("blocklyName") or "")
         idx: Optional[int] = None
         matched = _RECONN_WRITE_RE.match(key)
         if matched:
             idx = int(matched.group(1))
+        elif key.upper() == "VOLT":
+            volt_seen += 1
+            if volt_seen > 1:
+                idx = volt_seen - 1
+        elif key.lower() == "meastime":
+            meas_seen += 1
+            idx = meas_seen
         else:
             widget = _RECONN_WIDGET_RE.search(key)
             if widget:
@@ -291,6 +303,11 @@ def reconnect_widgets_from_steps(steps: Sequence[Dict[str, Any]]) -> Dict[str, A
     saw_dc = False
     saw_analyzer_on = False
     saw_out_on = False
+    saw_startup_volt = False
+    saw_startup_freq = False
+    point_volt = 0
+    point_freq = 0
+    point_meas = 0
     for st in steps or []:
         key = str(st.get("writeKey") or "")
         if not key or key.lower().startswith("solar_"):
@@ -320,12 +337,36 @@ def reconnect_widgets_from_steps(steps: Sequence[Dict[str, Any]]) -> Dict[str, A
                     out[f"comboBox_S{sn}_TIME"] = unit
             continue
         if key == "VOLT":
-            out["textEdit_S1_AC_VOLT"] = value
-            out["textEdit_S1_AC_VOLT_2"] = value
-            out["textEdit_S1_AC_VOLT_3"] = value
+            if not saw_startup_volt:
+                saw_startup_volt = True
+                out["textEdit_S1_AC_VOLT"] = value
+                out["textEdit_S1_AC_VOLT_2"] = value
+                out["textEdit_S1_AC_VOLT_3"] = value
+            else:
+                point_volt += 1
+                if 1 <= point_volt <= 5:
+                    out["textEdit_S%d_AC_VOLT" % (point_volt + 2)] = value
             continue
         if key == "FREQ":
-            out["textEdit_S1_AC_FR"] = value
+            if not saw_startup_freq:
+                saw_startup_freq = True
+                out["textEdit_S1_AC_FR"] = value
+            else:
+                point_freq += 1
+                if 1 <= point_freq <= 5:
+                    out["textEdit_S%d_AC_FR" % (point_freq + 2)] = value
+            continue
+        if key.lower() == "meastime":
+            point_meas += 1
+            if 1 <= point_meas <= 5:
+                out["textEdit_S%d_TIME" % (point_meas + 2)] = value
+                if unit:
+                    out["comboBox_S%d_TIME" % (point_meas + 2)] = unit
+            continue
+        if key.lower() == "boottime":
+            out["textEdit_S1_TIME"] = value
+            if unit:
+                out["comboBox_S1_TIME"] = unit
             continue
         if key == "Single_or_Three_Phase":
             raw = str(value or "").strip()

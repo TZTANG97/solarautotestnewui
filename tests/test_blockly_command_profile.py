@@ -246,7 +246,11 @@ def test_compare_wait_and_missing_are_separate_ops():
     assert actions[1]["args"] == ["230"]
     report = bind_report(actions)
     assert [item["key"] for item in report["missing"]] == ["FREQ"]
-    assert [item["key"] for item in report["notInstrument"]] == ["solar_overload"]
+    assert [item["key"] for item in report["notInstrument"]] == []
+    assert any(
+        item.get("op") == "bench_test" and item.get("key") == "solar_overload"
+        for item in actions
+    )
     assert report["ready"] is False
 
 

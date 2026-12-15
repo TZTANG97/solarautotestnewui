@@ -456,9 +456,10 @@ def test_reconnect_simulated_chain_from_iot_seed():
         )
     )
     code = prune_disabled_reconnect_code(code, widgets)
-    assert "write^Reconn1Volt^210^" in code
-    assert "write^Reconn2Volt^200^" in code
-    assert "Reconn3" not in code
+    assert "write^VOLT^210^" in code
+    assert "write^VOLT^200^" in code
+    assert "write^VOLT^190^" not in code
+    assert "Reconn" not in code
     assert "write^OUTP^OFF" in code
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

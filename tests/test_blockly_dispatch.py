@@ -210,7 +210,7 @@ def test_reconnect_blockly_chain_executes_points_directly():
     ]
     outp = next(row for row in rows if row[2] == "OUTP ON")
     assert outp[9] == 20
-    assert any(row[1] == "query" and row[9] == 3000 for row in rows)
+    assert any(row[0] == "BLOCKLY" and row[1] == "wait" and str(row[3]) == "3000" for row in rows)
     assert any(row[1] == "query" and row[6] == "ASYNC_START" for row in rows)
     assert any(row[1] == "query" and row[9] == 25 for row in rows)
     assert any(row[1] == "query" and row[6] == "WAIT_END" for row in rows)
@@ -350,6 +350,394 @@ def test_classic_chain_adds_recording_and_dc_curve():
     assert any(row[2] == "INST:PHAS SINGLE" for row in rows)
     assert any(row[0] == "DC1" and str(row[2]).startswith("SOL:USER:VMP") for row in rows)
     assert any(row[0] == "DC1" and row[2] == "OUTP OFF" for row in rows)
+    assert not any(row[9] == 3000 for row in rows)
+    off_at = next(i for i, row in enumerate(rows) if row[0] == "AC" and row[2] == "OUTP OFF")
+    assert all(row[9] in ("", None) for row in rows[off_at + 1 :])
+
+
+def test_shutdown_keeps_ac_and_dc_apart():
+    """句子里的交流关电和直流关电各走各的设备，直流不会再补一次。"""
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    store.replace(DC_PROFILE)
+    code = (
+        "ldw^control^start;"
+        "$$$do$**"
+        "EQID^AC1,write^Single_or_Three_Phase^Three;"
+        "EQID^AC1,write^VOLT^220^;"
+        "EQID^AC1,write^FREQ^50^;"
+        "EQID^AC1,write^OUTP^ON;"
+        "EQID^AC1,write^WaitTime^3^s;"
+        "EQID^DC1,write^Vmp^410^;"
+        "EQID^DC1,write^Imp^9^;"
+        "EQID^DC1,write^Voc^460^;"
+        "EQID^DC1,write^Isc^11^;"
+        "EQID^DC1,write^PF^80^;"
+        "EQID^AC1,write^Reconn1Volt^230^;"
+        "EQID^AC1,write^Reconn1Freq^50^;"
+        "EQID^WT1,write^Reconn1Time^2.5^s;"
+        "EQID^AC1,write^Reconn2Volt^230^;"
+        "EQID^AC1,write^Reconn2Freq^50^;"
+        "EQID^WT1,write^Reconn2Time^5^s;"
+        "EQID^B1,write^solar_reconnect^;"
+        "EQID^AC1,write^OUTP^OFF;"
+        "EQID^DC1,write^OUTP^OFF;"
+        "ldw^control^stop;"
+    )
+    handled, msg, _detail = try_dispatch_blockly(
+        {"executionMode": "blockly_interpret", "blocklyCode": code, "checkBox_S1": True},
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
+    rows = installed[0]
+    ac_off = [i for i, row in enumerate(rows) if row[0] == "AC" and row[2] == "OUTP OFF"]
+    dc_off = [i for i, row in enumerate(rows) if row[0] == "DC1" and row[2] == "OUTP OFF"]
+    assert len(ac_off) == 1 and len(dc_off) == 1
+    assert ac_off[0] < dc_off[0]
+    assert rows[ac_off[0] + 1][8] == 5
+    assert rows[dc_off[0] + 1][8] == 5
+    on = next(row for row in rows if row[2] == "OUTP ON")
+    assert on[9] == 30
+    boot_at = next(
+        i
+        for i, row in enumerate(rows)
+        if row[0] == "BLOCKLY" and row[1] == "wait" and str(row[3]) == "3000"
+    )
+    off_at = ac_off[0]
+    first_dwell = next(i for i, row in enumerate(rows) if row[9] in (25, 50))
+    assert boot_at < first_dwell < off_at
+    dwells = [row[9] for row in rows if row[6] != "ASYNC_START" and row[6] != "WAIT_END" and row[9] in (25, 50)]
+    assert dwells == [25, 50]
+
+
+def test_reconnect_sentence_carries_three_phases_and_boot():
+    """重连句子自己带三相电压和启机时间，解析后能跑完，不靠对话框补这三项。"""
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    store.replace(DC_PROFILE)
+    code = (
+        "$$$do$**"
+        "EQID^AC1,write^Single_or_Three_Phase^Three;"
+        "EQID^AC1,write^VOLT^230^;"
+        "EQID^AC1,write^VOLT_B^220^;"
+        "EQID^AC1,write^VOLT_C^210^;"
+        "EQID^AC1,write^FREQ^50^;"
+        "EQID^AC1,write^OUTP^ON;"
+        "EQID^AC1,write^WaitTime^3^s;"
+        "EQID^DC1,write^Vmp^400^;"
+        "EQID^DC1,write^Imp^10^;"
+        "EQID^DC1,write^Voc^450^;"
+        "EQID^DC1,write^Isc^12^;"
+        "EQID^DC1,write^PF^100^;"
+        "EQID^DC1,write^OUTP^ON;"
+        "EQID^AC1,write^BootTime^2^min;"
+        "EQID^AC1,write^Reconn1Volt^230^;"
+        "EQID^AC1,write^Reconn1Freq^50^;"
+        "EQID^WT1,write^Reconn1Time^2.5^s;"
+        "EQID^B1,write^solar_reconnect^;"
+        "EQID^AC1,write^OUTP^OFF;"
+        "EQID^DC1,write^OUTP^OFF;"
+    )
+    handled, msg, detail = try_dispatch_blockly(
+        {"executionMode": "blockly_interpret", "blocklyCode": code, "checkBox_S1": False},
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
+    assert detail["appended"] is True
+    rows = installed[0]
+    writes = [row[2] for row in rows if row[0] == "AC" and row[1] == "write"]
+    assert "INST:NSEL 1" in writes and "VOLT 230" in writes
+    assert "INST:NSEL 2" in writes and "VOLT 220" in writes
+    assert "INST:NSEL 3" in writes and "VOLT 210" in writes
+    on = next(row for row in rows if row[0] == "AC" and row[2] == "OUTP ON")
+    assert on[9] == 30
+    boot = next(row for row in rows if row[0] == "BLOCKLY" and row[1] == "wait" and str(row[3]) == "1200")
+    assert boot[2] in ("", None)
+    assert [row[2] for row in rows if row[0] == "DC1" and str(row[2]).startswith("OUTP")] == [
+        "OUTP ON",
+        "OUTP OFF",
+    ]
+    assert any(row[9] == 25 for row in rows)
+
+
+def _iot_classic():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(r"E:\IOT\iot\app\services\solar_blockly_classic.py")
+    spec = importlib.util.spec_from_file_location("_iot_classic_for_dispatch", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _dispatch_generated(widgets):
+    classic = _iot_classic()
+    code = classic.build_classic_workspace_code(
+        ac_equ_id="AC1",
+        bench_equ_id="B1",
+        dc_equ_id="DC1",
+        wt_equ_id="WT1",
+        test_blockly_name="solar_reconnect",
+        test_type="reconnect",
+        widgets=widgets,
+    )
+    code = classic.prune_disabled_reconnect_code(code, widgets)
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    store.replace(DC_PROFILE)
+    handled, msg, detail = try_dispatch_blockly(
+        {"executionMode": "blockly_interpret", "blocklyCode": code, "chroma61800": False},
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
+    assert detail["appended"] is True
+    assert installed
+    return code, installed[0]
+
+
+def test_generated_reconnect_code_parses_and_runs():
+    """云端种出来的重连句子，工控机不填对话框也能跑完整套。"""
+    unequal = {
+        "comboBox_S1_AC_2": "三相",
+        "textEdit_S1_AC_VOLT": "230",
+        "textEdit_S1_AC_VOLT_2": "220",
+        "textEdit_S1_AC_VOLT_3": "210",
+        "textEdit_S1_AC_FR": "50",
+        "textEdit_S1_ACWaitTIME": "3",
+        "comboBox_S1_ACWaitTIME": "秒",
+        "textEdit_S1_TIME": "5",
+        "comboBox_S1_TIME": "分钟",
+        "textEdit_S1_DC1_VOLT": "400",
+        "textEdit_S1_DC1_CURR": "10",
+        "textEdit_S1_DC1_Voc": "450",
+        "textEdit_S1_DC1_Isc": "12",
+        "textEdit_S1_DC1_PF": "100",
+        "comboBox_S1_DC1": "开启",
+        "checkBox_S3": True,
+        "textEdit_S3_AC_VOLT": "230",
+        "textEdit_S3_AC_FR": "50",
+        "textEdit_S3_TIME": "2.5",
+        "comboBox_S3_TIME": "秒",
+        "checkBox_S4": True,
+        "textEdit_S4_AC_VOLT": "220",
+        "textEdit_S4_AC_FR": "49.5",
+        "textEdit_S4_TIME": "5",
+        "comboBox_S4_TIME": "秒",
+        "checkBox_S5": False,
+        "checkBox_S6": False,
+        "checkBox_S7": False,
+    }
+    code, rows = _dispatch_generated(unequal)
+    assert "write^VOLT_B^220^" in code
+    assert "write^VOLT_C^210^" in code
+    assert "write^BootTime^5^min" in code
+    assert "$$$do$**" in code
+    writes = [row[2] for row in rows if row[0] == "AC" and row[1] == "write"]
+    assert writes.index("INST:NSEL 1") < writes.index("VOLT 230")
+    assert writes.index("INST:NSEL 2") < writes.index("VOLT 220")
+    assert writes.index("INST:NSEL 3") < writes.index("VOLT 210")
+    on = next(row for row in rows if row[0] == "AC" and row[2] == "OUTP ON")
+    assert on[9] == 30
+    assert any(row[0] == "BLOCKLY" and row[1] == "wait" and str(row[3]) == "3000" for row in rows)
+    assert any("SOL:USER:VMP" in str(row[2]) for row in rows)
+    assert [row[2] for row in rows if row[0] == "DC1" and str(row[2]).startswith("OUTP")] == [
+        "OUTP ON",
+        "OUTP OFF",
+    ]
+    assert [row[9] for row in rows if row[9] in (25, 50)] == [25, 50]
+    ac_off = next(i for i, row in enumerate(rows) if row[0] == "AC" and row[2] == "OUTP OFF")
+    dc_off = next(i for i, row in enumerate(rows) if row[0] == "DC1" and row[2] == "OUTP OFF")
+    assert ac_off < dc_off
+    assert rows[ac_off + 1][8] == 5
+    assert rows[dc_off + 1][8] == 5
+    assert rows[0][3] == "config_dict"
+    assert "Reconn_BR" in str(rows[0][4])
+
+    same = dict(unequal)
+    same["textEdit_S1_AC_VOLT_2"] = "230"
+    same["textEdit_S1_AC_VOLT_3"] = "230"
+    _same_code, same_rows = _dispatch_generated(same)
+    same_writes = [row[2] for row in same_rows if row[0] == "AC" and row[1] == "write"]
+    assert "INST:NSEL 1" not in same_writes
+    assert "INST:PHAS THREE" in same_writes
+    assert "INST:EDIT ALL" in same_writes
+    assert same_writes.count("VOLT 230") >= 1
+
+
+GENERATED_RECONN = """ldw^control^start;
+$$$do$**EQID^AC1,write^Single_or_Three_Phase^Three;
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^VOLT_B^230^;
+EQID^AC1,write^VOLT_C^230^;
+EQID^AC1,write^FREQ^50^;
+EQID^AC1,write^OUTP^ON;
+EQID^AC1,write^WaitTime^3^s;
+EQID^DC1,write^Vmp^400^;
+EQID^DC1,write^Imp^10^;
+EQID^DC1,write^Voc^450^;
+EQID^DC1,write^Isc^12^;
+EQID^DC1,write^PF^100^;
+EQID^DC1,write^OUTP^ON;
+EQID^B1,write^BootTime^5^min;
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^FREQ^50^;
+EQID^WT1,write^MeasTime^2.5^s;
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^FREQ^50^;
+EQID^WT1,write^MeasTime^2.5^s;
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^FREQ^50^;
+EQID^WT1,write^MeasTime^2.5^s;
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^FREQ^50^;
+EQID^WT1,write^MeasTime^2.5^s;
+EQID^AC1,write^VOLT^230^;
+EQID^AC1,write^FREQ^50^;
+EQID^WT1,write^MeasTime^2.5^s;
+EQID^B1,write^solar_reconnect^;
+EQID^AC1,write^OUTP^OFF;
+EQID^DC1,write^OUTP^OFF;
+ldw^control^stop;
+"""
+
+
+def _dispatch_reconn(code, **params):
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    store.replace(DC_PROFILE)
+    body = {"executionMode": "blockly_interpret", "blocklyCode": code, "checkBox_S1": False}
+    body.update(params)
+    handled, msg, detail = try_dispatch_blockly(
+        body,
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch", msg
+    assert detail["appended"] is True
+    return installed[0]
+
+
+def _walk_queue(rows):
+    """按运行环把每一行走完：写命令不能空，第 8/9 列是 0.1 秒等待。"""
+    waited = 0
+    for row in rows:
+        assert len(row) >= 10
+        if row[1] == "write":
+            assert str(row[2]).strip()
+        if row[0] == "BLOCKLY" and row[1] == "wait" and str(row[3]).strip():
+            waited += int(float(row[3]))
+        for col in (8, 9):
+            raw = row[col]
+            if raw in ("", None):
+                continue
+            waited += int(float(raw))
+    return waited
+
+
+def test_generated_reconnect_sentence_runs_to_the_end():
+    """IOT 种子生成的整句：同压三相、启机 5 分钟、五点、交直流分开关机，队列能走完。"""
+    rows = _dispatch_reconn(GENERATED_RECONN)
+    assert rows[0][0] == "Upper_WT_Config"
+    assert rows[0][4]["textEdit_FileNameList"] == "Reconn_BR"
+    startup = []
+    for row in rows:
+        if row[0] == "AC" and row[1] == "write":
+            startup.append(row[2])
+        if row[2] == "OUTP ON" and row[0] == "AC":
+            assert row[9] == 30
+            break
+    assert startup == ["INST:PHAS THREE", "INST:EDIT ALL", "VOLT 230", "FREQ 50", "OUTP ON"]
+    assert "INST:NSEL 1" not in startup
+    boot_at = next(
+        i
+        for i, row in enumerate(rows)
+        if row[0] == "BLOCKLY" and row[1] == "wait" and str(row[3]) == "3000"
+    )
+    first_dwell = next(i for i, row in enumerate(rows) if row[9] == 25)
+    assert boot_at < first_dwell
+    assert [row[9] for row in rows if row[9] == 25] == [25, 25, 25, 25, 25]
+    assert [row[2] for row in rows if row[0] == "DC1" and str(row[2]).startswith("OUTP")] == [
+        "OUTP ON",
+        "OUTP OFF",
+    ]
+    ac_off = next(i for i, row in enumerate(rows) if row[0] == "AC" and row[2] == "OUTP OFF")
+    dc_off = next(i for i, row in enumerate(rows) if row[0] == "DC1" and row[2] == "OUTP OFF")
+    assert ac_off < dc_off
+    assert any(str(row[2]).startswith("SOL:USER:VMP") for row in rows)
+    assert _walk_queue(rows) == 3174
+
+    uneven = GENERATED_RECONN.replace("VOLT_B^230", "VOLT_B^220").replace(
+        "VOLT_C^230", "VOLT_C^210"
+    )
+    uneven_rows = _dispatch_reconn(uneven)
+    phase_cmds = []
+    for row in uneven_rows:
+        if row[0] == "AC" and row[1] == "write":
+            phase_cmds.append(row[2])
+        if row[2] == "OUTP ON" and row[0] == "AC":
+            break
+    assert "INST:NSEL 1" in phase_cmds and "VOLT 230" in phase_cmds
+    assert "INST:NSEL 2" in phase_cmds and "VOLT 220" in phase_cmds
+    assert "INST:NSEL 3" in phase_cmds and "VOLT 210" in phase_cmds
+    assert phase_cmds[-2] == "INST:EDIT ALL"
+    assert phase_cmds[-1] == "OUTP ON"
+
+
+def test_bench_iv_uses_the_only_dc_source():
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(
+        {
+            "equId": "SolarInstDA3DDD0E8AC16316",
+            "equFirmName": "CHROMA",
+            "equNum": "61511",
+            "deviceType": "ac",
+            "matched": True,
+            "commands": [
+                {"key": "VOLT", "comContent": "VOLT {1}", "mode": "write"},
+                {"key": "FREQ", "comContent": "FREQ {1}", "mode": "write"},
+                {"key": "OUTP", "comContent": "OUTP {1}", "mode": "write"},
+            ],
+        }
+    )
+    store.replace(DC_PROFILE)
+    code = (
+        "$$$do$**EQID^SolarInstDA3DDD0E8AC16316,write^Single_or_Three_Phase^Three;"
+        "EQID^SolarBenchStyleC9F4CF990762,write^Vmp^400^;"
+        "EQID^SolarBenchStyleC9F4CF990762,write^Imp^10^;"
+        "EQID^SolarBenchStyleC9F4CF990762,write^Voc^450^;"
+        "EQID^SolarBenchStyleC9F4CF990762,write^Isc^12^;"
+        "EQID^SolarBenchStyleC9F4CF990762,write^PF^80^;"
+        "EQID^SolarInstDA3DDD0E8AC16316,write^OUTP^OFF;"
+    )
+    handled, msg, _detail = try_dispatch_blockly(
+        {"executionMode": "blockly_interpret", "blocklyCode": code},
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
+    rows = installed[0]
+    assert any(row[0] == "DC1" and str(row[2]).startswith("SOL:USER:VMP") for row in rows)
+    assert any(row[0] == "AC" and row[2] == "OUTP OFF" for row in rows)
+    assert any(row[0] == "DC1" and row[2] == "OUTP OFF" for row in rows)
 
 
 def test_wait_before_dc_and_wt_query_stay_on_blockly_rows():
@@ -480,8 +868,10 @@ def test_dc_command_does_not_use_the_only_ac_profile():
         store=store,
     )
     assert handled is True
-    assert detail["appended"] is False
-    assert installed == []
+    assert detail["appended"] is True
+    rows = installed[0]
+    assert [row[0] for row in rows] == ["DC1"]
+    assert rows[0][2] == "OUTP ON"
 
 
 def test_empty_reading_does_not_pass_a_compare():

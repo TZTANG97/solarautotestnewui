@@ -31,6 +31,16 @@ _STRUCT_WORD_RE = re.compile(
     r"^\$?(?:do_yes|do_no|doloop|endcond|endwhilec|whilec|cond|do)\^",
     re.I,
 )
+# 积木出码把这些结构词直接贴在下一条 EQID 前面，没有分号。
+_FLOW_MARKERS = (
+    "$$$do$**",
+    "$*$do$**",
+    "$$*if$**",
+    "$$*while$**",
+    "$*$then$**",
+    "$*$else$**",
+    "$$*",
+)
 
 
 def _strip_markers(stmt: str) -> str:
@@ -231,6 +241,19 @@ class CommandProfileStore:
         if len(profiles) == 1 and not _text(equ_id).upper().startswith("SOLARINST"):
             return profiles[0]
         return None
+
+    def iter_profiles(self) -> List[Dict[str, Any]]:
+        seen = set()
+        found: List[Dict[str, Any]] = []
+        for profile in list(self._by_model.values()) + list(self._by_equ.values()):
+            if not isinstance(profile, dict):
+                continue
+            mark = id(profile)
+            if mark in seen:
+                continue
+            seen.add(mark)
+            found.append(profile)
+        return found
 
     def lookup(self, equ_id: str, key: str) -> Optional[Dict[str, Any]]:
         profile = self.profile_for(equ_id)
@@ -449,12 +472,19 @@ def refresh_profiles(
     return updated
 
 
+def _drop_flow_markers(text: str) -> str:
+    for marker in _FLOW_MARKERS:
+        text = text.replace(marker, "")
+    return text
+
+
 def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> List[Dict[str, Any]]:
     """从左到右拆原句，用已保存的配置档把命令词换成正文。"""
     target = store or STORE
-    text = re.sub(r"\s+", "", str(code or ""))
+    text = _drop_flow_markers(re.sub(r"\s+", "", str(code or "")))
     actions: List[Dict[str, Any]] = []
     equ_id = ""
+    dwell_n = 0
     for raw_stmt in text.split(";"):
         stmt = _strip_markers(raw_stmt)
         if not stmt:
@@ -501,6 +531,56 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
                         "equId": equ_id,
                         "amount": params[0] if params else "",
                         "unit": params[1] if len(params) > 1 else "",
+                    }
+                )
+                continue
+            if key.upper() in ("VOLT_B", "VOLT_C"):
+                actions.append(
+                    {
+                        "op": "ac_phase_volt",
+                        "equId": equ_id,
+                        "phase": "c" if key.upper() == "VOLT_C" else "b",
+                        "value": params[0] if params else "",
+                    }
+                )
+                continue
+            if key.lower() == "meastime":
+                dwell_n += 1
+                actions.append(
+                    {
+                        "op": "reconnect_dwell",
+                        "equId": equ_id,
+                        "point": dwell_n,
+                        "amount": params[0] if params else "",
+                        "unit": params[1] if len(params) > 1 else "s",
+                    }
+                )
+                continue
+            if key.lower() == "boottime":
+                actions.append(
+                    {
+                        "op": "boot_time",
+                        "equId": equ_id,
+                        "amount": params[0] if params else "",
+                        "unit": params[1] if len(params) > 1 else "min",
+                    }
+                )
+                continue
+            if key.upper() == "OUTP":
+                raw = params[0] if params else "OFF"
+                if raw in ("开启", "ON", "on", "1"):
+                    state = "ON"
+                elif raw in ("关闭", "OFF", "off", "0"):
+                    state = "OFF"
+                else:
+                    state = raw
+                actions.append(
+                    {
+                        "op": "write",
+                        "equId": equ_id,
+                        "key": "OUTP",
+                        "args": [state],
+                        "command": "OUTP %s" % state,
                     }
                 )
                 continue

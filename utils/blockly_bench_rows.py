@@ -77,6 +77,43 @@ def _dc_column(equ_id: str) -> Tuple[str, int]:
     return "DC1", 0
 
 
+def _column_from_profile(profile: Dict[str, Any], fallback: str) -> Tuple[str, int]:
+    slot = str(profile.get("deviceType") or profile.get("slot") or fallback or "DC1")
+    return _dc_column(slot)
+
+
+def _only_dc_profile(store: Any) -> Optional[Dict[str, Any]]:
+    if store is None or not hasattr(store, "iter_profiles"):
+        return None
+    from utils.blockly_command_profile import _profile_family
+
+    found = [
+        profile
+        for profile in store.iter_profiles()
+        if isinstance(profile, dict) and _profile_family(profile) == "dc"
+    ]
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
+def resolve_dc_binding(store: Any, equ_id: str) -> Tuple[str, int, str]:
+    """曲线和直流开关用的列、通道下标、品牌。句子挂在台架上时，只用唯一的一台直流源。"""
+    column, index = _dc_column(equ_id)
+    profile = store.profile_for(equ_id) if store is not None and hasattr(store, "profile_for") else None
+    from utils.blockly_command_profile import _profile_family
+
+    if isinstance(profile, dict) and _profile_family(profile) == "dc":
+        column, index = _column_from_profile(profile, equ_id)
+        return column, index, _brand_from_store(store, str(profile.get("equId") or equ_id))
+    unique = _only_dc_profile(store)
+    if unique is not None:
+        column, index = _column_from_profile(unique, "DC1")
+        raw = str(unique.get("equFirmName") or unique.get("firm") or "")
+        return column, index, _canonical_brand(raw) or ""
+    return column, index, ""
+
+
 def _brand_from_store(store: Any, equ_id: str) -> str:
     if store is None:
         return ""
@@ -199,9 +236,8 @@ def iv_commands_for(
     store: Any,
     equ_id: str,
     fields: Dict[str, Any],
-) -> Tuple[Optional[List[str]], str]:
-    column, index = _dc_column(equ_id)
-    brand = _brand_from_store(store, equ_id)
+) -> Tuple[Optional[List[str]], str, str]:
+    column, index, brand = resolve_dc_binding(store, equ_id)
     live = _live_iv(
         fields.get("vmp"),
         fields.get("imp"),
@@ -212,11 +248,11 @@ def iv_commands_for(
         brand,
     )
     if isinstance(live, list) and live:
-        return live, ""
+        return live, "", column
     if live in ("err1", "1"):
-        return None, "%s 曲线赋值错误，未开始" % column
+        return None, "%s 曲线赋值错误，未开始" % column, column
     if live in ("err2", "2"):
-        return None, "%s 电流超范围，未开始" % column
+        return None, "%s 电流超范围，未开始" % column, column
     cmds = local_iv_commands(
         brand,
         fields.get("vmp"),
@@ -226,10 +262,10 @@ def iv_commands_for(
         fields.get("pf"),
     )
     if cmds == []:
-        return None, "%s 曲线赋值错误，未开始" % column
+        return None, "%s 曲线赋值错误，未开始" % column, column
     if not cmds:
-        return None, "%s 曲线对不上直流品牌，未开始" % column
-    return cmds, ""
+        return None, "%s 曲线对不上直流品牌，未开始" % column, column
+    return cmds, "", column
 
 
 def append_dc_setup(
@@ -238,8 +274,9 @@ def append_dc_setup(
     equ_id: str,
     commands: Sequence[str],
     output_on: bool,
+    column: str = "",
 ) -> str:
-    column, _index = _dc_column(equ_id)
+    column = column or _dc_column(equ_id)[0]
     lead = _empty_row()
     lead[0], lead[1], lead[2], lead[8] = "AC", "query", "*IDN?", 2
     rows.append(lead)
