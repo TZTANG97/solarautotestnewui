@@ -4201,8 +4201,9 @@ class IotUiHandoffService(QObject):
                     else:
                         project_append()
 
-                # 默认仍是对话框追加。勾了积木下发才拆句、换配置档、把命令放进队列后开始。
-                # 这条失败不退回对话框，避免同一句积木跑两套。
+                # 默认仍是对话框追加。勾了积木下发才拆句，解释器按句子直接写入队列。
+                # 重连的 ReconnNVolt/Freq/Time 在这里换成电压、频率和采集等待，不回写对话框。
+                # 失败不退回对话框，避免同一句积木跑两套。
                 used_blockly = False
                 try:
                     from utils.blockly_dispatch import try_dispatch_blockly

@@ -179,10 +179,9 @@ def test_reconnect_dialog_chain_appends_once_and_does_not_install_scpi():
     assert appends == ["thaichonglian"]
 
 
-def test_reconnect_blockly_chain_sends_profile_commands_and_skips_dialog():
-    """勾了积木下发：重连按配置档换成 VOLT/FREQ/OUTP 和等待，不再调用对话框追加。"""
+def test_reconnect_blockly_chain_executes_points_directly():
+    """勾了积木下发：解释器把重联电压、频率、采集时长直接写成队列，不回对话框。"""
     installed = []
-    appends = []
     store = CommandProfileStore(persist=False)
     store.replace(RECONN_PROFILE)
     handled, msg, detail = try_dispatch_blockly(
@@ -198,23 +197,31 @@ def test_reconnect_blockly_chain_sends_profile_commands_and_skips_dialog():
     assert handled is True
     assert msg == "ok_blockly_dispatch"
     assert detail["appended"] is True
-    assert appends == []
     rows = installed[0]
-    assert [row[2] for row in rows if row[0] == "AC"] == [
+    assert [row[2] for row in rows if row[0] == "AC" and row[1] == "write"] == [
+        "INST:PHAS SINGLE",
+        "INST:EDIT ALL",
         "VOLT 220",
         "FREQ 50",
         "OUTP ON",
         "OUTP OFF",
+        "VOLT 220",
+        "FREQ 50",
     ]
-    waits = [row for row in rows if row[0] == "BLOCKLY" and row[1] == "wait"]
-    assert waits[0][3] == "20"
-    assert all(row[1] != "query" or row[0] == "BLOCKLY" for row in rows)
-    assert not any("*IDN?" in str(row[2]) or "*IDN?" in str(row[3]) for row in rows)
-    assert not any("Reconn" in str(row[2]) or "solar_reconnect" in str(row[2]) for row in rows)
+    outp = next(row for row in rows if row[2] == "OUTP ON")
+    assert outp[9] == 20
+    assert any(row[1] == "query" and row[9] == 3000 for row in rows)
+    assert any(row[1] == "query" and row[6] == "ASYNC_START" for row in rows)
+    assert any(row[1] == "query" and row[9] == 25 for row in rows)
+    assert any(row[1] == "query" and row[6] == "WAIT_END" for row in rows)
+    assert not any(row[7] == 25 or row[7] == "25" for row in rows)
+    assert not any(
+        "Reconn" in str(row[2]) or "solar_reconnect" in str(row[2]) for row in rows
+    )
 
 
-def test_reconnect_widget_only_blockly_does_not_fall_back_to_dialog():
-    """积木里只有重联字段和试验块时不开始，也不改去追加对话框。"""
+def test_reconnect_widget_only_blockly_still_runs_the_point():
+    """只有重联电压、频率、采集时长时，解释器直接下发这三步，不因为词不在配置档里停住。"""
     installed = []
     store = CommandProfileStore(persist=False)
     store.replace(RECONN_PROFILE)
@@ -229,9 +236,120 @@ def test_reconnect_widget_only_blockly_does_not_fall_back_to_dialog():
         store=store,
     )
     assert handled is True
-    assert detail["appended"] is False
-    assert installed == []
-    assert "没有能替换" in msg
+    assert msg == "ok_blockly_dispatch"
+    assert detail["appended"] is True
+    rows = installed[0]
+    assert rows[0][0] == "Upper_WT_Config"
+    assert rows[0][4]["textEdit_FileNameList"] == "Reconn_BR"
+    assert [row[2] for row in rows if row[1] == "write"] == ["VOLT 220", "FREQ 50"]
+    assert rows[3][6] == "ASYNC_START"
+    assert rows[4][1] == "query" and rows[4][9] == 25
+    assert rows[5][6] == "WAIT_END"
+
+
+def test_reconnect_split_recording_uses_the_measure_column():
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    handled, msg, _detail = try_dispatch_blockly(
+        {
+            "executionMode": "blockly_interpret",
+            "blocklyCode": RECONN_WIDGETS,
+            "recordMode": "split",
+            "commandProfile": RECONN_PROFILE,
+        },
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True
+    assert msg == "ok_blockly_dispatch"
+    rows = installed[0]
+    assert rows[0][0] == "Upper_WT_Config"
+    assert rows[0][4]["textEdit_FileNameList"] == "Reconn_S3"
+    body = [row for row in rows if row[0] != "Upper_WT_Config"]
+    assert [row[2] for row in body if row[1] == "write"] == ["VOLT 220", "FREQ 50"]
+    assert body[2][7] == 25
+    assert body[3][8] == 10
+    assert not any(row[6] in ("ASYNC_START", "WAIT_END") for row in rows)
+
+
+def test_reconnect_list_tail_and_chroma_startup():
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    listed = [
+        {"enabled": True, "volt": "210", "freq": "50", "dwell": "2.5", "unit": "秒"},
+        {"enabled": True, "volt": "200", "freq": "49.5", "dwell": "3", "unit": "秒"},
+    ]
+    handled, msg, _detail = try_dispatch_blockly(
+        {
+            "executionMode": "blockly_interpret",
+            "blocklyCode": (
+                "EQID^AC1,write^Single_or_Three_Phase^Three^;"
+                "EQID^AC1,write^VOLT^230^;"
+                "EQID^AC1,write^FREQ^50^;"
+                "EQID^AC1,write^OUTP^ON^;"
+                "WaitTime^3^s^;"
+                + RECONN_WIDGETS
+                + "EQID^AC1,write^OUTP^OFF^;"
+            ),
+            "RECONNECT_POINT_LIST_JSON": listed,
+            "chroma61800": True,
+            "checkBox_S2": False,
+            "commandProfile": RECONN_PROFILE,
+        },
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True
+    assert msg == "ok_blockly_dispatch"
+    rows = installed[0]
+    writes = [row[2] for row in rows if row[0] == "AC" and row[1] == "write"]
+    assert writes[0] == "CONF:COUP AC"
+    assert "VOLT:AC 230" in writes
+    assert "VOLT:AC 220" in writes
+    assert "VOLT:AC 200" in writes
+    assert "FREQ 49.5" in writes
+    assert rows[-1][8] == 5
+
+
+def test_classic_chain_adds_recording_and_dc_curve():
+    """其它试验的经典链：相数上电、直流曲线、录波文件名，不再把这些词跳过。"""
+    installed = []
+    store = CommandProfileStore(persist=False)
+    store.replace(RECONN_PROFILE)
+    store.replace(DC_PROFILE)
+    code = (
+        "EQID^AC1,write^Single_or_Three_Phase^Single^;"
+        "EQID^AC1,write^VOLT^230^;"
+        "EQID^AC1,write^FREQ^50^;"
+        "EQID^AC1,write^OUTP^ON^;"
+        "WaitTime^3^s^;"
+        "EQID^DC1,write^Vmp^400^;"
+        "EQID^DC1,write^Imp^10^;"
+        "EQID^DC1,write^Voc^450^;"
+        "EQID^DC1,write^Isc^12^;"
+        "EQID^DC1,write^PF^100^;"
+        "EQID^B1,write^solar_staticmppt^;"
+        "EQID^AC1,write^OUTP^OFF^;"
+    )
+    handled, msg, detail = try_dispatch_blockly(
+        {"executionMode": "blockly_interpret", "blocklyCode": code},
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=store,
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
+    assert detail["appended"] is True
+    rows = installed[0]
+    assert rows[0][0] == "Upper_WT_Config"
+    assert rows[0][4]["textEdit_FileNameList"] == "StaticMPPT_BR"
+    assert any(row[2] == "INST:PHAS SINGLE" for row in rows)
+    assert any(row[0] == "DC1" and str(row[2]).startswith("SOL:USER:VMP") for row in rows)
+    assert any(row[0] == "DC1" and row[2] == "OUTP OFF" for row in rows)
 
 
 def test_wait_before_dc_and_wt_query_stay_on_blockly_rows():
@@ -289,9 +407,10 @@ FULL_RECONN = (
 
 
 def test_full_reconnect_sentence_on_both_chains():
-    """整段重连：对话框不拆命令；积木下发只留下配置档里的仪器命令。"""
+    """整段重连：不勾积木下发不拆命令；勾了则按句子直接下发，重联电压也变成仪器命令。"""
     store = CommandProfileStore(persist=False)
     store.replace(RECONN_PROFILE)
+    store.replace(DC_PROFILE)
     dialog_rows = []
     handled, _msg, detail = try_dispatch_blockly(
         {
@@ -322,18 +441,28 @@ def test_full_reconnect_sentence_on_both_chains():
     assert msg == "ok_blockly_dispatch"
     assert detail["appended"] is True
     rows = installed[0]
-    assert [row[2] for row in rows if row[0] == "AC"] == [
+    assert [row[2] for row in rows if row[0] == "AC" and row[1] == "write"] == [
+        "INST:PHAS THREE",
+        "INST:EDIT ALL",
         "VOLT 220",
         "FREQ 50",
         "OUTP ON",
+        "INST:EDIT ALL",
+        "VOLT 210",
         "OUTP OFF",
     ]
-    assert any(row[1] == "wait" and row[3] == "80" for row in rows)
-    blob = " ".join(str(cell) for row in rows for cell in row)
-    assert "Reconn" not in blob
-    assert "Vmp" not in blob
-    assert "solar_reconnect" not in blob
-    assert "radio_wt" not in blob
+    outp = next(row for row in rows if row[2] == "OUTP ON")
+    assert outp[9] == 80
+    assert rows[0][0] == "Upper_WT_Config"
+    assert "Reconn_BR" in rows[0][4]["textEdit_FileNameList"]
+    assert any(row[0] == "DC1" and row[2] == "SOL:USER:VMP 410" for row in rows)
+    assert any(row[0] == "DC1" and row[2] == "OUTP ON" for row in rows)
+    assert any(row[0] == "DC1" and row[2] == "OUTP OFF" for row in rows)
+    assert rows[-1][1] == "query" and rows[-1][8] == 5
+    commands = " ".join(str(row[2]) for row in rows)
+    assert "solar_reconnect" not in commands
+    assert "radio_wt" not in commands
+    assert not any(str(row[2]).startswith("Vmp") for row in rows)
 
 
 def test_dc_command_does_not_use_the_only_ac_profile():

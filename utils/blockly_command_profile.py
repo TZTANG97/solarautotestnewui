@@ -372,7 +372,7 @@ def _not_instrument_key(key: str) -> bool:
     low = name.lower()
     if low.startswith("solar_") or low.startswith(_DIALOG_PREFIXES) or low in _DIALOG_KEYS:
         return True
-    return re.match(r"^reconn[1-5](volt|freq|time)$", low) is not None
+    return False
 
 
 def _parse_meas(stmt: str) -> Dict[str, Any]:
@@ -505,6 +505,54 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
                 )
                 continue
             if key.lower() in _STRUCTURAL:
+                continue
+            if key.lower() in ("vmp", "imp", "voc", "isc", "pf"):
+                actions.append(
+                    {
+                        "op": "dc_iv_field",
+                        "equId": equ_id,
+                        "field": key.lower(),
+                        "value": params[0] if params else "",
+                    }
+                )
+                continue
+            if key.lower().startswith("solar_"):
+                actions.append({"op": "bench_test", "equId": equ_id, "key": key})
+                continue
+            if key.lower() == "single_or_three_phase":
+                actions.append(
+                    {
+                        "op": "reconnect_phase",
+                        "equId": equ_id,
+                        "value": params[0] if params else "",
+                    }
+                )
+                continue
+            reconn = re.fullmatch(r"reconn(\d+)(volt|freq|time)", key, flags=re.I)
+            if reconn:
+                point = int(reconn.group(1))
+                if point < 1:
+                    continue
+                kind = reconn.group(2).lower()
+                if kind == "time":
+                    actions.append(
+                        {
+                            "op": "reconnect_dwell",
+                            "equId": equ_id,
+                            "point": point,
+                            "amount": params[0] if params else "",
+                            "unit": params[1] if len(params) > 1 else "s",
+                        }
+                    )
+                    continue
+                actions.append(
+                    {
+                        "op": "reconnect_volt" if kind == "volt" else "reconnect_freq",
+                        "equId": equ_id,
+                        "point": point,
+                        "value": params[0] if params else "",
+                    }
+                )
                 continue
             row = target.lookup(equ_id, key)
             if not row:

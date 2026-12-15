@@ -121,8 +121,13 @@ def _blockly_row(op: str, column: str = "", command: str = "", extra_a: str = ""
 def plan_queue_rows(
     actions: Sequence[Dict[str, Any]],
     store: Optional[CommandProfileStore],
+    context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[List[str]], List[str], List[str]]:
     """把已经替换好的操作收成试验队列。返回 (行, 跳过说明, 错误)。有错误就不该开始。"""
+    from utils.reconnect_blockly import _has_bench_program, _is_reconnect_program, plan_reconnect_rows
+
+    if _is_reconnect_program(actions) or _has_bench_program(actions):
+        return plan_reconnect_rows(actions, store, context)
     rows: List[List[str]] = []
     skipped: List[str] = []
     errors: List[str] = []
@@ -140,6 +145,25 @@ def plan_queue_rows(
                 skipped.append("%s %s" % (equ_id, key))
                 continue
             errors.append("缺命令 %s %s" % (equ_id, key))
+            continue
+        if op == "reconnect_dwell":
+            tenths = wait_to_tenths(item.get("amount"), item.get("unit"))
+            if tenths <= 0:
+                errors.append("重联%s采集时长无效" % (item.get("point") or ""))
+                continue
+            # 采集时长走运行环的 query 第 7 列，功率计就绪时会测完这一点再往下。
+            collect = _empty_row()
+            collect[0] = "AC"
+            collect[1] = "query"
+            collect[2] = "*IDN?"
+            collect[7] = str(tenths)
+            gap = _empty_row()
+            gap[0] = "AC"
+            gap[1] = "query"
+            gap[2] = "*IDN?"
+            gap[8] = "10"
+            rows.append(collect)
+            rows.append(gap)
             continue
         if op == "wait":
             dwell = wait_to_tenths(item.get("amount"), item.get("unit"))
@@ -414,7 +438,7 @@ def try_dispatch_blockly(
             "appended": False,
             "missing": missing,
         }
-    rows, skipped, errors = plan_queue_rows(actions, profile_store)
+    rows, skipped, errors = plan_queue_rows(actions, profile_store, body)
     for item in skipped[:8]:
         write_log("  跳过非仪器 %s" % item)
     if errors:
