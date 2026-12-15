@@ -333,6 +333,10 @@ _DIALOG_KEYS = frozenset(
         "voc",
         "isc",
         "pf",
+        "un",
+        "pufreq",
+        "ulist",
+        "dwell",
     }
 )
 _DIALOG_PREFIXES = (
@@ -478,6 +482,24 @@ def _drop_flow_markers(text: str) -> str:
     return text
 
 
+def _fields_keeping_list_commas(stmt: str) -> List[str]:
+    """功率、频率列表的逗号留在同一条 write 里。
+
+    句子用逗号隔开 EQID 和 write。列表值里的 50.2,50.5 没有 write/EQID 头，
+    拼回上一格，避免被当成缺命令。
+    """
+    joined: List[str] = []
+    for field in stmt.split(","):
+        if not field:
+            continue
+        head = field.split("^", 1)[0].lower()
+        if joined and head not in ("eqid", "write", "query", "waittime", "meas"):
+            joined[-1] = joined[-1] + "," + field
+            continue
+        joined.append(field)
+    return joined
+
+
 def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> List[Dict[str, Any]]:
     """从左到右拆原句，用已保存的配置档把命令词换成正文。"""
     target = store or STORE
@@ -506,7 +528,7 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
         if low.startswith("meas^"):
             actions.append(_parse_meas(stmt))
             continue
-        for field in stmt.split(","):
+        for field in _fields_keeping_list_commas(stmt):
             if not field:
                 continue
             if field.lower().startswith("eqid^"):

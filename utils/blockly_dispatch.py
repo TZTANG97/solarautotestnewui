@@ -124,8 +124,12 @@ def plan_queue_rows(
     context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[List[str]], List[str], List[str]]:
     """把已经替换好的操作收成试验队列。返回 (行, 跳过说明, 错误)。有错误就不该开始。"""
+    from utils.blockly_experiment_registry import try_plan_experiment
     from utils.reconnect_blockly import _has_bench_program, _is_reconnect_program, plan_reconnect_rows
 
+    planned = try_plan_experiment(actions, store, context)
+    if planned is not None:
+        return planned
     if _is_reconnect_program(actions) or _has_bench_program(actions):
         return plan_reconnect_rows(actions, store, context)
     rows: List[List[str]] = []
