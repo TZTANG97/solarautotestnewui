@@ -774,3 +774,124 @@ def test_blockly_chain_matches_dialog_steps(qapp, monkeypatch, key):
     dc_off = next(i for i, row in enumerate(rows) if row[0] == "DC1" and row[2] == "OUTP OFF")
     assert ac_off < dc_off
     assert _walk(rows) > 0
+
+
+def _replace_nth(text, old, new, nth):
+    start = 0
+    found = -1
+    for _ in range(nth):
+        found = text.find(old, start)
+        assert found >= 0, old
+        start = found + len(old)
+    return text[:found] + new + text[found + len(old) :]
+
+
+# 改句子里的电压或频率。表单 widgets 保持原值，队列必须跟着句子。
+_OVERRIDE = (
+    ("ovuf", "264.5", "260.5", 1, "VOLT"),
+    ("voltprotect10min", "312", "300", 1, "VOLT"),
+    ("guoqianpin_immun", "50.2", "49.7", 1, "FREQ"),
+    ("frequencyadaptability", "write^FREQ^50^;", "write^FREQ^48^;", 2, "FREQ"),
+    ("rocof", "50.2", "50.05", 1, "FREQ"),
+    ("rocof", "write^RocofRate^2^;", "write^RocofRate^1^;", 1, "RATE"),
+    ("voltageadaptability", "264.5-264.5", "261.5-261.5", 1, "VOLT"),
+)
+
+
+@pytest.mark.parametrize("key,old,new,nth,kind", _OVERRIDE)
+def test_sentence_value_overrides_form(qapp, monkeypatch, key, old, new, nth, kind):
+    monkeypatch.setattr("utils.ac_scpi_commands.resolve_chroma_61800", lambda: False)
+    _ui, widgets, code = _prepare(key, qapp)
+    changed = _replace_nth(code, old, new, nth)
+    assert changed != code
+    handled, msg, detail, installed = _dispatch(changed, widgets, "blockly_interpret")
+    missing = [item.get("key") for item in (detail.get("missing") or [])][:8]
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch", (msg, missing, detail.get("errors"))
+    rows = installed[0]
+    startup, _col9 = _startup_writes(rows)
+    assert "VOLT 230" in startup and "FREQ 50" in startup
+    writes = [item[1] for item in _signature(_between(rows)) if item[0] == "w"]
+    if kind == "FREQ" and key == "frequencyadaptability":
+        assert "FREQ 48" in writes
+        assert "FREQ 50" not in writes
+        return
+    if kind == "RATE" and key == "rocof":
+        # 50→50.2 @1Hz/s、dt=0.05 → 步长 0.05，比 @2Hz/s 多中间点。
+        assert "FREQ 50.05" in writes
+        assert "FREQ 50.1" in writes
+        assert "FREQ 50.2" in writes
+        assert _walk(rows) > 0
+        return
+    token = new.split("^")[-1].strip(";") if kind == "FREQ" and "write^" in new else new
+    if key == "voltageadaptability":
+        token = "261.5"
+    if key == "ovuf":
+        token = "260.5"
+    assert "%s %s" % (kind, token) in writes
+    old_token = old.split("-")[0] if key == "voltageadaptability" else old
+    if key != "voltageadaptability":
+        assert "%s %s" % (kind, old_token) not in writes
+    else:
+        assert "VOLT 264.5" not in writes
+        assert "VOLT 312" in writes
+    assert _walk(rows) > 0
+
+
+def test_ovuf_old_ulist_and_plain_scans_both_parse():
+    """旧扫描串仍能认出 264.5 和 312。新句子按段间等待分成多段，单点不带步长。"""
+    from utils.blockly_experiments.ovuf import _rows_from_plain_scans, parse_ovuf_ulist
+
+    old = parse_ovuf_ulist("230-264.5@34.5@50-50@1@s,312-312@0@50-50@1@s")
+    assert [row["volt_end"] for row in old] == ["264.5", "312"]
+    assert old[0]["step"] == "34.5" and old[1]["step"] == "0"
+    assert "311" not in str(old) and "265.5" not in str(old)
+
+    program = [
+        {"op": "boot_time", "amount": "5", "unit": "min"},
+        {"op": "unmapped", "key": "OvufVolt", "args": ["241"]},
+        {"op": "unmapped", "key": "OvufFreq", "args": ["50"]},
+        {"op": "unmapped", "key": "Dwell", "args": ["2", "s"]},
+        {"op": "boot_time", "amount": "5", "unit": "s"},
+        {"op": "unmapped", "key": "OvufVolt", "args": ["230-253"]},
+        {"op": "unmapped", "key": "OvufFreq", "args": ["50"]},
+        {"op": "unmapped", "key": "OvufStep", "args": ["5"]},
+        {"op": "unmapped", "key": "Dwell", "args": ["3", "s"]},
+    ]
+    groups = _rows_from_plain_scans(program)
+    assert len(groups) == 2
+    assert groups[0][0]["volt_start"] == "241" and groups[0][0]["step"] == "0"
+    assert groups[0][0]["dwell"] == "2" and groups[0][0]["unit"] == "秒"
+    assert groups[1][0]["volt_end"] == "253" and groups[1][0]["step"] == "5"
+
+    bare = _rows_from_plain_scans(
+        [
+            {"op": "unmapped", "key": "OvufVolt", "args": ["230-253"]},
+            {"op": "unmapped", "key": "OvufFreq", "args": ["50"]},
+            {"op": "unmapped", "key": "Dwell", "args": ["3", "s"]},
+            {"op": "boot_time", "amount": "5", "unit": "s"},
+            {"op": "unmapped", "key": "OvufVolt", "args": ["230-253"]},
+            {"op": "unmapped", "key": "OvufStep", "args": ["0"]},
+            {"op": "unmapped", "key": "Dwell", "args": ["3", "s"]},
+        ]
+    )
+    assert bare[0][0]["step"] == "5"
+    assert bare[1][0]["step"] == "0"
+
+    # 扫描点长块仍下发 OvufVolt/Freq/Step/Phase；三相写 123，不能当成缺相。
+    phased = _rows_from_plain_scans(
+        [
+            {"op": "unmapped", "key": "OvufVolt", "args": ["241"]},
+            {"op": "unmapped", "key": "OvufFreq", "args": ["50"]},
+            {"op": "unmapped", "key": "OvufStep", "args": ["0"]},
+            {"op": "unmapped", "key": "OvufPhase", "args": ["123"]},
+            {"op": "unmapped", "key": "Dwell", "args": ["2", "s"]},
+            {"op": "unmapped", "key": "OvufVolt", "args": ["190"]},
+            {"op": "unmapped", "key": "OvufFreq", "args": ["50"]},
+            {"op": "unmapped", "key": "OvufStep", "args": ["0"]},
+            {"op": "unmapped", "key": "OvufPhase", "args": ["1"]},
+            {"op": "unmapped", "key": "Dwell", "args": ["1", "s"]},
+        ]
+    )
+    assert phased[0][0]["l1"] and phased[0][0]["l2"] and phased[0][0]["l3"]
+    assert phased[0][1]["l1"] and not phased[0][1]["l2"] and not phased[0][1]["l3"]

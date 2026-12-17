@@ -336,7 +336,13 @@ _DIALOG_KEYS = frozenset(
         "un",
         "pufreq",
         "ulist",
+        "voltspan",
         "dwell",
+        "ovufvolt",
+        "ovuffreq",
+        "ovufstep",
+        "ovufphase",
+        "rocofrate",
     }
 )
 _DIALOG_PREFIXES = (
@@ -393,10 +399,13 @@ def _profile_family(profile: Dict[str, Any]) -> str:
     return ""
 
 
-def _not_instrument_key(key: str) -> bool:
+def _not_instrument_key(key: str, equ_id: str = "") -> bool:
     """试验块和对话框字段不是发给仪器的命令。配置档里真有这条词时仍按仪器命令发。"""
     name = _text(key)
     low = name.lower()
+    # 转换效率三档直流电压写在直流源上，配置档没有 VOLT 时按对话框字段用，不能把开测停住。
+    if _equ_family(equ_id) == "dc" and low == "volt":
+        return True
     if low.startswith("solar_") or low.startswith(_DIALOG_PREFIXES) or low in _DIALOG_KEYS:
         return True
     return False
@@ -664,7 +673,7 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
                         "equId": equ_id,
                         "key": key,
                         "args": params,
-                        "role": "not_instrument" if _not_instrument_key(key) else "missing",
+                        "role": "not_instrument" if _not_instrument_key(key, equ_id) else "missing",
                     }
                 )
                 continue

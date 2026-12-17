@@ -1,15 +1,31 @@
 # -*- coding: utf-8 -*-
-"""ROCOF保护积木队列。扫频步长沿用 append_enabled_rocof_bands，不另写 df/dt。"""
+"""ROCOF保护积木队列。扫频步长认句子里的 RocofRate，再交给 append_enabled_rocof_bands。"""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.blockly_experiments.ovuf import (
+    _muted,
+    _set_plain,
+    apply_boot,
+    apply_named_pairs,
     bench_boot_row,
     chroma_flag,
+    enabled_steps,
+    page_on,
     prepare_bench_ui,
+    program_texts,
+    split_power_program,
     _finish,
 )
+
+
+def apply_rocof_rates(ui: Any, program: Sequence[Dict[str, Any]], steps: Sequence[int]) -> None:
+    rates = program_texts(program, "RocofRate")
+    for step, rate in zip(steps, rates):
+        text = str(rate or "").strip()
+        if text:
+            _set_plain(ui, "textEdit_S%d_rocof_hz_s_rocof" % step, text)
 
 
 def plan_rows(
@@ -23,10 +39,28 @@ def plan_rows(
     from utils.reconnect_blockly import plan_reconnect_rows
     from utils.rocof_commands import append_enabled_rocof_bands
 
-    base = plan_reconnect_rows(actions, store, context)
+    power, program = split_power_program(actions)
+    base = plan_reconnect_rows(power, store, context)
     if base[2]:
         return base
-    ui = prepare_bench_ui(Ui_Dialog_thairocof, actions, context)
+    ui = prepare_bench_ui(Ui_Dialog_thairocof, power, context)
+    names = []
+    steps: List[int] = []
+    if page_on(ui, "checkBox_rocof_page", True):
+        for step in enabled_steps(ui, range(3, 9)):
+            steps.append(step)
+            names.append(
+                (
+                    "textEdit_S%d_freq_start_rocof" % step,
+                    "textEdit_S%d_freq_end_rocof" % step,
+                    "textEdit_S%d_test_duration_rocof" % step,
+                    "comboBox_S%d_test_time_unit_rocof" % step,
+                )
+            )
+    with _muted(ui):
+        apply_boot(ui, program, 0, "textEdit_S1_TIME", "comboBox_S1_TIME")
+        apply_named_pairs(ui, program, names)
+        apply_rocof_rates(ui, program, steps)
     phase = ui.comboBox_S1_AC_2.currentText()
     chroma = chroma_flag(context)
     ok_rate, _err, rate_interval_s, _per = read_update_rate(ui)
