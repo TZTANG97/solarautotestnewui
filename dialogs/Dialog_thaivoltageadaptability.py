@@ -640,7 +640,9 @@ class Ui_Dialog_thaivoltageadaptability(object):
     #  过频步骤合并（9个卡片 → 1个滚动页面）
     # ================================================================ #
     def _build_guoya_steps(self):
-        """过压页：只保留压带分列表。卡片控件仍建但隐藏，给标准/积木回填用。"""
+        """过压页：跟过频/重连同一套 list（添加行/删除行/上移/下移）。卡片隐藏。"""
+        from components.voltage_adapt_band_list import install_voltage_adapt_band_list
+
         page = QtWidgets.QWidget()
         page.setStyleSheet("background-color: white;")
         layout = QtWidgets.QVBoxLayout(page)
@@ -653,18 +655,16 @@ class Ui_Dialog_thaivoltageadaptability(object):
         self.checkBox_guoya_page.setStyleSheet("font-size: 13px; font-weight: bold; padding: 4px;")
         layout.addWidget(self.checkBox_guoya_page)
 
-        self.textEdit_VoltageLadder_guoya = QtWidgets.QTextEdit()
-        self.textEdit_VoltageLadder_guoya.setObjectName("textEdit_VoltageLadder_guoya")
-        self.textEdit_VoltageLadder_guoya.setPlainText("230-253@30\n253-230@30")
-        self.textEdit_VoltageLadder_guoya.hide()
-        band = self._build_voltage_band_panel(
-            "过压压带",
-            self.textEdit_VoltageLadder_guoya,
-            (("230", "253", "30"), ("253", "230", "30")),
+        band = install_voltage_adapt_band_list(
+            self,
+            layout,
+            side="guoya",
+            title="过压压带",
+            default_text="230-253@30\n253-230@30",
+            default_rows=(("230", "253", "30"), ("253", "230", "30")),
         )
-        layout.addWidget(band, 1)
+        band_grp = band.parent() if isinstance(band.parent(), QtWidgets.QGroupBox) else band
 
-        # 隐藏旧卡片：下发只认压带串；控件保留给标准挂载 / 空串回退。
         for i in range(9):
             step_num = 3 + i
             card = self._build_volt_card(
@@ -679,19 +679,20 @@ class Ui_Dialog_thaivoltageadaptability(object):
             card.hide()
             layout.addWidget(card)
 
-        def _on_guopin_page_toggled(checked, panel=band):
+        def _on_guopin_page_toggled(checked, panel=band_grp):
             panel.setEnabled(checked)
 
         self.checkBox_guoya_page.toggled.connect(_on_guopin_page_toggled)
         _on_guopin_page_toggled(self.checkBox_guoya_page.isChecked())
-        layout.addStretch(0)
         self.stackedWidget.addWidget(page)
 
     # ================================================================ #
     #  欠压步骤
     # ================================================================ #
     def _build_qianya_steps(self):
-        """欠压页：只保留压带分列表。卡片控件隐藏。"""
+        """欠压页：跟过频/重连同一套 list。卡片隐藏。"""
+        from components.voltage_adapt_band_list import install_voltage_adapt_band_list
+
         page = QtWidgets.QWidget()
         page.setStyleSheet("background-color: white;")
         layout = QtWidgets.QVBoxLayout(page)
@@ -704,16 +705,15 @@ class Ui_Dialog_thaivoltageadaptability(object):
         self.checkBox_qianya_page.setStyleSheet("font-size: 13px; font-weight: bold; padding: 4px;")
         layout.addWidget(self.checkBox_qianya_page)
 
-        self.textEdit_VoltageLadder_qianya = QtWidgets.QTextEdit()
-        self.textEdit_VoltageLadder_qianya.setObjectName("textEdit_VoltageLadder_qianya")
-        self.textEdit_VoltageLadder_qianya.setPlainText("")
-        self.textEdit_VoltageLadder_qianya.hide()
-        band = self._build_voltage_band_panel(
-            "欠压压带",
-            self.textEdit_VoltageLadder_qianya,
-            (),
+        band = install_voltage_adapt_band_list(
+            self,
+            layout,
+            side="qianya",
+            title="欠压压带",
+            default_text="",
+            default_rows=(),
         )
-        layout.addWidget(band, 1)
+        band_grp = band.parent() if isinstance(band.parent(), QtWidgets.QGroupBox) else band
 
         for i in range(9):
             step_num = 12 + i
@@ -729,131 +729,12 @@ class Ui_Dialog_thaivoltageadaptability(object):
             card.hide()
             layout.addWidget(card)
 
-        def _on_qianpin_page_toggled(checked, panel=band):
+        def _on_qianpin_page_toggled(checked, panel=band_grp):
             panel.setEnabled(checked)
 
         self.checkBox_qianya_page.toggled.connect(_on_qianpin_page_toggled)
         _on_qianpin_page_toggled(self.checkBox_qianya_page.isChecked())
-        layout.addStretch(0)
         self.stackedWidget.addWidget(page)
-
-    def _build_voltage_band_panel(self, title, text_edit, default_rows):
-        """起点/终点/驻留分列表格，写回 textEdit 的 start-end@dwell 串。"""
-        from utils.voltage_adapt_band_list import (
-            join_voltage_adapt_bands,
-            parse_voltage_adapt_bands,
-        )
-
-        panel = QtWidgets.QWidget()
-        box = QtWidgets.QVBoxLayout(panel)
-        box.setContentsMargins(0, 4, 0, 4)
-        box.setSpacing(8)
-        lbl = QtWidgets.QLabel(title)
-        lbl.setStyleSheet("font-weight: bold; font-size: 13px;")
-        tip = QtWidgets.QLabel(
-            "每行一段压带：起点、终点、驻留分开填。"
-            "扫压更新率在「功率分析仪」页设置。"
-        )
-        tip.setStyleSheet("color: #475569; font-size: 12px;")
-        tip.setWordWrap(True)
-        box.addWidget(lbl)
-        box.addWidget(tip)
-
-        table = QtWidgets.QTableWidget(0, 3)
-        table.setObjectName("%s_table" % text_edit.objectName())
-        table.setHorizontalHeaderLabels(["起点 (V)", "终点 (V)", "驻留 (s)"])
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-        header.setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
-        table.verticalHeader().setVisible(False)
-        table.setMinimumHeight(220)
-        table.setRowCount(0)
-        box.addWidget(table, 1)
-
-        bar = QtWidgets.QHBoxLayout()
-        add_btn = QtWidgets.QPushButton("添加")
-        del_btn = QtWidgets.QPushButton("删除末行")
-        bar.addWidget(add_btn)
-        bar.addWidget(del_btn)
-        bar.addStretch(1)
-        count_lbl = QtWidgets.QLabel("0 段")
-        count_lbl.setStyleSheet("color: #64748b; font-size: 12px;")
-        bar.addWidget(count_lbl)
-        box.addLayout(bar)
-
-        syncing = {"on": False}
-
-        def _set_rows(rows):
-            syncing["on"] = True
-            table.blockSignals(True)
-            table.setRowCount(0)
-            for start, end, dwell in rows:
-                row = table.rowCount()
-                table.insertRow(row)
-                table.setItem(row, 0, QtWidgets.QTableWidgetItem(str(start)))
-                table.setItem(row, 1, QtWidgets.QTableWidgetItem(str(end)))
-                table.setItem(row, 2, QtWidgets.QTableWidgetItem(str(dwell)))
-            table.blockSignals(False)
-            count_lbl.setText("%d 段" % len([r for r in rows if str(r[0] or "").strip()]))
-            syncing["on"] = False
-
-        def _read_rows():
-            rows = []
-            for row in range(table.rowCount()):
-                def _cell(col, fallback=""):
-                    item = table.item(row, col)
-                    return (item.text().strip() if item else "") or fallback
-
-                start = _cell(0)
-                if not start:
-                    continue
-                rows.append((_cell(0), _cell(1, start), _cell(2, "30")))
-            return rows
-
-        def _commit_table():
-            if syncing["on"]:
-                return
-            syncing["on"] = True
-            text_edit.setPlainText(join_voltage_adapt_bands(_read_rows()))
-            count_lbl.setText("%d 段" % len(_read_rows()))
-            syncing["on"] = False
-
-        def _load_from_text():
-            if syncing["on"]:
-                return
-            rows = parse_voltage_adapt_bands(text_edit.toPlainText())
-            if not rows and default_rows:
-                rows = list(default_rows)
-            if not rows:
-                rows = [("", "", "30")]
-            _set_rows(rows)
-
-        def _add_row():
-            rows = _read_rows()
-            if rows:
-                start, end, dwell = rows[-1]
-                rows.append((end or start or "230", start or "230", dwell or "30"))
-            else:
-                rows.append(("230", "253", "30"))
-            _set_rows(rows)
-            _commit_table()
-
-        def _del_row():
-            rows = _read_rows()
-            if len(rows) <= 1:
-                rows = [("", "", "30")]
-            else:
-                rows = rows[:-1]
-            _set_rows(rows)
-            _commit_table()
-
-        table.itemChanged.connect(lambda *_: _commit_table())
-        add_btn.clicked.connect(_add_row)
-        del_btn.clicked.connect(_del_row)
-        text_edit.textChanged.connect(_load_from_text)
-        _load_from_text()
-        return panel
 
     def _build_volt_card(
         self,
