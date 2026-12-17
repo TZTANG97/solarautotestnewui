@@ -603,60 +603,40 @@ class Ui_Dialog_thairapidvolt(object):
     #  过频步骤合并（9个卡片 → 1个滚动页面）
     # ================================================================ #
     def _build_rapidvolt_steps(self):
-        """构建合并的快速电压变化页面，9个卡片垂直排列，可滚动。"""
+        """快速电压变化页：跟过频/重连同一套 list。卡片隐藏。"""
+        from components.rapidvolt_band_list import install_rapidvolt_band_list
+        from utils.rapidvolt_band_list import DEFAULT_RAPIDVOLT_BAND_ROWS, sync_rapidvolt_rows_to_ui
+
         page = QtWidgets.QWidget()
         page.setStyleSheet("background-color: white;")
         layout = QtWidgets.QVBoxLayout(page)
         layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(0)
+        layout.setSpacing(8)
 
-        # 过频页总开关（勿与卡片 checkBox_S3 同名，避免 setattr 覆盖）
+        # 页总开关（勿与卡片 checkBox_S3 同名，避免 setattr 覆盖）
         self.checkBox_rapidvolt_page = QtWidgets.QCheckBox("启用快速电压变化")
         self.checkBox_rapidvolt_page.setChecked(True)
         self.checkBox_rapidvolt_page.setObjectName("checkBox_rapidvolt_page")
         self.checkBox_rapidvolt_page.setStyleSheet("font-size: 13px; font-weight: bold; padding: 4px;")
         layout.addWidget(self.checkBox_rapidvolt_page)
 
-        # QScrollArea 承载所有卡片
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
-        scroll_widget = QtWidgets.QWidget()
-        scroll_layout = QtWidgets.QVBoxLayout(scroll_widget)
-        scroll_layout.setContentsMargins(0, 8, 0, 8)
-        scroll_layout.setSpacing(8)
+        band = install_rapidvolt_band_list(self, layout, default_rows=DEFAULT_RAPIDVOLT_BAND_ROWS)
+        band_grp = band.parent() if isinstance(band.parent(), QtWidgets.QGroupBox) else band
 
-        guopin_cards = []
         for i in range(6):
             step_num = 3 + i
             card = self._build_rapidvolt_card(step_num, "rvc", "阶跃 %d" % (i + 1))
-            scroll_layout.addWidget(card)
-            guopin_cards.append(card)
+            card.hide()
+            layout.addWidget(card)
 
-        def _on_guopin_page_toggled(checked, cards=guopin_cards):
-            for c in cards:
-                c.setEnabled(checked)
+        sync_rapidvolt_rows_to_ui(self, DEFAULT_RAPIDVOLT_BAND_ROWS)
+        band.set_rows(DEFAULT_RAPIDVOLT_BAND_ROWS)
 
-        self.checkBox_rapidvolt_page.toggled.connect(_on_guopin_page_toggled)
-        _on_guopin_page_toggled(self.checkBox_rapidvolt_page.isChecked())
+        def _on_page_toggled(checked, panel=band_grp):
+            panel.setEnabled(checked)
 
-        # 默认：Un=230 阶跃到 90%/110%/80%/120%（其余未勾）
-        _defaults = [
-            (3, "230", "207"),
-            (4, "230", "253"),
-            (5, "230", "184"),
-            (6, "230", "276"),
-        ]
-        for sn, a, b in _defaults:
-            getattr(self, "textEdit_S%d_volt_start_rvc" % sn).setPlainText(a)
-            getattr(self, "textEdit_S%d_volt_end_rvc" % sn).setPlainText(b)
-        for sn in range(7, 9):
-            getattr(self, "checkBox_S%d" % sn).setChecked(False)
-
-        scroll_layout.addStretch()
-        scroll.setWidget(scroll_widget)
-        layout.addWidget(scroll)
-
+        self.checkBox_rapidvolt_page.toggled.connect(_on_page_toggled)
+        _on_page_toggled(self.checkBox_rapidvolt_page.isChecked())
         self.stackedWidget.addWidget(page)
 
     # ================================================================ #

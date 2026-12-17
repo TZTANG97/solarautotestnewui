@@ -39,11 +39,24 @@ def plan_rows(
     from utils.reconnect_blockly import plan_reconnect_rows
     from utils.rocof_commands import append_enabled_rocof_bands
 
+    from utils.rocof_band_list import (
+        ROCOF_BAND_LIST_KEY,
+        parse_rocof_band_list,
+        sync_rocof_rows_to_ui,
+    )
+
     power, program = split_power_program(actions)
     base = plan_reconnect_rows(power, store, context)
     if base[2]:
         return base
     ui = prepare_bench_ui(Ui_Dialog_thairocof, power, context)
+    # prepare 时信号被挡住，JSON 写到隐藏框后不会自动灌卡片；这里补一次。
+    hidden = getattr(ui, ROCOF_BAND_LIST_KEY, None)
+    if hidden is not None and hasattr(hidden, "toPlainText"):
+        sync_rocof_rows_to_ui(ui, parse_rocof_band_list(hidden.toPlainText()))
+        band = getattr(ui, "rocofBandList", None)
+        if band is not None and hasattr(band, "set_rows"):
+            band.set_rows(parse_rocof_band_list(hidden.toPlainText()))
     names = []
     steps: List[int] = []
     if page_on(ui, "checkBox_rocof_page", True):

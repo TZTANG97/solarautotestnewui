@@ -171,6 +171,14 @@ def collect_widget_values(root_widget) -> Dict[str, Any]:
         freq_ladder = getattr(root_widget, "FREQ_LADDER_LIST_JSON", None)
         if freq_ladder is not None and hasattr(freq_ladder, "toPlainText"):
             out["FREQ_LADDER_LIST_JSON"] = freq_ladder.toPlainText()
+        # 列表控件未挂进布局，findChildren 拿不到，必须按 objectName 特取。
+        for list_key in (
+            "ROCOF_BAND_LIST_JSON",
+            "RAPIDVOLT_BAND_LIST_JSON",
+        ):
+            list_widget = getattr(root_widget, list_key, None)
+            if list_widget is not None and hasattr(list_widget, "toPlainText"):
+                out[list_key] = list_widget.toPlainText()
         panel = getattr(root_widget, "en50530Panel", None)
         if panel is not None and hasattr(panel, "get_bundle_json"):
             raw = panel.get_bundle_json()
@@ -208,30 +216,9 @@ def collect_widgets_for_project(project_name: str, handoff_svc=None) -> Dict[str
             widgets.update(collect_conversion_meter_items(ui))
         except Exception:
             pass
-        return _overlay_live_bluesight_dc(widgets)
+        return widgets
     except Exception:
         return {}
-
-
-def _overlay_live_bluesight_dc(widgets: Dict[str, Any]) -> Dict[str, Any]:
-    """当前直流是蓝点 SAS 时，实验直流四点跟曲线走，不用对话框里的旧默认。"""
-    try:
-        import SCPITestWave as sw
-        from utils.bluesight_experiment_iv import overlay_experiment_dc1
-        from utils.status_json_devices import bluesight_iv_fields, canonical_reported_brand
-
-        brand = canonical_reported_brand(sw._dc_brand_raw(0))
-        if brand != "bluesight":
-            return widgets
-        page = sw._read_dc1_bluesight_page()
-        if not isinstance(page, dict) or str(page.get("mode") or "") != "sas":
-            return widgets
-        iv = bluesight_iv_fields(page)
-        if not str(iv.get("vmp") or "").strip():
-            return widgets
-        return overlay_experiment_dc1(widgets, iv)
-    except Exception:
-        return widgets
 
 
 def persist_current_project_prefs(project_name: str, handoff_svc=None) -> int:
@@ -401,6 +388,27 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
                 continue
             missing.append(key)
             continue
+        if key in (
+            "ROCOF_BAND_LIST_JSON",
+            "rocof_band_list_json",
+            "RAPIDVOLT_BAND_LIST_JSON",
+            "rapidvolt_band_list_json",
+        ):
+            attr = (
+                "ROCOF_BAND_LIST_JSON"
+                if "rocof" in key.lower()
+                else "RAPIDVOLT_BAND_LIST_JSON"
+            )
+            target = getattr(root_widget, attr, None)
+            try:
+                if target is not None and hasattr(target, "setPlainText"):
+                    target.setPlainText("" if val is None else str(val))
+                    continue
+            except Exception:
+                missing.append(key)
+                continue
+            missing.append(key)
+            continue
         if key in ("OVUF_SCAN_LIST_JSON", "ovuf_scan_list_json"):
             try:
                 from utils.ovuf_recording import load_ovuf_scan_lists
@@ -515,6 +523,28 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
                     missing.append(str(name))
         except Exception:
             missing.append(str(name))
+    # 列表优先收尾：payload 带 JSON 时覆盖循环里稍后写入的 S3–S8，避免界面跟列表、下发跟槽位各走一套。
+    try:
+        if any(k in values for k in ("RAPIDVOLT_BAND_LIST_JSON", "rapidvolt_band_list_json")):
+            from utils.rapidvolt_band_list import parse_rapidvolt_band_list, sync_rapidvolt_rows_to_ui
+
+            raw = values.get("RAPIDVOLT_BAND_LIST_JSON", values.get("rapidvolt_band_list_json"))
+            rows = parse_rapidvolt_band_list(raw)
+            sync_rapidvolt_rows_to_ui(root_widget, rows)
+            band = getattr(root_widget, "rapidvoltBandList", None)
+            if band is not None and hasattr(band, "set_rows"):
+                band.set_rows(rows)
+        if any(k in values for k in ("ROCOF_BAND_LIST_JSON", "rocof_band_list_json")):
+            from utils.rocof_band_list import parse_rocof_band_list, sync_rocof_rows_to_ui
+
+            raw = values.get("ROCOF_BAND_LIST_JSON", values.get("rocof_band_list_json"))
+            rows = parse_rocof_band_list(raw)
+            sync_rocof_rows_to_ui(root_widget, rows)
+            band = getattr(root_widget, "rocofBandList", None)
+            if band is not None and hasattr(band, "set_rows"):
+                band.set_rows(rows)
+    except Exception:
+        pass
     return missing
 
 

@@ -172,6 +172,14 @@ def resolve_rocof_standard_id(
     return "thai"
 
 
+def _band_rows_from_standard_widgets(widgets: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """国家标准通常只填 S3/S4；生成列表时关掉其余槽。"""
+    from utils.rocof_band_list import rows_from_legacy_slots
+
+    rows = rows_from_legacy_slots(widgets)
+    return [row for row in rows if str(row.get("start") or "").strip()]
+
+
 def apply_rocof_standard_to_widgets(
     widgets: Optional[Dict[str, Any]],
     standard_id: str,
@@ -181,6 +189,12 @@ def apply_rocof_standard_to_widgets(
     out = dict(widgets or {})
     sid = normalize_rocof_standard_id(standard_id) or "thai"
     from utils.iot_stress_defaults import stress_widgets
+    from utils.rocof_band_list import (
+        ROCOF_BAND_LIST_KEY,
+        parse_rocof_band_list,
+        sync_rocof_rows_to_widgets,
+    )
+
     defaults = stress_widgets("rocof", sid) or ROCOF_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
@@ -190,6 +204,19 @@ def apply_rocof_standard_to_widgets(
         cur = out.get(k)
         if cur is None or cur == "":
             out[k] = v
+    # 显式列表键（含 []）优先写回槽位；否则在 force/缺列表时从槽位重建。
+    if ROCOF_BAND_LIST_KEY in out:
+        out = sync_rocof_rows_to_widgets(out, parse_rocof_band_list(out.get(ROCOF_BAND_LIST_KEY)))
+    elif force or out.get(ROCOF_BAND_LIST_KEY) is None:
+        for step in range(5, 9):
+            out["checkBox_S%d" % step] = False
+            out["textEdit_S%d_freq_start_rocof" % step] = ""
+            out["textEdit_S%d_freq_end_rocof" % step] = ""
+            out["textEdit_S%d_rocof_hz_s_rocof" % step] = ""
+            out["textEdit_S%d_test_duration_rocof" % step] = "2"
+            out["comboBox_S%d_test_time_unit_rocof" % step] = "秒"
+        rows = _band_rows_from_standard_widgets(out)
+        out = sync_rocof_rows_to_widgets(out, rows)
     return out
 
 
@@ -201,6 +228,7 @@ def apply_rocof_standard_to_ui(
     apply_defaults: bool = True,
 ) -> str:
     from utils.iot_standard_widgets import apply_defaults_dict_to_ui, sync_standard_combo
+    from utils.rocof_band_list import parse_rocof_band_list
 
     sid = normalize_rocof_standard_id(standard_id) or "thai"
     setattr(ui, "_solar_standard", sid)
@@ -209,4 +237,7 @@ def apply_rocof_standard_to_ui(
         return sid
     defaults = apply_rocof_standard_to_widgets({}, sid, force=True)
     apply_defaults_dict_to_ui(ui, defaults, force=force)
+    band = getattr(ui, "rocofBandList", None)
+    if band is not None and hasattr(band, "set_rows"):
+        band.set_rows(parse_rocof_band_list(defaults.get("ROCOF_BAND_LIST_JSON")))
     return sid

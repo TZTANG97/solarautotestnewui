@@ -603,61 +603,43 @@ class Ui_Dialog_thairocof(object):
     #  过频步骤合并（9个卡片 → 1个滚动页面）
     # ================================================================ #
     def _build_rocof_steps(self):
-        """构建合并的ROCOF设置页面，9个卡片垂直排列，可滚动。"""
+        """ROCOF 页：跟过频/重连同一套 list（添加行/删除行/上移/下移）。卡片隐藏。"""
+        from components.rocof_band_list import install_rocof_band_list
+        from utils.rocof_band_list import DEFAULT_ROCOF_BAND_ROWS
+
         page = QtWidgets.QWidget()
         page.setStyleSheet("background-color: white;")
         layout = QtWidgets.QVBoxLayout(page)
         layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(0)
+        layout.setSpacing(8)
 
-        # 过频页总开关（勿与卡片 checkBox_S3 同名，避免 setattr 覆盖）
+        # 页总开关（勿与卡片 checkBox_S3 同名，避免 setattr 覆盖）
         self.checkBox_rocof_page = QtWidgets.QCheckBox("启用ROCOF设置")
         self.checkBox_rocof_page.setChecked(True)
         self.checkBox_rocof_page.setObjectName("checkBox_rocof_page")
         self.checkBox_rocof_page.setStyleSheet("font-size: 13px; font-weight: bold; padding: 4px;")
         layout.addWidget(self.checkBox_rocof_page)
 
-        # QScrollArea 承载所有卡片
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
-        scroll_widget = QtWidgets.QWidget()
-        scroll_layout = QtWidgets.QVBoxLayout(scroll_widget)
-        scroll_layout.setContentsMargins(0, 8, 0, 8)
-        scroll_layout.setSpacing(8)
+        band = install_rocof_band_list(self, layout, default_rows=DEFAULT_ROCOF_BAND_ROWS)
+        band_grp = band.parent() if isinstance(band.parent(), QtWidgets.QGroupBox) else band
 
-        guopin_cards = []
         for i in range(6):
             step_num = 3 + i
             card = self._build_rocof_card(step_num, "rocof", "ROCOF %d" % (i + 1))
-            scroll_layout.addWidget(card)
-            guopin_cards.append(card)
+            card.hide()
+            layout.addWidget(card)
 
-        def _on_guopin_page_toggled(checked, cards=guopin_cards):
-            for c in cards:
-                c.setEnabled(checked)
+        # 默认四段写进隐藏卡片；列表安装时已同步一遍，这里再对齐一次。
+        from utils.rocof_band_list import sync_rocof_rows_to_ui
 
-        self.checkBox_rocof_page.toggled.connect(_on_guopin_page_toggled)
-        _on_guopin_page_toggled(self.checkBox_rocof_page.isChecked())
+        sync_rocof_rows_to_ui(self, DEFAULT_ROCOF_BAND_ROWS)
+        band.set_rows(DEFAULT_ROCOF_BAND_ROWS)
 
-        # 默认：±2 Hz/s 与 ±1 Hz/s 各一组（其余空、未勾）
-        _defaults = [
-            (3, "50", "52", "2"),
-            (4, "50", "48", "2"),
-            (5, "50", "52", "1"),
-            (6, "50", "48", "1"),
-        ]
-        for sn, a, b, rate in _defaults:
-            getattr(self, "textEdit_S%d_freq_start_rocof" % sn).setPlainText(a)
-            getattr(self, "textEdit_S%d_freq_end_rocof" % sn).setPlainText(b)
-            getattr(self, "textEdit_S%d_rocof_hz_s_rocof" % sn).setPlainText(rate)
-        for sn in range(7, 9):
-            getattr(self, "checkBox_S%d" % sn).setChecked(False)
+        def _on_rocof_page_toggled(checked, panel=band_grp):
+            panel.setEnabled(checked)
 
-        scroll_layout.addStretch()
-        scroll.setWidget(scroll_widget)
-        layout.addWidget(scroll)
-
+        self.checkBox_rocof_page.toggled.connect(_on_rocof_page_toggled)
+        _on_rocof_page_toggled(self.checkBox_rocof_page.isChecked())
         self.stackedWidget.addWidget(page)
 
     # ================================================================ #

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from utils.blockly_experiments.staticmppt import (
+    apply_sentence,
     apply_widgets,
     context_values,
     itech_factors,
@@ -14,9 +15,26 @@ from utils.blockly_experiments.staticmppt import (
 
 def plan_rows(actions, store, context):
     from utils.rapid_volt_commands import build_rapid_volt_plan
+    from utils.rapidvolt_band_list import (
+        RAPIDVOLT_BAND_LIST_KEY,
+        parse_rapidvolt_band_list,
+        refresh_rapidvolt_band_list_from_slots,
+        sync_rapidvolt_rows_to_ui,
+    )
 
     ui = open_dialog("dialogs.Dialog_thairapidvolt", "Ui_Dialog_thairapidvolt")
-    apply_widgets(ui, context_values(context))
+    values = context_values(context)
+    apply_widgets(ui, values)
+    # prepare/apply 时信号可能被挡。有列表键才信 JSON；否则从已写入的槽位反推，避免默认四段盖掉交接槽位。
+    if RAPIDVOLT_BAND_LIST_KEY in values:
+        rows = parse_rapidvolt_band_list(values.get(RAPIDVOLT_BAND_LIST_KEY))
+        sync_rapidvolt_rows_to_ui(ui, rows)
+        band = getattr(ui, "rapidvoltBandList", None)
+        if band is not None and hasattr(band, "set_rows"):
+            band.set_rows(rows)
+    else:
+        refresh_rapidvolt_band_list_from_slots(ui)
+    apply_sentence(ui, actions)
     try:
         plan = build_rapid_volt_plan(
             ui,

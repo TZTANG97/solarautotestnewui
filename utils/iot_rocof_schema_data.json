@@ -38,34 +38,42 @@
   ],
   "fields": [
     {
+      "name": "ROCOF_BAND_LIST_JSON",
+      "label": "ROCOF 扫频段",
+      "type": "text",
+      "group": "step3_rocof",
+      "default": "[{\"enabled\": true, \"start\": \"50\", \"end\": \"52\", \"rate\": \"2\", \"dwell\": \"2\", \"unit\": \"秒\"}, {\"enabled\": true, \"start\": \"50\", \"end\": \"48\", \"rate\": \"2\", \"dwell\": \"2\", \"unit\": \"秒\"}, {\"enabled\": true, \"start\": \"50\", \"end\": \"52\", \"rate\": \"1\", \"dwell\": \"2\", \"unit\": \"秒\"}, {\"enabled\": true, \"start\": \"50\", \"end\": \"48\", \"rate\": \"1\", \"dwell\": \"2\", \"unit\": \"秒\"}]",
+      "options": []
+    },
+    {
       "name": "radio_S2_WT1800",
-      "label": "radioButton_S2_WT1800",
+      "label": "WT1800",
       "type": "radio",
-      "group": "other",
+      "group": "step2_wt",
       "default": null,
       "options": []
     },
     {
       "name": "radio_S2_WT1806E",
-      "label": "radioButton_S2_WT1806E",
+      "label": "WT1806E",
       "type": "radio",
-      "group": "other",
+      "group": "step2_wt",
       "default": null,
       "options": []
     },
     {
       "name": "radio_S2_WT3000",
-      "label": "radioButton_S2_WT3000",
+      "label": "WT3000",
       "type": "radio",
-      "group": "other",
+      "group": "step2_wt",
       "default": null,
       "options": []
     },
     {
       "name": "radio_S2_WT5000",
-      "label": "radioButton_S2_WT5000",
+      "label": "WT5000",
       "type": "radio",
-      "group": "other",
+      "group": "step2_wt",
       "default": null,
       "options": []
     },
@@ -265,7 +273,7 @@
     },
     {
       "name": "checkBox_S2_update_rate",
-      "label": "checkBox_S2_update_rate",
+      "label": "启用扫频步间隔",
       "type": "checkbox",
       "group": "step2_wt",
       "default": true,
@@ -273,10 +281,10 @@
     },
     {
       "name": "comboBox_S2_update_rate",
-      "label": "comboBox_S2_update_rate",
+      "label": "扫频步间隔单位",
       "type": "select",
       "group": "step2_wt",
-      "default": null,
+      "default": "毫秒",
       "options": [
         "分钟",
         "秒",
@@ -301,7 +309,7 @@
     },
     {
       "name": "textEdit_S2_update_rate",
-      "label": "textEdit_S2_update_rate",
+      "label": "扫频步间隔",
       "type": "text",
       "group": "step2_wt",
       "default": "50",
@@ -1198,7 +1206,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S3_RATE",
@@ -1206,7 +1216,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S4",
@@ -1214,7 +1226,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S4_RATE",
@@ -1222,7 +1236,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S5",
@@ -1230,7 +1246,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S5_RATE",
@@ -1238,7 +1256,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S6",
@@ -1246,7 +1266,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S6_RATE",
@@ -1254,7 +1276,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S7",
@@ -1262,7 +1286,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": false,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S7_RATE",
@@ -1270,7 +1296,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S8",
@@ -1278,7 +1306,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": false,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S8_RATE",
@@ -1286,7 +1316,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_rocof_page",
@@ -1302,7 +1334,9 @@
       "type": "checkbox",
       "group": "step3_rocof",
       "default": true,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "comboBox_S3_test_time_unit_rocof",
@@ -1314,7 +1348,9 @@
         "秒",
         "分钟",
         "小时"
-      ]
+      ],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "comboBox_S4_test_time_unit_rocof",
@@ -1326,7 +1362,9 @@
         "秒",
         "分钟",
         "小时"
-      ]
+      ],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "comboBox_S5_test_time_unit_rocof",
@@ -1338,7 +1376,9 @@
         "秒",
         "分钟",
         "小时"
-      ]
+      ],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "comboBox_S6_test_time_unit_rocof",
@@ -1350,7 +1390,9 @@
         "秒",
         "分钟",
         "小时"
-      ]
+      ],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "comboBox_S7_test_time_unit_rocof",
@@ -1362,7 +1404,9 @@
         "秒",
         "分钟",
         "小时"
-      ]
+      ],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "comboBox_S8_test_time_unit_rocof",
@@ -1374,7 +1418,9 @@
         "秒",
         "分钟",
         "小时"
-      ]
+      ],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S3_freq_end_rocof",
@@ -1382,7 +1428,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "52",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S3_freq_start_rocof",
@@ -1390,7 +1438,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "50",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S3_rocof_hz_s_rocof",
@@ -1398,7 +1448,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S3_test_duration_rocof",
@@ -1406,7 +1458,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S4_freq_end_rocof",
@@ -1414,7 +1468,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "48",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S4_freq_start_rocof",
@@ -1422,7 +1478,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "50",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S4_rocof_hz_s_rocof",
@@ -1430,7 +1488,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S4_test_duration_rocof",
@@ -1438,7 +1498,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S5_freq_end_rocof",
@@ -1446,7 +1508,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "52",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S5_freq_start_rocof",
@@ -1454,7 +1518,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "50",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S5_rocof_hz_s_rocof",
@@ -1462,7 +1528,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "1",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S5_test_duration_rocof",
@@ -1470,7 +1538,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S6_freq_end_rocof",
@@ -1478,7 +1548,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "48",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S6_freq_start_rocof",
@@ -1486,7 +1558,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "50",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S6_rocof_hz_s_rocof",
@@ -1494,7 +1568,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "1",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S6_test_duration_rocof",
@@ -1502,7 +1578,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S7_freq_end_rocof",
@@ -1510,7 +1588,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": null,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S7_freq_start_rocof",
@@ -1518,7 +1598,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": null,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S7_rocof_hz_s_rocof",
@@ -1526,7 +1608,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": null,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S7_test_duration_rocof",
@@ -1534,7 +1618,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S8_freq_end_rocof",
@@ -1542,7 +1628,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": null,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S8_freq_start_rocof",
@@ -1550,7 +1638,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": null,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S8_rocof_hz_s_rocof",
@@ -1558,7 +1648,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": null,
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "textEdit_S8_test_duration_rocof",
@@ -1566,7 +1658,9 @@
       "type": "text",
       "group": "step3_rocof",
       "default": "2",
-      "options": []
+      "options": [],
+      "hidden": true,
+      "uiHint": "legacy_hidden"
     },
     {
       "name": "checkBox_S_End",

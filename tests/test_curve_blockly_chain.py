@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 import types
 from pathlib import Path
@@ -126,6 +127,22 @@ def test_blockly_chain_matches_the_dialog(qapp, classic, key):
         dialog.close()
 
 
+@pytest.mark.parametrize("key", CASES)
+def test_sentence_overrides_the_old_form(qapp, classic, key):
+    ui, dialog = _open(key)
+    try:
+        widgets = _harvest(ui)
+        code = _code(classic, key, widgets)
+        edited = _edit_sentence(key, code)
+        assert edited != code
+        before = ui.textEdit_S1_AC_VOLT.toPlainText()
+        rows = _dispatch(edited, widgets)
+        assert ui.textEdit_S1_AC_VOLT.toPlainText() == before
+        _assert_override(key, ui, rows)
+    finally:
+        dialog.close()
+
+
 def test_conversion_one_meter_puts_ac_and_dc_on_meter_1(qapp, classic):
     ui, dialog = _open("conversioneff")
     try:
@@ -161,7 +178,7 @@ def _assert_chain(classic, key, ui):
         widgets = _harvest(ui)
     plan = _reference_plan(key, ui)
     assert plan.get("ok"), plan.get("error")
-    actions = [{"op": "boot_time"}] if "BootTime^" in code else []
+    actions = [{"op": "boot_time"}] if _minute_boot(code) else []
     expected = queue_from_commands(
         plan.get("commands") or [],
         actions,
@@ -460,6 +477,96 @@ def _store():
     store.replace(AC_PROFILE)
     store.replace(DC_PROFILE)
     return store
+
+
+def _minute_boot(code: str) -> bool:
+    return re.search(r"BootTime\^[^;]*\^min;", code or "") is not None
+
+
+def _edit_sentence(key: str, code: str) -> str:
+    if key == "staticmppt":
+        return code.replace(
+            "write^textEdit_PowerPoints^5,10,20,30,50,75,100^;",
+            "write^textEdit_PowerPoints^5,100^;",
+            1,
+        ).replace("write^VOLT^230^;", "write^VOLT^210^;", 1)
+    if key == "conversioneff":
+        return code.replace(
+            "write^textEdit_PowerPoints^5,10,20,25,30,50,75,100^;",
+            "write^textEdit_PowerPoints^5,100^;",
+            1,
+        ).replace("write^VOLT^500^;", "write^VOLT^480^;", 1)
+    if key == "dynamicmppt":
+        return code.replace("write^VOLT^100^;", "write^VOLT^80^;", 1)
+    if key == "testpu":
+        edited = re.sub(r"write\^UList\^[^;]*;", "write^UList^100,110^;", code, count=1)
+        return edited.replace("write^Un^230^;", "write^Un^210^;", 1)
+    if key == "lvrt":
+        edited = code.replace("write^VOLT^230^;", "write^VOLT^200^;")
+        edited = edited.replace("write^VOLT_B^230^;", "write^VOLT_B^200^;")
+        return edited.replace("write^VOLT_C^230^;", "write^VOLT_C^200^;")
+    if key == "rapidvolt":
+        return code.replace("write^VOLT^207^;", "write^VOLT^199^;", 1)
+    return code.replace('"phase_deg":10', '"phase_deg":15', 1)
+
+
+def _assert_override(key, ui, rows):
+    if key == "staticmppt":
+        assert ui.staticMpptPanel.textEdit_Static_measure_min.text().strip() == "15"
+        assert ui.textEdit_S3_TOTAL_H.toPlainText().strip() == "9"
+        assert _blockly_tenths(rows).count(1500) == 10
+        assert _query_tenths(rows).count(1800) == 10
+        assert _volt_numbers(rows)[0] == 210
+    elif key == "conversioneff":
+        assert ui.textEdit_S3_TOTAL_H.toPlainText().strip() == "2"
+        assert ui.textEdit_S3_PER_M.toPlainText().strip() == "3"
+        segs = [row for row in rows if str(row[3]).startswith("CONV_SEG|")]
+        assert len(segs) == 6
+        percents = {str(row[3]).split("|")[-1] for row in segs}
+        assert percents == {"5", "100"}
+        assert any(abs(item - 480) < 0.2 for item in _curve_vmps(rows))
+    elif key == "dynamicmppt":
+        assert any(abs(item - 80) < 0.2 for item in _curve_vmps(rows))
+    elif key == "testpu":
+        powers = [
+            item
+            for item in ui.textEdit_PowerLadder.toPlainText().replace("，", ",").split(",")
+            if item.strip()
+        ]
+        assert _blockly_tenths(rows).count(600) == 2 * (len(powers) or 1)
+        volts = _volt_numbers(rows)
+        assert any(abs(item - 231) < 0.2 for item in volts)
+        assert not any(abs(item - 253) < 0.2 for item in volts)
+    elif key == "lvrt":
+        volts = _volt_numbers(rows)
+        assert any(abs(item - 40) < 0.2 for item in volts)
+        assert not any(abs(item - 46) < 0.2 for item in volts)
+    elif key == "rapidvolt":
+        volts = _volt_numbers(rows)
+        assert any(abs(item - 199) < 0.2 for item in volts)
+        assert not any(abs(item - 207) < 0.2 for item in volts)
+        for target in (253, 184, 276):
+            assert any(abs(item - target) < 0.2 for item in volts)
+    else:
+        commands = [str(row[2]) for row in rows if row[1] == "write"]
+        assert "PHASe:P12 135" in commands
+        assert "PHASe:P12 130" not in commands
+
+
+def _curve_vmps(rows):
+    found = []
+    for row in rows:
+        text = str(row[2] or "")
+        if "VMP" not in text.upper():
+            continue
+        parts = text.split()
+        if len(parts) < 2:
+            continue
+        try:
+            found.append(float(parts[-1]))
+        except ValueError:
+            continue
+    return found
 
 
 def _boot(ui):

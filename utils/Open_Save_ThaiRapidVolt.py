@@ -202,6 +202,10 @@ def Open_File_ThaiRapidVolt(kwargs):
     for col in _build_headers()[1:]:
         if col in config:
             _apply_csv_value(ui, col, config[col])
+    # CSV 只含 S3–S8 卡片列：读档后重建可见阶跃表与隐藏 JSON，避免默认四段再写回覆盖。
+    from utils.rapidvolt_band_list import refresh_rapidvolt_band_list_from_slots
+
+    refresh_rapidvolt_band_list_from_slots(ui)
     open_embedded_wt_config(ui, wt_config_dict)
     _restore_dewetron_tail(header_row, data_row, ui)
     QMessageBox.information(None, "提示信息", "设定文件读取完成", QMessageBox.Ok, QMessageBox.Ok)

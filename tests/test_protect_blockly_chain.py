@@ -288,14 +288,25 @@ def _tune_voltage(ui):
 
 
 def _tune_rocof(ui):
+    from utils.rocof_band_list import sync_rocof_rows_to_ui
+
     ui.checkBox_S2_update_rate.setChecked(False)
     ui.checkBox_rocof_page.setChecked(True)
-    ui.checkBox_S3.setChecked(True)
-    _text(ui, "textEdit_S3_freq_start_rocof", "50")
-    _text(ui, "textEdit_S3_freq_end_rocof", "50.2")
-    _text(ui, "textEdit_S3_rocof_hz_s_rocof", "2")
-    for step in range(4, 9):
-        getattr(ui, "checkBox_S%d" % step).setChecked(False)
+    rows = [
+        {
+            "enabled": True,
+            "start": "50",
+            "end": "50.2",
+            "rate": "2",
+            "dwell": "2",
+            "unit": "秒",
+        }
+    ]
+    # setup 时可能挡住信号，set_rows 不会自动写回卡片/JSON，这里强制同步。
+    band = getattr(ui, "rocofBandList", None)
+    if band is not None and hasattr(band, "set_rows"):
+        band.set_rows(rows)
+    sync_rocof_rows_to_ui(ui, rows)
 
 
 _CASES = {

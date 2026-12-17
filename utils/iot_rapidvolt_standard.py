@@ -181,6 +181,13 @@ def apply_rapidvolt_standard_to_widgets(
     out = dict(widgets or {})
     sid = normalize_rapidvolt_standard_id(standard_id) or "thai"
     from utils.iot_stress_defaults import stress_widgets
+    from utils.rapidvolt_band_list import (
+        RAPIDVOLT_BAND_LIST_KEY,
+        parse_rapidvolt_band_list,
+        rows_from_legacy_slots,
+        sync_rapidvolt_rows_to_widgets,
+    )
+
     defaults = stress_widgets("rapidvolt", sid) or RAPIDVOLT_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = sid
     for k, v in defaults.items():
@@ -190,6 +197,18 @@ def apply_rapidvolt_standard_to_widgets(
         cur = out.get(k)
         if cur is None or cur == "":
             out[k] = v
+    # 显式列表键（含 []）优先写回槽位；否则在 force/缺列表时从槽位重建。
+    if RAPIDVOLT_BAND_LIST_KEY in out:
+        out = sync_rapidvolt_rows_to_widgets(
+            out, parse_rapidvolt_band_list(out.get(RAPIDVOLT_BAND_LIST_KEY))
+        )
+    elif force or out.get(RAPIDVOLT_BAND_LIST_KEY) is None:
+        for step in range(5, 9):
+            out["checkBox_S%d" % step] = False
+            out["textEdit_S%d_volt_start_rvc" % step] = ""
+            out["textEdit_S%d_volt_end_rvc" % step] = ""
+        rows = [row for row in rows_from_legacy_slots(out) if str(row.get("start") or "").strip()]
+        out = sync_rapidvolt_rows_to_widgets(out, rows)
     return out
 
 
@@ -201,6 +220,7 @@ def apply_rapidvolt_standard_to_ui(
     apply_defaults: bool = True,
 ) -> str:
     from utils.iot_standard_widgets import apply_defaults_dict_to_ui, sync_standard_combo
+    from utils.rapidvolt_band_list import parse_rapidvolt_band_list
 
     sid = normalize_rapidvolt_standard_id(standard_id) or "thai"
     setattr(ui, "_solar_standard", sid)
@@ -209,4 +229,7 @@ def apply_rapidvolt_standard_to_ui(
         return sid
     defaults = apply_rapidvolt_standard_to_widgets({}, sid, force=True)
     apply_defaults_dict_to_ui(ui, defaults, force=force)
+    band = getattr(ui, "rapidvoltBandList", None)
+    if band is not None and hasattr(band, "set_rows"):
+        band.set_rows(parse_rapidvolt_band_list(defaults.get("RAPIDVOLT_BAND_LIST_JSON")))
     return sid
