@@ -405,8 +405,8 @@ def append_enabled_bands(
 ):
     """
     遍历启用电压带。返回 (ok, error, band_metas, wt_armed)。
-    优先 textEdit_VoltageLadder_<side> list；空则回退勾选卡片。
-    wt_armed：若仍为 True，表示尚未插入 ASYNC_START。
+    优先 textEdit_VoltageLadder_<side> 压带串（界面分列表格写入）；
+    空串才回退隐藏的勾选卡片。wt_armed：若仍为 True，表示尚未插入 ASYNC_START。
     """
     page_cb = getattr(ui, page_attr, None)
     if page_cb is not None and not page_cb.isChecked():
