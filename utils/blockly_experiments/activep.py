@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence
 
 from utils.active_p_commands import build_active_p_plan
+from utils.blockly_experiments.power_sentence import apply_numbers, chain_for_plan
 from utils.reconnect_blockly import _context_map, plan_reconnect_rows
 from utils.time_helpers import SetTimeFunction
 
@@ -45,10 +46,22 @@ class _UI:
 
 
 def plan_rows(actions, store, context):
-    rows, skipped, errors = plan_reconnect_rows(actions, store, context)
+    rows, skipped, errors = plan_reconnect_rows(
+        chain_for_plan(actions, fold_volt=True, fold_freq=True),
+        store,
+        context,
+    )
     if errors:
         return rows, skipped, errors
     data = _merged(actions, context)
+    apply_numbers(
+        data,
+        actions,
+        meas_amount_key="textEdit_S3_TIME_2",
+        meas_unit_key="comboBox_S3_TIME_2",
+        fold_volt=True,
+        fold_freq=True,
+    )
     try:
         extra, step_errors = _steps(data)
     except Exception as exc:
@@ -95,17 +108,23 @@ def _steps(data: Dict[str, Any]):
         return [], [plan.get("error") or "有功调度未能生成"]
     if plan.get("dc_errors"):
         return [], list(plan["dc_errors"])
-    return _after_boot(plan), []
+    return _after_boot(plan, skip_startup=_checked(data, "checkBox_S1", True)), []
 
 
-def _after_boot(plan: Dict[str, Any]) -> List[Any]:
+def _after_boot(plan: Dict[str, Any], *, skip_startup: bool) -> List[Any]:
+    """步骤 1 打开时，第一段是启机，从它后面开始。关掉时第一段就是功率档，整段保留。"""
     commands = list(plan.get("commands") or [])
     steps = list(plan.get("steps") or [])
     if not steps or not steps[0]:
         return []
-    start = _same_index(commands, steps[0][-1]) + 1
-    if start <= 0:
-        return []
+    if skip_startup:
+        start = _same_index(commands, steps[0][-1]) + 1
+        if start <= 0:
+            return []
+    else:
+        start = _same_index(commands, steps[0][0])
+        if start < 0:
+            return []
     end = len(commands)
     if len(steps) >= 2 and _is_shutdown(steps[-1]):
         found = _same_index(commands, steps[-1][0])

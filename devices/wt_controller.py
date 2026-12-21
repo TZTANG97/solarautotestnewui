@@ -159,8 +159,9 @@ class WT3000Controller:
     def _attempt_order(self, tcp_addr):
         """先试哪条资源。
 
-        裸 IP 先试 TCPIP0::IP::INSTR。这台工控机上 WT1806 / WT5000 只认这一条，
-        5025、5024 和 10001 都会先失败。地址写明 5025、5024 或 10001 时仍先试那个口。
+        网口先试 TCPIP0::IP::INSTR。这台工控机上 WT1806 / WT5000 只认这一条。
+        端口框里的 5025 不能排到它前面，否则会先把 5025、5024、10001 试失败。
+        地址写明 10001 时仍先走横河旧协议。
         """
         candidates = self._candidate_resources(tcp_addr)
         sockets = [
@@ -171,7 +172,7 @@ class WT3000Controller:
             for item in candidates
             if "::INSTR" in str(item).upper() and not str(item).upper().endswith("::SOCKET")
         ]
-        if self._explicit_command_port(tcp_addr) in {"5025", "5024", "10001"}:
+        if self._explicit_command_port(tcp_addr) == "10001":
             return sockets + instrs
         plain = [item for item in instrs if _is_plain_vxi11(item)]
         rest = [item for item in instrs if item not in plain]

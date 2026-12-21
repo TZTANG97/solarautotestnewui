@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from utils.blockly_experiments.staticmppt import (
+    apply_sentence,
     apply_widgets,
     context_values,
     itech_factors,
@@ -19,6 +20,7 @@ def plan_rows(actions, store, context):
 
     ui = open_dialog("dialogs.Dialog_thaidynamicmppt", "Ui_Dialog_thaidynamicmppt")
     apply_widgets(ui, context_values(context))
+    apply_sentence(ui, actions)
     try:
         plan = build_dynamic_mppt_plan(
             ui,

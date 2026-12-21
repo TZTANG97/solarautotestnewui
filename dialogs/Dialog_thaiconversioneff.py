@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""转换效率。只走直流源 IP：Vmin/Vnom/Vmax × 5% 到 100%，每点默认 3 分钟。"""
+"""转换效率。只走直流源 IP：五个电压档 × 5% 到 100%，每点默认 3 分钟。
+
+只填最小和最大 Umpp。中间三档是最小 + 0.7ΔU、0.5ΔU、0.3ΔU。填充因子默认 0.85。
+"""
 import re
 
 from PyQt5 import QtCore, QtWidgets
@@ -36,6 +39,9 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         self._retitle_inherited_tips(dialog)
         for box in dialog.findChildren(QtWidgets.QCheckBox, "checkBox_SetEta1"):
             box.setChecked(False)
+        from utils.conversion_efficiency import ensure_conversion_band_widgets
+
+        ensure_conversion_band_widgets(self)
 
     def _bind_step_minutes_to_panel(self):
         """第④步的单次时长就是表上的每点测量时间，改哪边命令都跟着变。"""
@@ -126,7 +132,7 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
             elif "不选接口下拉" in text:
                 label.setText(
                     "在设备管理连接直流源。命令发到已勾选的 DC1、DC2…，不读接口下拉。"
-                    "电压点只用 Vmin、Vnom、Vmax。"
+                    "电压只填最小和最大，中间三档自动计算。"
                 )
 
     def sync_dc_source_panels(self):
@@ -219,9 +225,19 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
             read_btn, self.label_ConvAcModel, self.label_ConvDcModel, auto_range,
         ):
             _park(parked)
-        for field in (save_path, file_name):
-            field.setFixedHeight(36)
-            field.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth)
+        # 路径常很长，36px 一行看不全；加高并允许横向滚动。
+        save_path.setMinimumHeight(56)
+        save_path.setMaximumHeight(72)
+        save_path.setMinimumWidth(420)
+        save_path.setLineWrapMode(QtWidgets.QTextEdit.WidgetWidth)
+        save_path.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        save_path.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        file_name.setMinimumHeight(40)
+        file_name.setMaximumHeight(48)
+        file_name.setMinimumWidth(280)
+        file_name.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
+        file_name.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        file_name.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.radioButton_ConvTwoMeters = QtWidgets.QRadioButton("两台功率计", dialog)
         self.radioButton_ConvTwoMeters.setObjectName("radioButton_ConvTwoMeters")
         self.radioButton_ConvTwoMeters.setChecked(True)

@@ -53,6 +53,8 @@ TEST_CODE_BY_PACK: Dict[Tuple[str, str], str] = {
     ("guoqianpin_immun", "BRAZIL_140"): "5.4.18",
     ("qianpinshengzai", "BRAZIL_140"): "5.4.18",
     ("staticmppt", "BRAZIL_140"): "5.4.26",
+    ("conversioneff", "BRAZIL_140"): "5.4.26",
+    ("conversion_eff", "BRAZIL_140"): "5.4.26",
     # 南德补映：有功控制 / 运行电压范围
     ("activep", "CEI_Nbis_NanDe"): "active.power.control",
     ("voltageadaptability", "CEI_Nbis_NanDe"): "operating.voltage.range",
@@ -117,6 +119,8 @@ DEFAULT_TEST_CODE: Dict[str, str] = {
     "guoqianpin_immun": "5.4.18",
     "qianpinshengzai": "5.4.18",
     "staticmppt": "5.4.26",
+    "conversioneff": "5.4.26",
+    "conversion_eff": "5.4.26",
     # 注意：rocof / phasejump / lvrt / voltprotect10min 禁止放默认码——
     # 否则 thai/br_ord140 等会落到不存在的处理器。仅走 TEST_CODE_BY_PACK / BY_STANDARD。
 }
@@ -142,6 +146,8 @@ PHASE1_AUTO_TESTS = frozenset(
         "guoqianpin_immun",
         "qianpinshengzai",
         "staticmppt",
+        "conversioneff",
+        "conversion_eff",
         # EN50549 / 北德补充
         "voltprotect10min",
         "phasejump",
@@ -205,7 +211,12 @@ def normalize_solar_standard_id(raw: Optional[str]) -> str:
         "en_50549": "en50549",
         "50549": "en50549",
     }
-    return aliases.get(s, s)
+    mapped = aliases.get(s, s)
+    if mapped.startswith("utoo_"):
+        from utils.utoo_standards import profile_for_execution
+
+        return profile_for_execution(mapped)
+    return mapped
 
 
 # testType 别名 → 规范名（bridge PHASE1 判断与 resolve 共用）
@@ -226,6 +237,9 @@ TEST_TYPE_ALIASES: Dict[str, str] = {
     "reactive_qacc": "reactiveqacc",
     "静态qu": "staticqu",
     "动态qu": "dynamicqu",
+    "转换效率": "conversioneff",
+    "转换效率测试": "conversioneff",
+    "conversionefficiency": "conversioneff",
 }
 
 

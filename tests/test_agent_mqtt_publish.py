@@ -5,6 +5,7 @@ from __future__ import annotations
 from agent.job_dedupe import claim_uplink, clear_for_tests, release_uplink
 from agent.mqtt_publish import (
     MqttPublishConfig,
+    build_equipment_status_payload,
     build_exper_auto_end_payload,
     build_experdata_payload,
     mqtt_config_from_dict,
@@ -64,6 +65,34 @@ def test_auto_end_payload_and_command_topic():
     assert f"/EquCommand/{end['pythonid']}" == "/EquCommand/SOLAR-PC-ABC"
 
 
+def test_equipment_status_payload_shape():
+    payload = build_equipment_status_payload(
+        pythonid="SOLAR-PC-ABC",
+        busy=True,
+        instruments=[
+            {
+                "kind": "ac",
+                "slot": "ac",
+                "name": "交流电源",
+                "online": True,
+                "brand": "CHROMA",
+            },
+            {"kind": "dc", "slot": "dc1", "online": False},
+        ],
+        agent_version="1.2.3",
+        host_name="BENCH-01",
+    )
+    assert payload["type"] == "SolarEquipment_status"
+    assert payload["channel"] == "solar"
+    assert payload["busy"] is True
+    assert payload["app_version"] == "1.2.3"
+    assert payload["host_name"] == "BENCH-01"
+    assert payload["equs"][0]["equ_id"] == "SolarAC"
+    assert payload["equs"][0]["equ_status"] == "on"
+    assert payload["equs"][1]["equ_id"] == "SolarDC1"
+    assert payload["equs"][1]["equ_status"] == "off"
+
+
 def test_publish_json_uses_long_connection(monkeypatch):
     seen = {}
 
@@ -114,6 +143,15 @@ def test_publish_connected_on_fake_client():
         assert fake.topic == "/EquMessage/P"
     finally:
         mqtt_subscribe._client = old
+
+
+def test_job_end_already_sent_detects_ok_mark():
+    from agent.job_dedupe import claim_uplink, job_end_already_sent
+
+    clear_for_tests()
+    assert job_end_already_sent(77) is False
+    assert claim_uplink("end:77:OK") is True
+    assert job_end_already_sent(77) is True
 
 
 def test_uplink_claim_once_then_release():

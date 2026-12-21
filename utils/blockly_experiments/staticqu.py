@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""静态 Q(U)：经典链只种上电、直流曲线和关机。电压/功率阶梯在句子里是逗号名单。
+"""静态 Q(U)：电压百分比和功率阶梯在句子里各是一条逗号名单。
 
-通用解析按逗号切开句子，名单后半会被当成缺命令。这里按原句把名单拼回来，
-再用动态 Q(U) 同一套电压、频率和直流曲线函数写成队列。每点驻留是台架等待，
-不发给交流源。
+基准电压、频率、每点驻留认句子里的通用块。表单还是旧值时，队列跟句子。
+每点驻留是台架等待，不发给交流源。经典句没有的 5 分钟启机不补。
 """
 from __future__ import annotations
 
@@ -43,16 +42,60 @@ _UNIT = {
 }
 
 
-def sentence_writes(code: str) -> Dict[str, Tuple[str, str]]:
-    """从原句取出写值。名单里的逗号留在数值里，不按字段逗号拆开。"""
+def ordered_writes(code: str) -> List[Tuple[str, str, str]]:
+    """按出现顺序取出写值。名单里的逗号留在数值里。"""
     from utils.blockly_command_profile import _drop_flow_markers
 
     text = _drop_flow_markers(re.sub(r"\s+", "", str(code or "")))
-    found: Dict[str, Tuple[str, str]] = {}
+    found: List[Tuple[str, str, str]] = []
     for match in _WRITE_RE.finditer(text):
         bits = match.group(3).split("^")
-        found[match.group(2)] = (bits[0] if bits else "", bits[1] if len(bits) > 1 else "")
+        found.append(
+            (
+                match.group(2),
+                bits[0] if bits else "",
+                bits[1] if len(bits) > 1 else "",
+            )
+        )
     return found
+
+
+def sentence_writes(code: str) -> Dict[str, Tuple[str, str]]:
+    """从原句取出写值。同名键留最后一次，名单里的逗号不拆开。"""
+    found: Dict[str, Tuple[str, str]] = {}
+    for key, value, unit in ordered_writes(code):
+        found[key] = (value, unit)
+    return found
+
+
+def _hits(pairs: Sequence[Tuple[str, str, str]], key: str) -> List[Tuple[str, str, str]]:
+    want = key.lower()
+    return [item for item in pairs or [] if str(item[0]).lower() == want and str(item[1]).strip()]
+
+
+def without_step_words(actions: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """上电电压频率留下。后面的设电压、设频率、采集和台架等待交给本试验规划，避免多出一轮。"""
+    seen_volt = False
+    seen_freq = False
+    kept: List[Dict[str, Any]] = []
+    for item in actions or []:
+        if not isinstance(item, dict):
+            kept.append(item)
+            continue
+        op = str(item.get("op") or "")
+        if op in ("boot_time", "reconnect_dwell"):
+            continue
+        key = str(item.get("key") or "").upper()
+        if op == "write" and key == "VOLT":
+            if seen_volt:
+                continue
+            seen_volt = True
+        elif op == "write" and key == "FREQ":
+            if seen_freq:
+                continue
+            seen_freq = True
+        kept.append(item)
+    return kept
 
 
 def clean_actions(actions: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -289,6 +332,7 @@ def qu_step_rows(
     *,
     project: str,
     async_always: bool,
+    pairs: Optional[Sequence[Tuple[str, str, str]]] = None,
 ) -> Tuple[List[List[Any]], List[str]]:
     ladder = _pick(writes, ctx, "textEdit_VoltageLadder", "")
     percents = parse_voltage_ladder(ladder)
@@ -296,14 +340,34 @@ def qu_step_rows(
         return [], []
     powers = _pair_powers(parse_voltage_ladder(_pick(writes, ctx, "textEdit_PowerLadder", "")), len(percents))
     phase, va, vb, vc, boot_freq = _startup_phase(actions, ctx)
-    base = _fnum(_pick(writes, ctx, "textEdit_VoltageLadder_Un", va), _fnum(va, 230))
+    found = list(pairs or [])
+    un_hits = _hits(found, "textEdit_VoltageLadder_Un")
+    volt_hits = _hits(found, "VOLT")
+    if un_hits:
+        base_text = un_hits[-1][1]
+    elif len(volt_hits) >= 2:
+        base_text = volt_hits[-1][1]
+    else:
+        base_text = _pick(writes, ctx, "textEdit_VoltageLadder_Un", va)
+    base = _fnum(base_text, _fnum(va, 230))
     base_b = _fnum(vb, base)
     base_c = _fnum(vc, base)
-    freq = _pick(writes, ctx, "textEdit_VoltageLadder_FR", boot_freq)
-    tenths = wait_to_tenths(
-        _pick(writes, ctx, "textEdit_VoltageLadder_TIME", "0"),
-        _pick_unit(writes, ctx, "textEdit_VoltageLadder_TIME", "comboBox_VoltageLadder_TIME", "s"),
-    )
+    fr_hits = _hits(found, "textEdit_VoltageLadder_FR")
+    freq_hits = _hits(found, "FREQ")
+    if fr_hits:
+        freq = fr_hits[-1][1]
+    elif len(freq_hits) >= 2:
+        freq = freq_hits[-1][1]
+    else:
+        freq = _pick(writes, ctx, "textEdit_VoltageLadder_FR", boot_freq)
+    boots = _hits(found, "BootTime")
+    if boots:
+        tenths = wait_to_tenths(boots[-1][1], _unit(boots[-1][2], "s"))
+    else:
+        tenths = wait_to_tenths(
+            _pick(writes, ctx, "textEdit_VoltageLadder_TIME", "0"),
+            _pick_unit(writes, ctx, "textEdit_VoltageLadder_TIME", "comboBox_VoltageLadder_TIME", "s"),
+        )
     chroma = _chroma(ctx)
     channels = [item for item in dc_channels(actions) if s1_dc_on(ctx, item[1])]
     s2 = _truthy(ctx.get("checkBox_S2"), True) if "checkBox_S2" in ctx else True
@@ -350,12 +414,22 @@ def plan_qu_rows(
     async_always: bool,
 ) -> Tuple[List[List[Any]], List[str], List[str]]:
     ctx = _context_map(context)
-    writes = sentence_writes(_code(context))
-    rows, skipped, errors = plan_reconnect_rows(clean_actions(actions), store, context)
+    code = _code(context)
+    writes = sentence_writes(code)
+    pairs = ordered_writes(code)
+    rows, skipped, errors = plan_reconnect_rows(
+        without_step_words(clean_actions(actions)), store, context
+    )
     if errors:
         return rows, skipped, errors
     extra, step_errors = qu_step_rows(
-        actions, store, ctx, writes, project=project, async_always=async_always
+        actions,
+        store,
+        ctx,
+        writes,
+        project=project,
+        async_always=async_always,
+        pairs=pairs,
     )
     if step_errors:
         return rows, skipped, list(errors) + step_errors

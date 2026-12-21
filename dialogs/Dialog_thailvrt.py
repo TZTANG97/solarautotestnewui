@@ -159,7 +159,7 @@ class _BaseTimingProfileDialogUi(object):
         layout.addWidget(std_label)
         self.comboBox_SolarStandard = QtWidgets.QComboBox()
         self.comboBox_SolarStandard.setObjectName("comboBox_SolarStandard")
-        self.comboBox_SolarStandard.setFixedWidth(168)
+        self.comboBox_SolarStandard.setFixedWidth(280)
         self.comboBox_SolarStandard.setStyleSheet(
             "QComboBox { font-size: 12px; padding: 2px 6px; background: white; }"
         )
@@ -171,7 +171,7 @@ class _BaseTimingProfileDialogUi(object):
         except Exception:
             self.comboBox_SolarStandard.addItem("泰国 PEA/MEA（现行）", "thai")
         self.comboBox_SolarStandard.setCurrentIndex(0)
-        self._solar_standard = "thai"
+        self._solar_standard = str(self.comboBox_SolarStandard.currentData() or "thai")
         self.comboBox_SolarStandard.currentIndexChanged.connect(
             self._on_solar_standard_changed
         )

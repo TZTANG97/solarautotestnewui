@@ -47,6 +47,211 @@ def test_checked_items_keep_voltage_out_of_the_power_sum():
     assert eta == 30 / 40
 
 
+def test_auto_range_is_sent_again_after_integration_starts(tmp_path):
+    """先复位积分再打开自动量程，电流档锁死之前必须已经下发。"""
+    from utils.wt_pair_session import run_pair_blocking
+
+    class _Handle:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, command):
+            self.writes.append(str(command))
+
+        def query(self, command):
+            text = str(command).upper()
+            if "RATE" in text:
+                return "100ms"
+            if "ITEM" in text:
+                return "P,1"
+            if "VALUE" in text:
+                return "12.5"
+            return "0"
+
+    class _Meter:
+        def __init__(self):
+            self.handle = _Handle()
+            self.connected = True
+            self.resource = "TCPIP0::192.168.0.10::10001::SOCKET"
+
+        def write(self, command):
+            self.handle.write(command)
+
+    ac = _Meter()
+    dc = _Meter()
+    config = {
+        "wt_pair": {
+            "ac": {"slot": "wt1", "items": ["P,1"], "rate": "100ms", "model": "WT3000", "elements": 1},
+            "dc": {"slot": "wt2", "items": ["P,1"], "rate": "100ms", "model": "WT5000", "elements": 1},
+            "auto_range": True,
+        },
+        "textEdit_StopTime": "0:0:0",
+        "textEdit_SavePath": str(tmp_path),
+        "textEdit_FileNameList": "ConvEff_BR",
+    }
+    assert run_pair_blocking(config, ac_controller=ac, dc_controller=dc) is True
+    for handle, marker in (
+        (ac.handle, ":VOLTAGE:RANGE:ELEMENT1 AUTO"),
+        (dc.handle, ":INPUT:VOLTAGE:AUTO:ELEMENT1 ON"),
+    ):
+        reset = next(i for i, cmd in enumerate(handle.writes) if "INTEGRATE:RESET" in cmd)
+        start = next(i for i, cmd in enumerate(handle.writes) if "INTEGRATE:START" in cmd)
+        assert any(cmd == marker and reset < i < start for i, cmd in enumerate(handle.writes))
+
+
+def test_integration_waits_until_current_is_in_range(tmp_path):
+    """电流还是超量程时不能开积分，否则这一档会被锁死。"""
+    from utils.wt_pair_session import run_pair_blocking
+
+    class _Handle:
+        def __init__(self):
+            self.item = "IRMS,1"
+            self.values = ["9.9E+37", "9.9E+37", "8.5"]
+            self.log = []
+
+        def write(self, command):
+            text = str(command)
+            self.log.append(("W", text, ""))
+            if "ITEM" in text.upper() and " " in text:
+                self.item = text.split(" ", 1)[1].strip()
+
+        def query(self, command):
+            text = str(command).upper()
+            if "RATE" in text:
+                reply = "100ms"
+            elif "ITEM" in text:
+                reply = self.item
+            elif "VALUE" in text:
+                reply = self.values.pop(0) if self.values else "8.5"
+            else:
+                reply = "0"
+            self.log.append(("Q", text, reply))
+            return reply
+
+    class _Meter:
+        def __init__(self, handle):
+            self.handle = handle
+            self.connected = True
+
+        def write(self, command):
+            self.handle.write(command)
+
+    handle = _Handle()
+    config = {
+        "wt_pair": {
+            "meters": [
+                {
+                    "slot": "wt1",
+                    "model": "WT1806E",
+                    "items": ["IRMS,1"],
+                    "rate": "100ms",
+                    "ac_elements": [],
+                    "dc_elements": [],
+                }
+            ]
+        },
+        "textEdit_StopTime": "0:0:0",
+        "textEdit_SavePath": str(tmp_path),
+        "textEdit_FileNameList": "ConvEff_BR",
+    }
+    assert run_pair_blocking(config, ac_controller=_Meter(handle), dc_controller=None) is True
+    start_at = next(
+        i for i, item in enumerate(handle.log)
+        if item[0] == "W" and "INTEGRATE:START" in item[1]
+    )
+    finite_at = next(i for i, item in enumerate(handle.log) if item[2] == "8.5")
+    over = [i for i, item in enumerate(handle.log) if item[2] == "9.9E+37"]
+    assert over and over[-1] < finite_at < start_at
+
+
+def test_viewer_csv_uses_the_meter_export_header():
+    """两台录波的表头和功率计自己导出的 75% 文件同一套列。"""
+    from utils.wt_pair_efficiency import as_viewer_csv, viewer_csv_header
+
+    header = [
+        "Abs Time",
+        "Time [s]",
+        "功率计1_URMS,1",
+        "功率计1_WP,SIGMA",
+        "",
+        "功率计2_P,2",
+        "功率计2_WP,6",
+        "Pac_sum",
+        "Pdc_sum",
+        "Eta",
+    ]
+    rows = [[
+        "2026/12/18 10:14:04.880",
+        "0.000",
+        "462.2",
+        "384.31",
+        "",
+        "41676",
+        "60.33",
+        "247070",
+        "250000",
+        "0.988",
+    ]]
+    out_header, out_rows = as_viewer_csv(header, rows)
+    expect = viewer_csv_header()
+    assert out_header[:4] == ["StoreNo", "Date", "Time", "Millisecond"]
+    assert out_header[4] == "WT1:Urms-1"
+    assert out_header[23] == "WT1:WP-SIGMA"
+    assert out_header[24] == "---------"
+    assert out_header[52] == "WT2:Urms-1"
+    assert out_header[81] == "WT2:WP-6"
+    assert out_header[100] == "WT1:MeasureMode"
+    assert out_header[107] == "WT2:UpdateRate"
+    assert out_header[-4:] == ["Time [s]", "Pac_sum", "Pdc_sum", "Eta"]
+    assert len(expect) == 112
+    row = out_rows[0]
+    assert row[0] == "1"
+    assert row[1] == "2026/12/18"
+    assert row[2] == "10:14:04"
+    assert row[3] == "880"
+    assert row[out_header.index("WT1:Urms-1")] == "462.2"
+    assert row[out_header.index("WT1:WP-SIGMA")] == "384.31"
+    assert row[out_header.index("WT2:P-2")] == "41676"
+    assert row[out_header.index("WT2:WP-6")] == "60.33"
+    assert row[24] == "---------"
+    assert row[-1] == "0.988"
+
+
+def test_wt3000_voltage_and_current_keep_their_viewer_columns():
+    """WT3000 的 U,1,TOTAL / I,1,TOTAL 要落到 Urms / Irms，不能整列丢掉。"""
+    from utils.wt_pair_efficiency import as_viewer_csv
+
+    header = [
+        "Abs Time",
+        "Time [s]",
+        "功率计1_U,1,TOTAL",
+        "功率计1_I,1,TOTAL",
+        "功率计1_P,1,TOTAL",
+        "功率计2_P,1",
+        "Pac_sum",
+        "Pdc_sum",
+        "Eta",
+    ]
+    rows = [[
+        "2026/12/18 10:14:04.880",
+        "0.100",
+        "230.1",
+        "1.5",
+        "345",
+        "400",
+        "345",
+        "400",
+        "0.8625",
+    ]]
+    out_header, out_rows = as_viewer_csv(header, rows)
+    row = out_rows[0]
+    assert row[out_header.index("WT1:Urms-1")] == "230.1"
+    assert row[out_header.index("WT1:Irms-1")] == "1.5"
+    assert row[out_header.index("WT1:P-1")] == "345"
+    assert row[out_header.index("WT2:P-1")] == "400"
+    assert row[out_header.index("Time [s]")] == "0.100"
+
+
 def test_auto_range_uses_checked_elements_and_integration_is_before_measure():
     assert auto_range_commands("WT3000", ["P,1,TOTAL", "U,1,TOTAL", "P,3,TOTAL"]) == [
         ":VOLTAGE:RANGE:ELEMENT1 AUTO",
@@ -55,10 +260,27 @@ def test_auto_range_uses_checked_elements_and_integration_is_before_measure():
         ":CURRENT:RANGE:ELEMENT3 AUTO",
     ]
     assert auto_range_commands("WT1806E", ["P,2"]) == [
-        ":INPUT:VOLTAGE:RANGE:ELEMENT2 AUTO",
-        ":INPUT:CURRENT:RANGE:ELEMENT2 AUTO",
+        ":INPUT:VOLTAGE:AUTO:ELEMENT2 ON",
+        ":INPUT:CURRENT:AUTO:ELEMENT2 ON",
+    ]
+    assert auto_range_commands("WT5000", ["URMS,1", "IRMS,1"]) == [
+        ":INPUT:VOLTAGE:AUTO:ELEMENT1 ON",
+        ":INPUT:CURRENT:AUTO:ELEMENT1 ON",
+    ]
+    assert auto_range_commands("WT3000", ["URMS,1", "IRMS,1"]) == [
+        ":INPUT:VOLTAGE:AUTO:ELEMENT1 ON",
+        ":INPUT:CURRENT:AUTO:ELEMENT1 ON",
     ]
     assert auto_range_commands("WT1806E", ["P,SIGMA"]) == []
+    from utils.wt_pair_efficiency import current_item_tokens, measurement_in_range
+
+    assert current_item_tokens(["URMS,1", "IRMS,1", "IRMS,SIGMA", "I,2,TOTAL"]) == [
+        "IRMS,1",
+        "I,2,TOTAL",
+    ]
+    assert measurement_in_range(8.5) is True
+    assert measurement_in_range(float("inf")) is False
+    assert measurement_in_range(9.9e37) is False
     assert auto_range_commands("WT5000", []) == []
     assert integration_start_commands() == [":INTEGRATE:RESET", ":INTEGRATE:START"]
 
@@ -246,12 +468,13 @@ def test_two_meters_share_a_row_with_a_blank_column_between_them():
             "dc_elements": [1],
         },
     ])
-    assert len(later_rows) == 3
+    assert len(later_rows) == 2
     assert later_header.index("") == 2
     assert later_header[1] == "功率计1_URMS,1"
     assert later_header[3] == "功率计2_P,1"
-    assert later_rows[0] == ["0.000", "", "", "5", "", "5", ""]
-    assert later_rows[1][1] == "10" and later_rows[1][3] == "6"
+    assert later_rows[0][0] == "0.000"
+    assert later_rows[0][1] == "10" and later_rows[0][3] == "6"
+    assert later_rows[1][0] == "1.000"
 
 
 def test_stop_during_a_slow_read_still_leaves_the_socket():
@@ -364,6 +587,9 @@ def test_one_meter_does_not_open_the_other_socket(tmp_path):
     ) is True
     assert idle.writes == []
     assert any("INTEGRATE:STOP" in cmd for cmd in used.writes)
+    reset_at = next(i for i, cmd in enumerate(used.writes) if "INTEGRATE:RESET" in cmd)
+    start_at = next(i for i, cmd in enumerate(used.writes) if "INTEGRATE:START" in cmd)
+    assert any(cmd.endswith(" AUTO") and reset_at < i < start_at for i, cmd in enumerate(used.writes))
     text = (tmp_path / "ConvEff_BR.csv").read_text(encoding="utf-8-sig")
     assert "Eta" in text.splitlines()[0]
 
@@ -391,7 +617,7 @@ def test_checked_elements_export_without_ac_dc_labels(tmp_path):
             if "ITEM" in text:
                 return self.item
             if "VALUE" in text:
-                return "230.1"
+                return "230.1,8.2,1000"
             return "0"
 
     class _Meter:
@@ -582,6 +808,14 @@ def test_two_meters_arm_together_then_share_one_csv(tmp_path):
     ac_start = next(stamp for stamp, cmd in ac.handle.log if "INTEGRATE:START" in cmd)
     dc_start = next(stamp for stamp, cmd in dc.handle.log if "INTEGRATE:START" in cmd)
     assert abs(ac_start - dc_start) < 0.15
+    for handle in (ac.handle, dc.handle):
+        start_at = next(i for i, (_stamp, cmd) in enumerate(handle.log) if "INTEGRATE:START" in cmd)
+        reset_at = next(i for i, (_stamp, cmd) in enumerate(handle.log) if "INTEGRATE:RESET" in cmd)
+        auto_at = [
+            i for i, (_stamp, cmd) in enumerate(handle.log)
+            if cmd.endswith(" AUTO") or ":AUTO:ELEMENT" in cmd
+        ]
+        assert auto_at and reset_at < auto_at[0] < start_at
     csv_path = tmp_path / "ConvEff_BR.csv"
     assert csv_path.is_file()
     text = csv_path.read_text(encoding="utf-8-sig")
@@ -733,7 +967,7 @@ def test_finished_recording_starts_with_absolute_time():
     assert table[1][1] == "1.500"
 
 
-def test_leading_blank_rows_are_dropped_without_moving_the_clock():
+def test_leading_blank_rows_are_dropped_and_time_starts_at_zero():
     from utils.wt_pair_efficiency import build_wired_table
 
     header, table, _eta = build_wired_table([
@@ -762,9 +996,54 @@ def test_leading_blank_rows_are_dropped_without_moving_the_clock():
         },
     ])
     assert header[0] == "Time [s]"
-    assert table[0][0] == "1.000"
+    assert table[0][0] == "0.000"
     assert table[0][1] != ""
-    assert table[-1][0] == "2.000"
+    assert table[-1][0] == "1.000"
+
+
+def test_integral_warmup_rows_are_dropped_before_both_meters_measure():
+    """开头只有 WP=0、或只有一台出了电压，不写进行。留下的第一行从 0 计。"""
+    from utils.wt_pair_efficiency import build_wired_table
+
+    header, table, eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "items": ["URMS,1", "WH,1"],
+            "ac_elements": [1],
+            "dc_elements": [],
+            "rows": [
+                (0.307, [float("nan"), 0.0]),
+                (0.409, [461.9, 0.27]),
+                (0.510, [461.8, 0.50]),
+                (1.510, [462.0, 10.0]),
+            ],
+            "gather_start": 1_700_000_000.0,
+        },
+        {
+            "label": "功率计2",
+            "items": ["URMS,1", "WH,1"],
+            "ac_elements": [],
+            "dc_elements": [1],
+            "rows": [
+                (0.307, [float("nan"), 0.0]),
+                (0.409, [float("nan"), 0.0]),
+                (0.510, [116.7, 0.10]),
+                (1.510, [116.8, 20.0]),
+            ],
+            "gather_start": 1_700_000_000.0,
+        },
+    ])
+    assert header[0] == "Abs Time"
+    assert header[1] == "Time [s]"
+    assert len(table) == 2
+    assert table[0][1] == "0.000"
+    assert table[1][1] == "1.000"
+    assert table[0][0].startswith("202")
+    assert table[0][2] == "461.8"
+    assert "116.7" in table[0]
+    # 开始值是两边都出数的第一行，不用更早那一拍的 WP=0
+    assert abs(eta - ((10.0 - 0.50) / (20.0 - 0.10))) < 1e-9
+    assert table[0][-1] == "%.6g" % eta
 
 
 def test_eta_uses_the_instrument_integral_when_wp_is_present():
@@ -788,6 +1067,35 @@ def test_eta_uses_the_instrument_integral_when_wp_is_present():
         },
     ])
     assert abs(eta - (10.0 / 40.0)) < 1e-9
+
+
+def test_eta_keeps_both_meters_on_the_same_wp_update():
+    """一台末尾多走一拍 WP 时，效率仍按两边同一更新次数，不把多出来的电量算进去。"""
+    from utils.wt_pair_efficiency import build_wired_table
+
+    ac_wp = [10.0, 14.6, 19.2, 28.4, 33.0, 37.6]
+    dc_wp = [10.0, 14.65, 19.3, 23.95, 28.6, 33.25]
+    _header, table, eta = build_wired_table([
+        {
+            "label": "功率计1",
+            "items": ["P,1", "WH,1"],
+            "ac_elements": [1],
+            "dc_elements": [],
+            "rows": [(index * 0.1, [165600.0, value]) for index, value in enumerate(ac_wp)],
+        },
+        {
+            "label": "功率计2",
+            "items": ["P,1", "WH,1"],
+            "ac_elements": [],
+            "dc_elements": [1],
+            "rows": [(index * 0.1, [167400.0, value]) for index, value in enumerate(dc_wp)],
+        },
+    ])
+    # 交流在倒数第二拍走了两拍，后面又各走一拍。收尾应停在两边都到第 5 拍。
+    assert abs(eta - ((33.0 - 10.0) / (33.25 - 10.0))) < 1e-9
+    assert abs(eta - ((37.6 - 10.0) / (33.25 - 10.0))) > 1e-3
+    assert table[-1][2] == "%.6g" % 33.0
+    assert table[-1][-1] == "%.6g" % eta
 
 
 def test_power_segment_mark_opens_and_closes():

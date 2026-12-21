@@ -118,7 +118,8 @@ def list_testpu_standard_options() -> List[Dict[str, str]]:
     rows = [dict(x) for x in TESTPU_STANDARD_OPTIONS]
     from utils.iot_stress_defaults import stress_options
     rows.extend(stress_options("testpu"))
-    return rows
+    from utils.utoo_standards import catalog_or_fallback
+    return catalog_or_fallback('testpu', rows)
 
 
 def normalize_testpu_standard_id(raw: Optional[str]) -> str:
@@ -129,6 +130,10 @@ def normalize_testpu_standard_id(raw: Optional[str]) -> str:
     s = canonical_stress_id(s)
     if s in TESTPU_STANDARD_DEFAULTS or has_stress("testpu", s):
         return s
+    from utils.utoo_standards import accept_catalog_id
+    catalog_id = accept_catalog_id(raw)
+    if catalog_id:
+        return catalog_id
     return ""
 
 
@@ -155,10 +160,12 @@ def apply_testpu_standard_to_widgets(
     force: bool = False,
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
-    sid = normalize_testpu_standard_id(standard_id) or "thai"
+    stored = normalize_testpu_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
     defaults = stress_widgets("testpu", sid) or TESTPU_STANDARD_DEFAULTS.get(sid) or {}
-    out["solarStandard"] = sid
+    out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:
             out[k] = v
@@ -193,6 +200,8 @@ def apply_testpu_standard_to_ui(
 def default_testpu_power_ladder(standard_id: Optional[str] = "thai") -> str:
     """界面功率名单默认：用该标准已有值；没有则 100,70,50,20。"""
     sid = normalize_testpu_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(sid)
     raw = (TESTPU_STANDARD_DEFAULTS.get(sid) or {}).get("textEdit_PowerLadder")
     text = str(raw or "").strip()
     return text or "100,70,50,20"

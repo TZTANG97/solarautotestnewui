@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import List, Tuple
 
 from utils.blockly_experiments.staticmppt import (
+    apply_sentence,
     apply_widgets,
     context_values,
     itech_factors,
@@ -106,6 +107,7 @@ def fill_blank_dc_channels(ui, actions) -> None:
 def plan_rows(actions, store, context):
     ui = open_dialog("dialogs.Dialog_thaitestPU", "Ui_Dialog_thaitestPU")
     apply_widgets(ui, context_values(context))
+    apply_sentence(ui, actions)
     fill_blank_dc_channels(ui, actions)
     try:
         commands, error = dialog_command_rows(ui)

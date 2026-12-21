@@ -3,8 +3,9 @@
 
 同步线已经在仪器侧接好，软件不分主从。
 交流、直流按元件分。同一台可以两种都接，不按整台固定。
-更新率用各台测量页上的选择。两台一起用时更新率必须相同，追加前会拦住。自动量程只在勾选后才下发。
-每一行先把这一侧勾选的有功加总。效率按积分：勾了 WP 就用仪器积分的增量，没勾就用功率乘采样间隔。没分功率段时用整段；分了段就按每一段各自的积分。
+更新率用各台测量页上的选择。两台一起用时更新率必须相同，追加前会拦住。
+开积分会把自动量程打成固定档。正在测的元件在积分前后都要重新打开自动量程。
+每一行先把这一侧勾选的有功加总。效率按积分：勾了 WP 就用仪器积分的增量，没勾就用功率乘采样间隔。两台的 WP 按同一更新次数收尾，避免一台多走一拍。没分功率段时用整段；分了段就按每一段各自的积分。
 合成表以采样更密的那一台为时间轴，同一时刻写在同一行；两台列之间空一列。
 """
 from __future__ import annotations
@@ -35,6 +36,12 @@ def normalize_model(model: Any) -> str:
     }
     if text in MAX_ELEMENTS:
         return text
+    if "1806" in text:
+        return "WT1806E"
+    if "5000" in text:
+        return "WT5000"
+    if "1800" in text:
+        return "WT1800"
     return aliases.get(text, "WT3000")
 
 
@@ -88,21 +95,80 @@ def power_elements_in_items(items: Sequence[str]) -> List[int]:
     return found
 
 
+_INPUT_RANGE_FUNCTIONS = {"URMS", "IRMS", "UMN", "IMN", "UAC", "IAC", "UPK", "IPK"}
+
+
+def _use_input_auto(model: Any, items: Sequence[str]) -> bool:
+    """WT1800/WT1806/WT5000 的自动量程是 AUTO:ELEMENT ON。
+
+    RANGE:ELEMENT 只接受具体档位，写 AUTO 会被丢掉。
+    测量项已经是 URMS 时，即使页面型号写成 WT3000，也按这个语法下发。
+    """
+    text = str(model or "").strip()
+    if not text or normalize_model(text) != "WT3000":
+        return True
+    for token in items or []:
+        parts = _item_parts(token)
+        if parts and parts[0] in _INPUT_RANGE_FUNCTIONS:
+            return True
+    return False
+
+
 def auto_range_commands(model: Any, items: Sequence[str]) -> List[str]:
-    """只给测量项里出现的元件改自动量程。没写元件号就不补全。"""
-    name = normalize_model(model) if model else ""
+    """只给测量项里出现的元件打开自动量程。没写元件号就不补全。"""
     elements = elements_in_items(items)
     if not elements:
         return []
     commands: List[str] = []
+    input_form = _use_input_auto(model, items)
     for number in elements:
-        if name == "WT3000":
+        if input_form:
+            commands.append(":INPUT:VOLTAGE:AUTO:ELEMENT%d ON" % number)
+            commands.append(":INPUT:CURRENT:AUTO:ELEMENT%d ON" % number)
+        else:
             commands.append(":VOLTAGE:RANGE:ELEMENT%d AUTO" % number)
             commands.append(":CURRENT:RANGE:ELEMENT%d AUTO" % number)
-        else:
-            commands.append(":INPUT:VOLTAGE:RANGE:ELEMENT%d AUTO" % number)
-            commands.append(":INPUT:CURRENT:RANGE:ELEMENT%d AUTO" % number)
     return commands
+
+
+_CURRENT_FUNCS = {"IRMS", "I", "IMN", "IAC", "IDC"}
+
+
+def measurement_in_range(value: Any) -> bool:
+    """超量程在功率计上是 9.9E+37，读进来会变成 inf。这种数不能拿来锁档。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    if number != number:
+        return False
+    return abs(number) < 1.0e30
+
+
+def current_item_tokens(items: Sequence[str]) -> List[str]:
+    """测量项里的电流。总和项没有元件号，不拿来判断档位。"""
+    found: List[str] = []
+    for token in items or []:
+        parts = _item_parts(token)
+        if len(parts) < 2 or parts[0] not in _CURRENT_FUNCS or not parts[1].isdigit():
+            continue
+        text = ",".join(parts)
+        if text not in found:
+            found.append(text)
+    return found
+
+
+def current_range_queries(model: Any, items: Sequence[str]) -> List[str]:
+    """读当前电流档，用来等自动量程跳稳后再开积分。"""
+    elements = elements_in_items(items)
+    if not elements:
+        return []
+    pattern = (
+        ":INPUT:CURRENT:RANGE:ELEMENT%d?"
+        if _use_input_auto(model, items)
+        else ":CURRENT:RANGE:ELEMENT%d?"
+    )
+    return [pattern % number for number in elements]
 
 
 def integration_start_commands() -> List[str]:
@@ -799,16 +865,134 @@ def _energy_column_element(name: str) -> Optional[int]:
     return int(parts[1])
 
 
-def _integrated_side(rows: Sequence[Any], names: Sequence[str], elements: Sequence[int]) -> Optional[float]:
-    """仪器积分。开录时已 RESET，这一侧用各元件 WP 的末值减初值。"""
+def _wp_indexes(names: Sequence[str], elements: Sequence[int]) -> List[int]:
     wanted = {int(number) for number in elements}
     if not wanted:
-        return None
+        return []
     indexes = []
     for index, name in enumerate(names):
         number = _energy_column_element(name)
         if number in wanted:
             indexes.append(index)
+    return indexes
+
+
+def _row_wp_sum(names: Sequence[str], values: Sequence[Any], indexes: Sequence[int]) -> Optional[float]:
+    if not indexes:
+        return None
+    total = 0.0
+    for index in indexes:
+        if index >= len(values):
+            return None
+        try:
+            number = float(values[index])
+        except (TypeError, ValueError):
+            return None
+        if number != number:
+            return None
+        total += number
+    return total
+
+
+def _wp_progress(rows: Sequence[Any], names: Sequence[str], elements: Sequence[int]) -> List[tuple]:
+    """每一行的 WP 更新次数。漏采后补上的双倍增量算两拍，原地不动的算零拍。"""
+    indexes = _wp_indexes(names, elements)
+    if not indexes:
+        return []
+    points = []
+    for row_index, row in enumerate(rows):
+        values = row[1] if len(row) > 1 else ()
+        total = _row_wp_sum(names, values, indexes)
+        if total is None:
+            continue
+        points.append((row_index, total))
+    if len(points) < 2:
+        return [(row_index, 0) for row_index, _total in points]
+    deltas = [points[index][1] - points[index - 1][1] for index in range(1, len(points))]
+    positive = sorted(delta for delta in deltas if delta > 1e-9)
+    if not positive:
+        return [(row_index, 0) for row_index, _total in points]
+    step = positive[len(positive) // 2]
+    if step <= 1e-9:
+        return [(row_index, 0) for row_index, _total in points]
+    progress = [(points[0][0], 0)]
+    count = 0
+    for index in range(1, len(points)):
+        delta = points[index][1] - points[index - 1][1]
+        if delta > 0.25 * step:
+            count += max(1, int(round(delta / step)))
+        progress.append((points[index][0], count))
+    return progress
+
+
+def _end_index_for_count(progress: Sequence[tuple], target: int) -> Optional[int]:
+    chosen = None
+    for row_index, count in progress:
+        if count <= target:
+            chosen = row_index
+        else:
+            break
+    return chosen
+
+
+def _side_progress(packed: Sequence[tuple], side: str) -> List[tuple]:
+    """一侧可能只在一台表上。多台都有时，更新次数取先走完的那台。"""
+    found = []
+    for item, rows in packed:
+        elements = list(item.get(side) or [])
+        names = list(item.get("names") or item.get("items") or [])
+        progress = _wp_progress(rows, names, elements)
+        if progress:
+            found.append(progress)
+    if not found:
+        return []
+    if len(found) == 1:
+        return found[0]
+    # 同一侧不应拆到两台。真拆开时按较短的那条收尾，避免一台多算。
+    return min(found, key=lambda item: item[-1][1] if item else 0)
+
+
+def _align_packed_wp(packed: Sequence[tuple]) -> List[tuple]:
+    """两台更新率相同。末尾更新次数不一致时，多走的那一侧退回到同一拍。"""
+    if len(packed) < 2:
+        return [(item, list(rows)) for item, rows in packed]
+    ac_progress = _side_progress(packed, "ac_elements")
+    dc_progress = _side_progress(packed, "dc_elements")
+    if not ac_progress or not dc_progress:
+        return [(item, list(rows)) for item, rows in packed]
+    ac_total = ac_progress[-1][1]
+    dc_total = dc_progress[-1][1]
+    if ac_total <= 0 or dc_total <= 0:
+        return [(item, list(rows)) for item, rows in packed]
+    if min(ac_total, dc_total) < 0.8 * max(ac_total, dc_total):
+        return [(item, list(rows)) for item, rows in packed]
+    if ac_total == dc_total:
+        return [(item, list(rows)) for item, rows in packed]
+    target = min(ac_total, dc_total)
+    aligned = []
+    for item, rows in packed:
+        names = list(item.get("names") or item.get("items") or [])
+        ends = []
+        for side, progress in (("ac_elements", ac_progress), ("dc_elements", dc_progress)):
+            if not list(item.get(side) or []):
+                continue
+            own = _wp_progress(rows, names, list(item.get(side) or []))
+            if not own:
+                continue
+            end = _end_index_for_count(own, target)
+            if end is not None:
+                ends.append(end)
+        if not ends:
+            aligned.append((item, list(rows)))
+            continue
+        cut = min(ends)
+        aligned.append((item, list(rows)[: cut + 1]))
+    return aligned
+
+
+def _integrated_side(rows: Sequence[Any], names: Sequence[str], elements: Sequence[int]) -> Optional[float]:
+    """仪器积分。开录时已 RESET，这一侧用各元件 WP 的末值减初值。"""
+    indexes = _wp_indexes(names, elements)
     if not indexes:
         return None
     total = 0.0
@@ -934,15 +1118,81 @@ def _segment_label(segment: Mapping) -> str:
     return ""
 
 
+_INTEGRAL_FUNCS = {"WP", "WH", "WHP", "WHM", "WS", "WQ"}
+
+
+def _row_has_instant(names: Sequence[str], values: Sequence[Any]) -> bool:
+    """电压、电流、功率有一个有限数，才算这台已经出数。积分 WP 开头的 0 不算。"""
+    for index, name in enumerate(names or []):
+        func = str(name or "").split(",", 1)[0].strip().upper()
+        if not func or func in _INTEGRAL_FUNCS:
+            continue
+        if index >= len(values or []):
+            continue
+        try:
+            number = float(values[index])
+        except (TypeError, ValueError):
+            continue
+        if number == number:
+            return True
+    return False
+
+
+def _first_instant_stamp(item: Mapping) -> Optional[float]:
+    names = list(item.get("names") or item.get("items") or [])
+    for row in item.get("rows") or []:
+        try:
+            stamp = float(row[0])
+        except (TypeError, ValueError, IndexError):
+            continue
+        values = row[1] if len(row) > 1 else ()
+        if _row_has_instant(names, values):
+            return stamp
+    return None
+
+
+def _drop_until_meters_ready(usable: List[dict]) -> None:
+    """开始值取两边都已出数的第一行。
+
+    两台第一拍对不齐时，先回来的那台 WP 还是 0，另一台是空的。
+    把 0 当成开始值会多算这一截交流电量。这里先把记录裁到较晚的那一拍。
+    """
+    if not usable:
+        return
+    use_wall = len(usable) > 1 and all(float(item.get("gather_start") or 0.0) > 0 for item in usable)
+    marks = []
+    for item in usable:
+        stamp = _first_instant_stamp(item)
+        if stamp is None:
+            return
+        if use_wall:
+            marks.append(float(item.get("gather_start") or 0.0) + stamp)
+        else:
+            marks.append(stamp)
+    start = max(marks) if len(usable) > 1 else marks[0]
+    for item in usable:
+        gather = float(item.get("gather_start") or 0.0) if use_wall else 0.0
+        kept = []
+        for row in item.get("rows") or []:
+            try:
+                stamp = float(row[0])
+            except (TypeError, ValueError, IndexError):
+                continue
+            point = gather + stamp if use_wall else stamp
+            if point + 1e-9 >= start:
+                kept.append(row)
+        item["rows"] = kept
+
+
 def _energy_eta(usable: Sequence[Mapping], rows_of) -> Optional[float]:
     """优先用仪器 WP 积分。两侧没有 WP 时，改用功率乘采样间隔。"""
+    packed = _align_packed_wp([(item, list(rows_of(item))) for item in usable])
     ac_wp = 0.0
     dc_wp = 0.0
     saw_ac_wp = False
     saw_dc_wp = False
-    for item in usable:
+    for item, rows in packed:
         names = item["names"]
-        rows = rows_of(item)
         ac_integrated = _integrated_side(rows, names, list(item.get("ac_elements") or []))
         dc_integrated = _integrated_side(rows, names, list(item.get("dc_elements") or []))
         if ac_integrated is not None:
@@ -959,9 +1209,8 @@ def _energy_eta(usable: Sequence[Mapping], rows_of) -> Optional[float]:
     dc_energy = 0.0
     saw_ac = False
     saw_dc = False
-    for item in usable:
+    for item, rows in packed:
         names = item["names"]
-        rows = rows_of(item)
         pac = _side_energy(rows, names, list(item.get("ac_elements") or []))
         pdc = _side_energy(rows, names, list(item.get("dc_elements") or []))
         if pac is not None:
@@ -1005,6 +1254,10 @@ def build_wired_table(recordings: Sequence[Mapping], segments: Optional[Sequence
         names = list(item.get("items") or [])
         item["names"] = names
         header.extend("%s_%s" % (label, _display_item_name(name)) for name in names)
+    _drop_until_meters_ready(usable)
+    aligned = _align_packed_wp([(item, list(item.get("rows") or [])) for item in usable])
+    for item, rows in aligned:
+        item["rows"] = rows
     segment_list = [item for item in (segments or []) if isinstance(item, Mapping)]
     if segment_list:
         header.extend(["功率段", "Pac_sum", "Pdc_sum", "Eta"])
@@ -1074,7 +1327,132 @@ def build_wired_table(recordings: Sequence[Mapping], segments: Optional[Sequence
         if use_abs:
             lead.insert(0, format_wall_time_for_csv(axis_start + float(stamp)))
         rows.append(lead + [_cell(value) for value in cells] + tail)
+    rows = _drop_warmup_and_start_at_zero(header, rows)
     return header, rows, eta
+
+
+_VIEWER_DASH = "---------"
+_VIEWER_WT1 = tuple(
+    "WT1:%s-%s" % (func, elem)
+    for func in ("Urms", "Irms", "P", "S", "WP")
+    for elem in ("1", "2", "3", "SIGMA")
+)
+_VIEWER_WT2 = tuple(
+    "WT2:%s-%s" % (func, elem)
+    for func in ("Urms", "Irms", "P", "S", "WP")
+    for elem in ("1", "2", "3", "4", "5", "6")
+)
+_VIEWER_TAIL = ("Time [s]", "Pac_sum", "Pdc_sum", "Eta")
+_VIEWER_STEM = {
+    "URMS": "Urms",
+    "IRMS": "Irms",
+    # WT3000 下发的是 U,1,TOTAL / I,1,TOTAL，导出列仍是 Urms / Irms。
+    "U": "Urms",
+    "I": "Irms",
+    "P": "P",
+    "S": "S",
+    "WP": "WP",
+    "WH": "WP",
+}
+
+
+def viewer_csv_header() -> List[str]:
+    """和功率计自己导出的双表文件同一套表头。后面四列留给效率和相对时间。"""
+    return (
+        ["StoreNo", "Date", "Time", "Millisecond"]
+        + list(_VIEWER_WT1)
+        + [_VIEWER_DASH] * 28
+        + list(_VIEWER_WT2)
+        + [_VIEWER_DASH] * 18
+        + [
+            "WT1:MeasureMode",
+            "WT1:DisplayMode",
+            "WT1:IntegrateMode",
+            "WT1:UpdateRate",
+            "WT2:MeasureMode",
+            "WT2:DisplayMode",
+            "WT2:IntegrateMode",
+            "WT2:UpdateRate",
+        ]
+        + list(_VIEWER_TAIL)
+    )
+
+
+def _viewer_slot(column: str) -> Optional[str]:
+    text = str(column or "")
+    if not text.startswith("功率计"):
+        return None
+    meter, _, item = text.partition("_")
+    number = meter.replace("功率计", "").strip()
+    parts = [part.strip() for part in item.split(",") if part.strip()]
+    if len(parts) < 2 or number not in ("1", "2"):
+        return None
+    stem = _VIEWER_STEM.get(parts[0].upper())
+    if not stem:
+        return None
+    elem = parts[1].upper()
+    if elem in ("SIGMA", "SIGMAA", "SIGM"):
+        elem = "SIGMA"
+    prefix = "WT1" if number == "1" else "WT2"
+    return "%s:%s-%s" % (prefix, stem, elem)
+
+
+def _split_abs_clock(text: str) -> tuple:
+    raw = str(text or "").strip()
+    if " " not in raw:
+        return "", "", ""
+    date, clock = raw.split(" ", 1)
+    if "." in clock:
+        hms, ms = clock.split(".", 1)
+        ms = (ms + "000")[:3]
+    else:
+        hms, ms = clock, "000"
+    return date, hms, ms
+
+
+def as_viewer_csv(header: Sequence[str], rows: Sequence[Sequence[Any]]) -> tuple:
+    """两台都在时，改成 WTViewer 双表导出的列。只有一台时保持原表。"""
+    slots = {}
+    for index, name in enumerate(header):
+        slot = _viewer_slot(str(name))
+        if slot and slot not in slots:
+            slots[slot] = index
+    if not any(name.startswith("WT1:") for name in slots) or not any(
+        name.startswith("WT2:") for name in slots
+    ):
+        return list(header), [list(row) for row in rows]
+    names = list(header)
+    def _index(label: str) -> Optional[int]:
+        try:
+            return names.index(label)
+        except ValueError:
+            return None
+
+    abs_i = _index("Abs Time")
+    tail_i = {label: _index(label) for label in _VIEWER_TAIL}
+    out_header = viewer_csv_header()
+    slot_at = {name: out_header.index(name) for name in list(_VIEWER_WT1) + list(_VIEWER_WT2)}
+    dash_at = [index for index, name in enumerate(out_header) if name == _VIEWER_DASH]
+    exported = []
+    for number, row in enumerate(rows, start=1):
+        cells = [""] * len(out_header)
+        cells[0] = str(number)
+        if abs_i is not None and abs_i < len(row):
+            date, clock, ms = _split_abs_clock(str(row[abs_i]))
+            cells[1], cells[2], cells[3] = date, clock, ms
+        for slot, src in slots.items():
+            dest = slot_at.get(slot)
+            if dest is None or src >= len(row):
+                continue
+            cells[dest] = row[src]
+        for index in dash_at:
+            cells[index] = _VIEWER_DASH
+        for label, src in tail_i.items():
+            if src is None or src >= len(row):
+                continue
+            cells[out_header.index(label)] = row[src]
+        exported.append(cells)
+    return out_header, exported
 
 
 def write_paired_csv(path: str, header: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
@@ -1100,6 +1478,68 @@ def _pad(values, count: int) -> List[float]:
     while len(out) < count:
         out.append(float("nan"))
     return out
+
+
+def _meter_instant_columns(header: Sequence[str]) -> Dict[str, List[int]]:
+    """电压、电流、功率才算这一台已经开始出数。积分 WP 开头常是 0，不算。"""
+    groups: Dict[str, List[int]] = {}
+    for index, name in enumerate(header):
+        text = str(name or "")
+        if "_" not in text:
+            continue
+        label, item = text.split("_", 1)
+        if "," not in item:
+            continue
+        func = item.split(",", 1)[0].strip().upper()
+        if not func or func in _INTEGRAL_FUNCS:
+            continue
+        groups.setdefault(label, []).append(index)
+    return groups
+
+
+def _drop_warmup_and_start_at_zero(header: Sequence[str], rows: List[List[Any]]) -> List[List[Any]]:
+    """合成表里仍空着的开头行不写入。留下的第一行相对时间改成 0。
+
+    绝对时间不动。效率已经按两边都出数的第一行算过，这里只改时间，不改电量。
+    """
+    if not rows:
+        return rows
+    groups = _meter_instant_columns(header)
+    if groups:
+        start = 0
+        while start < len(rows):
+            row = rows[start]
+            ready = True
+            for indexes in groups.values():
+                if not any(str(row[index]).strip() for index in indexes if index < len(row)):
+                    ready = False
+                    break
+            if ready:
+                break
+            start += 1
+        if start < len(rows):
+            rows = rows[start:]
+    time_index = next(
+        (index for index, name in enumerate(header) if str(name).strip() == "Time [s]"),
+        None,
+    )
+    if time_index is None or not rows:
+        return rows
+    try:
+        origin = float(rows[0][time_index])
+    except (TypeError, ValueError):
+        return rows
+    if origin == 0:
+        return rows
+    shifted: List[List[Any]] = []
+    for row in rows:
+        copied = list(row)
+        try:
+            copied[time_index] = "%.3f" % (float(copied[time_index]) - origin)
+        except (TypeError, ValueError):
+            pass
+        shifted.append(copied)
+    return shifted
 
 
 def _cell(value: Any) -> str:

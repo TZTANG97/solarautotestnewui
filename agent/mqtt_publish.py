@@ -121,6 +121,85 @@ def build_exper_auto_end_payload(
     }
 
 
+def _status_equ_id(kind: str, slot: str = "") -> str:
+    k = str(kind or "").strip().lower()
+    s = str(slot or "").strip().lower()
+    if k == "ac":
+        return "SolarAC"
+    if k == "dc":
+        return "SolarDC1" if not s or s in ("dc", "dc1", "1") else f"SolarDC{s.replace('dc', '')}"
+    if k in ("wt", "meter"):
+        return "SolarWT"
+    if k in ("dew", "dewesoft"):
+        return "SolarDewesoft"
+    if k in ("bench", "host"):
+        return "SolarBench"
+    return f"Solar{k.upper() or 'EQ'}"
+
+
+def build_equipment_status_payload(
+    *,
+    pythonid: str,
+    busy: bool = False,
+    instruments: Optional[list] = None,
+    agent_version: str = "",
+    host_name: str = "",
+) -> Dict[str, Any]:
+    """学箱体 sendTHEquipmentstatus：周期在线/仪器态走 /EquMessage，不依赖有没有试验。"""
+    equs: list = []
+    for row in instruments or []:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("kind") or "")
+        slot = str(row.get("slot") or "")
+        online = bool(row.get("online") or row.get("connected"))
+        item: Dict[str, Any] = {
+            "equ_id": _status_equ_id(kind, slot),
+            "kind": kind,
+            "slot": slot,
+            "name": str(row.get("name") or "")[:64],
+            "brand": str(row.get("brand") or "")[:64],
+            "model": str(row.get("model") or "")[:64],
+            "online": online,
+            "connected": online,
+            "equ_status": "on" if online else "off",
+            "equ_test_status": "run" if busy else "standby",
+            "channel": "solar",
+        }
+        for key in ("voltage", "frequency", "current", "resource", "host", "port"):
+            if row.get(key) not in (None, ""):
+                item[key] = row.get(key)
+        measures = row.get("measures")
+        if isinstance(measures, dict) and measures:
+            item["measures"] = dict(measures)
+        equs.append(item)
+    if not equs:
+        equs.append(
+            {
+                "equ_id": "SolarBench",
+                "kind": "bench",
+                "name": "光伏工控台架",
+                "online": True,
+                "connected": True,
+                "equ_status": "on",
+                "equ_test_status": "run" if busy else "standby",
+                "channel": "solar",
+            }
+        )
+    payload: Dict[str, Any] = {
+        "type": "SolarEquipment_status",
+        "pythonid": (pythonid or "").strip(),
+        "channel": "solar",
+        "busy": bool(busy),
+        "equs": equs,
+    }
+    if agent_version:
+        payload["app_version"] = str(agent_version)[:64]
+    if host_name:
+        payload["host_name"] = str(host_name)[:128]
+    return payload
+
+
 def publish_json(cfg: MqttPublishConfig, *, pythonid: str, payload: Dict[str, Any]) -> bool:
     """走订阅线程里的长连接。连不上就返回 False，调用方再走 HTTPS。"""
     if not cfg.enable or not cfg.host:
@@ -202,5 +281,24 @@ def publish_exper_auto_end(
         status=status,
         fail_reason=fail_reason,
         result_summary=result_summary,
+    )
+    return publish_json(cfg, pythonid=pythonid, payload=payload)
+
+
+def publish_equipment_status(
+    *,
+    pythonid: str,
+    busy: bool = False,
+    instruments: Optional[list] = None,
+    agent_version: str = "",
+    host_name: str = "",
+) -> bool:
+    cfg = get_config()
+    payload = build_equipment_status_payload(
+        pythonid=pythonid,
+        busy=busy,
+        instruments=instruments,
+        agent_version=agent_version,
+        host_name=host_name,
     )
     return publish_json(cfg, pythonid=pythonid, payload=payload)

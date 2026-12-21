@@ -266,6 +266,7 @@ def build_static_mppt_bluesight_plan(
     segment_tag=False,
     segment_gap_01s=0,
     record_mode=None,
+    voltage_bands=None,
 ) -> Dict[str, Any]:
     """生成蓝电静态 MPPT 命令计划（普通 AC/DC/WT 行，无 MPPT_step*）。"""
     if wt_config_dict is None:
@@ -350,7 +351,8 @@ def build_static_mppt_bluesight_plan(
         if schedule:
             startup_iv = schedule[0]
         elif boot_at_first_point:
-            preview_bands = [band for band in VOLTAGE_BANDS if _band_enabled_on_any_dc(ui, band)]
+            band_order = tuple(voltage_bands) if voltage_bands else VOLTAGE_BANDS
+            preview_bands = [band for band in band_order if _band_enabled_on_any_dc(ui, band)]
             preview_levels = _apply_pn_order(
                 _selected_pn_levels(ui) if ui.checkBox_S2.isChecked() else [],
                 pn_order,
@@ -455,7 +457,8 @@ def build_static_mppt_bluesight_plan(
         pn_levels = _apply_pn_order(pn_levels, pn_order)
         if not pn_levels:
             return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "请至少勾选一个测试功率段（建议 100%）")
-        bands = [b for b in VOLTAGE_BANDS if _band_enabled_on_any_dc(ui, b)]
+        band_order = tuple(voltage_bands) if voltage_bands else VOLTAGE_BANDS
+        bands = [b for b in band_order if _band_enabled_on_any_dc(ui, b)]
         if not bands:
             return _plan_error(dc_errors, commands, steps, wt_type, test_program, wt_is_checked, "请至少勾选一个电压点（Vmin/Vnom/Vmax）")
         try:

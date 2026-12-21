@@ -8,6 +8,7 @@ WT3004E/WT3000E 要点：
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any, Optional, Tuple
 
@@ -460,3 +461,44 @@ def ensure_flicker_count(expected: int, ctrl=None, *, retries: int = 2) -> Tuple
         last = f"写后回读={n!r}（原文={raw}），期望 {exp}"
         time.sleep(0.25)
     return False, f"FLICKER:COUNT 未能确认成 {exp}：{last}"
+
+
+def request_flicker_stop(handle: Any, logger: Any = None, timeout_ms: int = 1500) -> None:
+    """结束试验时停闪变测量。写在后台，调用方马上返回。
+
+    截图读大图时 VISA 会话可能已经坏掉。再在界面线程上 write 会一直不返回，整窗卡住。
+    """
+    if handle is None or not hasattr(handle, "write"):
+        return
+
+    def _run() -> None:
+        old = getattr(handle, "timeout", None)
+        try:
+            handle.timeout = int(timeout_ms)
+        except Exception:
+            pass
+        try:
+            for cmd in ("FLICKER:STOP", "STOP"):
+                try:
+                    handle.write(cmd)
+                except Exception:
+                    continue
+                if logger is not None:
+                    try:
+                        logger.info("结束试验: WT %s", cmd)
+                    except Exception:
+                        pass
+                return
+            if logger is not None:
+                try:
+                    logger.warning("结束试验: WT 闪变停止命令未发出")
+                except Exception:
+                    pass
+        finally:
+            if old is not None:
+                try:
+                    handle.timeout = old
+                except Exception:
+                    pass
+
+    threading.Thread(target=_run, name="wt-flicker-stop", daemon=True).start()

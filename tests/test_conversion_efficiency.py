@@ -272,6 +272,32 @@ def test_power_points_are_the_eight_sop_levels():
     assert SOP_POWER_ORDER == (5.0, 10.0, 20.0, 25.0, 30.0, 50.0, 75.0, 100.0)
 
 
+def test_conversion_duration_counts_every_voltage_and_power():
+    from utils.conversion_efficiency import estimate_conversion_duration, format_conversion_duration
+
+    estimate = estimate_conversion_duration([2, 2, 2, 2, 2, 2, 2, 2], band_count=5, segment_wait_s=30)
+    assert estimate["conditions"] == 40
+    assert estimate["measure_min"] == 80
+    assert abs(estimate["wait_min"] - 19.5) < 1e-9
+    assert abs(estimate["total_min"] - 99.5) < 1e-9
+    text = format_conversion_duration(estimate, 30)
+    assert "总工况 40 个" in text
+    assert "99.5 min" in text
+
+
+def test_conversion_panel_duration_uses_five_bands(qapp):
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    panel = ui.staticMpptPanel
+    panel.textEdit_Static_measure_min.setText("2")
+    panel.textEdit_ConvSegWait.setText("30")
+    text = panel.label_total_duration.text()
+    assert "总工况 40 个" in text
+    assert "99.5 min" in text
+    dialog.close()
+
+
 def test_dialog_defaults_to_three_minutes_and_two_meters(qapp):
     dialog = QtWidgets.QDialog()
     ui = Ui_Dialog_thaiconversioneff()
@@ -356,7 +382,7 @@ def test_gap_wait_holds_the_new_power_before_the_next_file(qapp):
         index for index, row in enumerate(rows)
         if row and str(row[3] if len(row) > 3 else "").startswith("CONV_SEG|")
     ]
-    assert len(dwell_at) == 24
+    assert len(dwell_at) == 40
 
     def gap_before(index):
         earlier = rows[index - 1]
@@ -386,8 +412,8 @@ def test_gap_wait_holds_the_new_power_before_the_next_file(qapp):
     dialog.close()
 
 
-def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
-    """默认页：交流开、三电压 × 八段功率、每点 3 分钟、按功率段分文件、最后关机。"""
+def test_default_screen_runs_five_voltages_and_shuts_down(qapp):
+    """默认页：交流开、五电压 × 八段功率、每点 3 分钟、按功率段分文件、最后关机。"""
     from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
     from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
     from utils.static_mppt_commands import make_static_mppt_iv_resolver
@@ -409,19 +435,20 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         per_dc_factor={"0": "Bluesight"},
     )
     assert plan["ok"], plan.get("error")
-    assert len(plan["point_metas"]) == 24
+    assert ui.staticMpptPanel.fill_factor() == 0.85
+    assert len(plan["point_metas"]) == 40
     assert plan["dwell_01s"] == 3 * 600
     assert plan["wt_continuous"] is False
-    assert plan["wt_rounds"] == 24
-    assert plan["file_names"][0] == "ConvEff_Vmin_P5"
-    assert plan["file_names"][7] == "ConvEff_Vmin_P100"
-    assert plan["file_names"][-1] == "ConvEff_Vmax_P100"
-    assert len(plan["file_names"]) == 24
+    assert plan["wt_rounds"] == 40
+    assert plan["file_names"][0] == "ConvEff_Vmax_P5"
+    assert plan["file_names"][7] == "ConvEff_Vmax_P100"
+    assert plan["file_names"][-1] == "ConvEff_Vmin_P100"
+    assert len(plan["file_names"]) == 40
     assert [m["pn_pct"] for m in plan["point_metas"][:8]] == list(SOP_POWER_ORDER)
-    assert plan["point_metas"][0]["file"] == "ConvEff_Vmin_P5"
-    assert plan["point_metas"][7]["file"] == "ConvEff_Vmin_P100"
+    assert plan["point_metas"][0]["file"] == "ConvEff_Vmax_P5"
+    assert plan["point_metas"][7]["file"] == "ConvEff_Vmax_P100"
     assert [m["band"] for m in plan["point_metas"]] == [
-        band for band in ("Vmin", "Vnom", "Vmax") for _pct in range(8)
+        band for band in ("Vmax", "V70", "V50", "V30", "Vmin") for _pct in range(8)
     ]
     assert all(str(m["file"]).startswith("ConvEff_") for m in plan["point_metas"])
     from utils.conversion_efficiency import stop_time_for_measure, stop_time_for_segment
@@ -436,8 +463,8 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
     assert stops[-1] != stop_time_for_measure(plan["measure_01s_total"])
     dc = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
     stc = [cmd for cmd in dc if cmd.startswith("BLUESIGHT:STC")]
-    assert len(stc) == 25
-    assert len(set(stc)) == 24
+    assert len(stc) == 41
+    assert len(set(stc)) == 40
     assert dc.count("OUTP ON") == 1
     assert "OUTP OFF" in dc
     ok, msg = validate_dc_cmds_for_brand("Bluesight", dc)
@@ -454,12 +481,12 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         row and len(row) > 6 and str(row[6]).strip().upper() == "ASYNC_START"
         for row in plan["commands"]
     )
-    assert len(dwells) == 24
+    assert len(dwells) == 40
     assert [row[3] for row in dwells[:8]] == [
-        "CONV_SEG|Vmin|%g" % pct for pct in SOP_POWER_ORDER
+        "CONV_SEG|Vmax|%g" % pct for pct in SOP_POWER_ORDER
     ]
-    assert dwells[8][3] == "CONV_SEG|Vnom|5"
-    assert dwells[-1][3] == "CONV_SEG|Vmax|100"
+    assert dwells[8][3] == "CONV_SEG|V70|5"
+    assert dwells[-1][3] == "CONV_SEG|Vmin|100"
     assert not any(
         str(row[3] or "").startswith("CONV_SEG|")
         for row in plan["commands"]
@@ -475,7 +502,7 @@ def test_default_screen_runs_three_voltages_and_shuts_down(qapp):
         per_dc_factor={"0": "Bluesight"},
     )
     assert edited["ok"], edited.get("error")
-    assert edited["measure_01s_total"] == 21 * 3 * 600 + 3 * 1 * 600
+    assert edited["measure_01s_total"] == 35 * 3 * 600 + 5 * 1 * 600
     dialog.close()
 
 
@@ -497,6 +524,30 @@ def test_standard_dropdown_does_not_rewrite_startup(qapp):
     assert ui.comboBox_S1_TIME.currentText() == "分钟"
     assert ui.textEdit_S3_PER_M.toPlainText() == "3"
     dialog.close()
+
+
+def test_middle_voltage_boxes_fill_from_min_and_max(qapp):
+    """最小、最大一改，中间三档立刻显示出算出来的电压。"""
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    panel = ui.staticMpptPanel
+    assert panel.textEdit_Conv_V70.text() == "675"
+    assert panel.textEdit_Conv_V50.text() == "625"
+    assert panel.textEdit_Conv_V30.text() == "575"
+    panel.textEdit_Static_vmin.setText("600")
+    panel.textEdit_Static_vmax.setText("750")
+    assert panel.textEdit_Conv_V70.text() == "705"
+    assert panel.textEdit_Conv_V50.text() == "675"
+    assert panel.textEdit_Conv_V30.text() == "645"
+    dialog.close()
+
+
+def test_middle_voltages_come_from_min_and_max():
+    from utils.conversion_efficiency import conversion_voltage_points
+
+    points = {item["band"]: item["vmp"] for item in conversion_voltage_points(500, 900)}
+    assert points == {"Vmax": 900, "V70": 780, "V50": 700, "V30": 620, "Vmin": 500}
 
 
 def test_setting_file_keeps_curve_and_rejects_static_mppt(qapp, tmp_path):
@@ -583,13 +634,8 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     ui.setupUi(dialog)
     for n in (1, 2, 3):
         getattr(ui, "checkBox_S1_DC%d" % n).setChecked(True)
-    ui.textEdit_BS_Vnom_Vmp.setPlainText("600")
-    ui.textEdit_BS_Vnom_Imp.setPlainText("10")
-    ui.textEdit_BS_Vnom_Voc.setPlainText("750")
-    ui.textEdit_BS_Vnom_Isc.setPlainText("12")
-    for band in ("Vmin", "Vmax"):
-        for suffix in ("Vmp", "Imp", "Voc", "Isc"):
-            getattr(ui, "textEdit_BS_%s_%s" % (band, suffix)).setPlainText("")
+    ui.staticMpptPanel.textEdit_Conv_FF.setText("0.80")
+    for band in ("Vmin", "V70", "V50", "V30"):
         getattr(ui, "checkBox_S1_DC1_%s" % band).setChecked(False)
         getattr(ui, "checkBox_S1_DC2_%s" % band).setChecked(False)
         getattr(ui, "checkBox_S1_DC3_%s" % band).setChecked(False)
@@ -653,8 +699,8 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
         if row and str(row[0]).startswith("DC") and str(row[2]).startswith("BLUESIGHT:STC") and index < segment_at
     ]
     assert len(first_point_stc) >= 6
-    assert plan["file_names"][0] == "ConvEff_Vnom_P5"
-    assert plan["file_names"][-1] == "ConvEff_Vnom_P100"
+    assert plan["file_names"][0] == "ConvEff_Vmax_P5"
+    assert plan["file_names"][-1] == "ConvEff_Vmax_P100"
     assert len(plan["file_names"]) == 8
     assert plan["wt_continuous"] is False
     assert [m["pn_pct"] for m in plan["point_metas"]] == list(SOP_POWER_ORDER)
@@ -679,11 +725,26 @@ def test_one_iv_table_goes_to_every_dc_and_eta_is_on_the_single_wt(qapp):
     assert configs[0]["wt_acquire_mode"] == "scpi"
     assert page.comboBox_ReplaceRate.currentText() == "100ms"
 
-    full = bluesight_stc_from_iv("600", "10", "750", "12", "100", ff="0.80")
-    light = bluesight_stc_from_iv("600", "10", "750", "12", "5", ff="0.80")
+    full = bluesight_stc_from_iv(
+        ui.textEdit_BS_Vmax_Vmp.toPlainText(),
+        ui.textEdit_BS_Vmax_Imp.toPlainText(),
+        ui.textEdit_BS_Vmax_Voc.toPlainText(),
+        ui.textEdit_BS_Vmax_Isc.toPlainText(),
+        "100",
+        ff="0.80",
+    )
+    light = bluesight_stc_from_iv(
+        ui.textEdit_BS_Vmax_Vmp.toPlainText(),
+        ui.textEdit_BS_Vmax_Imp.toPlainText(),
+        ui.textEdit_BS_Vmax_Voc.toPlainText(),
+        ui.textEdit_BS_Vmax_Isc.toPlainText(),
+        "5",
+        ff="0.80",
+    )
     assert full is not None and light is not None
-    full_cmd = "BLUESIGHT:STC %s %s %s" % (full[0], full[1], "0.80")
-    light_cmd = "BLUESIGHT:STC %s %s %s" % (light[0], light[1], "0.80")
+    ff_token = ui.textEdit_BS_FF.toPlainText().strip()
+    full_cmd = "BLUESIGHT:STC %s %s %s" % (full[0], full[1], ff_token)
+    light_cmd = "BLUESIGHT:STC %s %s %s" % (light[0], light[1], ff_token)
     assert full_cmd != light_cmd
 
     def stc_of(device):
@@ -810,13 +871,7 @@ def test_three_dc_and_two_meters_wait_for_the_slowest_channel(qapp):
     ui.setupUi(dialog)
     for number in (1, 2, 3):
         getattr(ui, "checkBox_S1_DC%d" % number).setChecked(True)
-    ui.textEdit_BS_Vnom_Vmp.setPlainText("600")
-    ui.textEdit_BS_Vnom_Imp.setPlainText("10")
-    ui.textEdit_BS_Vnom_Voc.setPlainText("750")
-    ui.textEdit_BS_Vnom_Isc.setPlainText("12")
-    for band in ("Vmin", "Vmax"):
-        for suffix in ("Vmp", "Imp", "Voc", "Isc"):
-            getattr(ui, "textEdit_BS_%s_%s" % (band, suffix)).setPlainText("")
+    for band in ("Vmin", "V70", "V50", "V30"):
         for number in (1, 2, 3):
             getattr(ui, "checkBox_S1_DC%d_%s" % (number, band)).setChecked(False)
     resolver = make_static_mppt_iv_resolver(
@@ -985,13 +1040,13 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
             per_dc_factor={str(i): "Bluesight" for i in range(6)},
         )
         assert plan["ok"], plan.get("error")
-        assert len(plan["point_metas"]) == 24
+        assert len(plan["point_metas"]) == 40
         assert [m["pn_pct"] for m in plan["point_metas"][:8]] == list(SOP_POWER_ORDER)
-        assert plan["file_names"][0] == "ConvEff_6DC_Vmin_P5"
-        assert plan["file_names"][-1] == "ConvEff_6DC_Vmax_P100"
-        assert len(plan["file_names"]) == 24
+        assert plan["file_names"][0] == "ConvEff_6DC_Vmax_P5"
+        assert plan["file_names"][-1] == "ConvEff_6DC_Vmin_P100"
+        assert len(plan["file_names"]) == 40
         assert plan["wt_continuous"] is False
-        assert plan["measure_01s_total"] == 24 * 3 * 600
+        assert plan["measure_01s_total"] == 40 * 3 * 600
         configs = [
             row[4]
             for row in plan["commands"]
@@ -1009,7 +1064,7 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         assert stop_sec < 24 * 3 * 60
         assert stop != "00:05:00"
         csv_path = resolve_csv_path(configs[0], 0)
-        assert csv_path.endswith("ConvEff_6DC_Vmin_P5.csv")
+        assert csv_path.endswith("ConvEff_6DC_Vmax_P5.csv")
         assert str(tmp_path) in csv_path
 
         stc = [
@@ -1017,7 +1072,7 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
             for row in plan["commands"]
             if row and str(row[2]).startswith("BLUESIGHT:STC")
         ]
-        assert len(stc) == 6 * 25
+        assert len(stc) == 6 * 41
         by_channel = {}
         for device, cmd in stc:
             by_channel.setdefault(device, []).append(cmd)
@@ -1097,11 +1152,11 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
         assert saved == csv_path
         lines = [
             line
-            for line in tmp_path.joinpath("ConvEff_6DC_Vmin_P5.csv").read_text(encoding="utf-8-sig").splitlines()
+            for line in tmp_path.joinpath("ConvEff_6DC_Vmax_P5.csv").read_text(encoding="utf-8-sig").splitlines()
             if line.strip()
         ]
         assert len(lines) == 1 + len(table)
-        assert list(tmp_path.glob("*.csv")) == [tmp_path / "ConvEff_6DC_Vmin_P5.csv"]
+        assert list(tmp_path.glob("*.csv")) == [tmp_path / "ConvEff_6DC_Vmax_P5.csv"]
     finally:
         dialog.close()
         if previous is None:

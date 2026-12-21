@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+from utils.blockly_experiments.power_sentence import apply_numbers, chain_for_plan
 from utils.overload_commands import build_overload_measure_rows
 from utils.reconnect_blockly import _context_map, plan_reconnect_rows
 from utils.time_helpers import SetTimeFunction
@@ -16,10 +17,23 @@ _TIME_COMBO = {
 
 
 def plan_rows(actions, store, context):
-    rows, skipped, errors = plan_reconnect_rows(actions, store, context)
+    # 工况电压、频率写回上电，不另发一条。采集和等待跟句子，不跟旧表单。
+    rows, skipped, errors = plan_reconnect_rows(
+        chain_for_plan(actions, fold_volt=True, fold_freq=True),
+        store,
+        context,
+    )
     if errors:
         return rows, skipped, errors
     data = _merged(actions, context)
+    apply_numbers(
+        data,
+        actions,
+        meas_amount_key="textEdit_S3_TIME_2",
+        meas_unit_key="comboBox_S3_TIME_2",
+        fold_volt=True,
+        fold_freq=True,
+    )
     # 过载对话框算出了上电等待，但没有挂到 OUTP 上。跟这条已跑绿的队列走。
     for row in rows:
         if row and row[0] == "AC" and row[1] == "write" and str(row[2]).strip() == "OUTP ON":

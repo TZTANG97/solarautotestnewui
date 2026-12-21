@@ -67,3 +67,28 @@ def release_uplink(key: str) -> None:
         return
     with _lock:
         _uplink.pop(mark, None)
+
+
+def has_uplink(key: str, ttl: float = _TTL_SEC) -> bool:
+    """是否已有未过期的认领（只读，不写入）。"""
+    mark = str(key or "").strip()
+    if not mark:
+        return False
+    now = time.time()
+    with _lock:
+        prev = _uplink.get(mark)
+        return prev is not None and now - prev < ttl
+
+
+def job_end_already_sent(job_id: int) -> bool:
+    """正常结案（OK/NG/FAIL）或退出 aborted 是否已上报过。"""
+    try:
+        jid = int(job_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if jid <= 0:
+        return False
+    for st in ("OK", "NG", "FAIL", "abort"):
+        if has_uplink("end:{0}:{1}".format(jid, st)):
+            return True
+    return False

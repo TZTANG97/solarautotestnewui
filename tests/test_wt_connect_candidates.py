@@ -6,7 +6,7 @@ from devices.wt_controller import WT3000Controller
 def test_wt_candidates_for_ip_port():
     ctrl = WT3000Controller(lambda *a, **k: None, lambda *a, **k: None, rm=None)
     cands = ctrl._candidate_resources("192.168.40.19:5025")
-    # 显式 5025（WT5000）必须排在第一位
+    # 候选表仍先列出用户口。真正连接时 _attempt_order 会把裸 INSTR 换到最前。
     assert cands[0] == "TCPIP0::192.168.40.19::5025::SOCKET"
     assert "TCPIP0::192.168.40.19::INSTR" in cands
     assert "TCPIP0::192.168.40.19::inst0::INSTR" in cands
@@ -20,7 +20,10 @@ def test_bare_ip_tries_vxi11_first():
         "TCPIP0::192.168.40.28::5025::SOCKET"
     )
     explicit = ctrl._attempt_order("192.168.40.19:5025")
-    assert explicit[0] == "TCPIP0::192.168.40.19::5025::SOCKET"
+    assert explicit[0] == "TCPIP0::192.168.40.19::INSTR"
+    assert explicit.index("TCPIP0::192.168.40.19::INSTR") < explicit.index(
+        "TCPIP0::192.168.40.19::5025::SOCKET"
+    )
     legacy = ctrl._attempt_order("192.168.40.19:10001")
     assert legacy[0] == "TCPIP0::192.168.40.19::10001::SOCKET"
 

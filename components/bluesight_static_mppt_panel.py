@@ -59,16 +59,43 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
         self.textEdit_ConvSegWait.hide()
         grid.addWidget(self.label_ConvSegWait, 0, 2)
         grid.addWidget(self.textEdit_ConvSegWait, 0, 3)
-        grid.addWidget(QtWidgets.QLabel("Vmin (V)"), 1, 0)
+        self.textEdit_ConvSegWait.textChanged.connect(lambda _t=None: self._refresh())
+        self.label_Static_vmin = QtWidgets.QLabel("Vmin (V)")
+        self.label_Static_vnom = QtWidgets.QLabel("Vnom (V)")
+        self.label_Static_vmax = QtWidgets.QLabel("Vmax (V)")
+        grid.addWidget(self.label_Static_vmin, 1, 0)
         grid.addWidget(self.textEdit_Static_vmin, 1, 1)
-        grid.addWidget(QtWidgets.QLabel("Vnom (V)"), 1, 2)
+        grid.addWidget(self.label_Static_vnom, 1, 2)
         grid.addWidget(self.textEdit_Static_vnom, 1, 3)
-        grid.addWidget(QtWidgets.QLabel("Vmax (V)"), 1, 4)
+        grid.addWidget(self.label_Static_vmax, 1, 4)
         grid.addWidget(self.textEdit_Static_vmax, 1, 5)
         grid.addWidget(QtWidgets.QLabel("Pmpp (W)"), 2, 0)
         grid.addWidget(self.textEdit_Static_pmpp_w, 2, 1)
-        grid.addWidget(QtWidgets.QLabel("FF"), 2, 2)
+        self.label_Static_ff = QtWidgets.QLabel("FF")
+        grid.addWidget(self.label_Static_ff, 2, 2)
         grid.addWidget(self.comboBox_Static_ff, 2, 3)
+        self.textEdit_Conv_FF = self._line("textEdit_Conv_FF", "0.85")
+        self.textEdit_Conv_FF.hide()
+        grid.addWidget(self.textEdit_Conv_FF, 2, 3)
+        self._conv_mid_edits = []
+        for col, (name, title) in enumerate(
+            (
+                ("textEdit_Conv_V70", "最低+0.7ΔU"),
+                ("textEdit_Conv_V50", "最低+0.5ΔU"),
+                ("textEdit_Conv_V30", "最低+0.3ΔU"),
+            )
+        ):
+            label = QtWidgets.QLabel(title)
+            label.setObjectName("label_" + name)
+            edit = self._line(name, "")
+            edit.setReadOnly(True)
+            edit.setMinimumWidth(88)
+            setattr(self, name, edit)
+            label.hide()
+            edit.hide()
+            grid.addWidget(label, 3, col * 2)
+            grid.addWidget(edit, 3, col * 2 + 1)
+            self._conv_mid_edits.append((label, edit))
         root.addWidget(setup)
 
         hint = QtWidgets.QLabel(
@@ -149,6 +176,9 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
         ):
             edit.textChanged.connect(lambda _t=None: self._emit())
         self.comboBox_Static_ff.currentIndexChanged.connect(lambda _i: self._emit())
+        self.textEdit_Conv_FF.textChanged.connect(lambda _t=None: self._refresh_conversion_voltages())
+        self.textEdit_Static_vmin.textChanged.connect(lambda _t=None: self._refresh_conversion_voltages())
+        self.textEdit_Static_vmax.textChanged.connect(lambda _t=None: self._refresh_conversion_voltages())
         self._conversion = False
         self._preview = None
         self._build_en50530(root)
@@ -166,8 +196,19 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
         self._conversion = True
         self._apply_page_mode()
         self._setup_box.setTitle("直流电压和功率")
+        self.label_Static_vmin.setText("最小 Umpp (V)")
+        self.label_Static_vmax.setText("最大 Umpp (V)")
+        self.label_Static_vnom.hide()
+        self.textEdit_Static_vnom.hide()
+        self.comboBox_Static_ff.hide()
+        self.textEdit_Conv_FF.show()
+        for label, edit in self._conv_mid_edits:
+            label.show()
+            edit.show()
+        self._refresh_conversion_voltages()
         self._hint.setText(
-            "三个电压点共用一个 Pmpp。功率从 5% 走到 100%。"
+            "只填最小和最大 Umpp。中间三档按最小 + 0.7ΔU、0.5ΔU、0.3ΔU 自动填上，ΔU = 最大 − 最小。"
+            "填充因子默认 0.85。功率从 5% 走到 100%。"
             "下面表格里的功率 P 和测量时间可以直接改，不改就跟上面的 Pmpp 和每点测量时间走。"
             "换到下一段功率后，先等「每段之间等待」，再开始录这一段。0 表示功率一到就录。"
             "这里只给直流源发曲线。交流、直流有功由两台功率计测量。"
@@ -528,7 +569,28 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
             "path": self.textEdit_MpptReport.text().strip(),
         }
 
+    def _refresh_conversion_voltages(self) -> None:
+        if not self._conversion:
+            return
+        from utils.conversion_efficiency import conversion_voltage_points
+
+        try:
+            points = conversion_voltage_points(
+                self._float(self.textEdit_Static_vmin.text(), 0.0),
+                self._float(self.textEdit_Static_vmax.text(), 0.0),
+            )
+        except (TypeError, ValueError):
+            points = []
+        by_band = {item["band"]: item["vmp"] for item in points}
+        for _label, edit in self._conv_mid_edits:
+            band = edit.objectName().rsplit("_", 1)[-1]
+            volts = by_band.get(band)
+            edit.setText("" if volts is None else "%g" % volts)
+        self._emit()
+
     def fill_factor(self) -> float:
+        if self._conversion:
+            return self._float(self.textEdit_Conv_FF.text(), 0.85)
         if self.en50530_active():
             return FF_BY_MATERIAL.get(self.comboBox_MpptMaterial.currentText(), 0.8)
         return FF_BY_MATERIAL.get(self.comboBox_Static_ff.currentText(), 0.8)
@@ -677,11 +739,24 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
         self._refresh_plot()
 
     def _write_duration_label(self) -> None:
-        total_min = 0.0
+        minutes = []
         for pct, box in zip(POWER_PERCENTS, self._enable_boxes):
             if box.isChecked():
-                total_min += self.point_minutes(pct)
-        total_min *= 3
+                minutes.append(self.point_minutes(pct))
+        if self._conversion:
+            from utils.conversion_efficiency import (
+                estimate_conversion_duration,
+                format_conversion_duration,
+            )
+
+            try:
+                wait_s = float(str(self.textEdit_ConvSegWait.text() or "0").strip() or "0")
+            except (TypeError, ValueError):
+                wait_s = 0.0
+            estimate = estimate_conversion_duration(minutes, band_count=5, segment_wait_s=wait_s)
+            self.label_total_duration.setText(format_conversion_duration(estimate, wait_s))
+            return
+        total_min = sum(minutes) * 3
         self.label_total_duration.setText(
             "预计总时长 ≈ %.0f min（%.2f h）= 勾选功率点 × Vmin/Vnom/Vmax。功率和测量时间可在表里改。"
             % (total_min, total_min / 60.0)

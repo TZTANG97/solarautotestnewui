@@ -63,6 +63,31 @@ def set_ui_control_value(ctrl: Any, value: Any) -> bool:
     return False
 
 
+def _combo_index_for_legacy_profile(combo: Any, sid: str) -> int:
+    """旧任务存的是 thai/de_vde。新下拉是 utoo id，按工况档对上，泰国优先 PEA。"""
+    profile = str(sid or "").strip().lower()
+    if not profile:
+        return -1
+    try:
+        from utils.utoo_standards import is_catalog_id, profile_id_for_catalog_id
+    except Exception:
+        return -1
+    if is_catalog_id(profile):
+        return -1
+    first = -1
+    for i in range(combo.count()):
+        data = str(combo.itemData(i) or "")
+        if not is_catalog_id(data):
+            continue
+        if profile_id_for_catalog_id(data) != profile:
+            continue
+        if first < 0:
+            first = i
+        if profile == "thai" and str(combo.itemText(i) or "").strip().lower().startswith("pea"):
+            return i
+    return first
+
+
 def sync_standard_combo(ui: Any, sid: str) -> None:
     """同步 comboBox_SolarStandard 选中项（阻信号，避免二次回填）。"""
     combo = getattr(ui, "comboBox_SolarStandard", None)
@@ -74,6 +99,8 @@ def sync_standard_combo(ui: Any, sid: str) -> None:
             if combo.itemData(i) == sid:
                 idx = i
                 break
+    if idx < 0:
+        idx = _combo_index_for_legacy_profile(combo, sid)
     if idx >= 0 and combo.currentIndex() != idx:
         blocked = combo.blockSignals(True)
         try:

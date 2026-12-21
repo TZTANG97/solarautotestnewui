@@ -597,11 +597,21 @@ def test_blockly_chain_matches_dialog(prepared, key):
     store = _store()
     compact = code.replace(" ", "").replace("\n", "")
     assert "solar_%s" % key in compact
+    assert "mid_textedit_" not in compact.lower()
+    assert "mid_checkbox_" not in compact.lower()
+    assert "mid_combobox_" not in compact.lower()
     if key in ("staticqu", "dynamicqu"):
         assert "100,110,90" in compact
         assert "100,80,60" in compact
+        assert "write^BootTime^2^s" in compact
+        assert "write^BootTime^5^" not in compact
     elif key in ("staticcosphi", "dynamiccosphi"):
         assert "100,50" in compact
+        assert "write^BootTime^" in compact
+        assert "write^BootTime^5^min" not in compact
+    else:
+        assert "3:10,4:20,9:100" in compact
+        assert "write^MeasTime^2^s" in compact
 
     handled, msg, detail, rows, installed = _dispatch(code, widgets, store)
     assert handled is True, msg
@@ -690,3 +700,85 @@ def test_blockly_chain_matches_dialog(prepared, key):
         assert expect["steps"] == ["INST:EDIT ALL", "VOLT 217.8"]
         assert "SOL:USER:IMP 1" in expect["dc"]
         assert "SOL:USER:IMP 2" in expect["dc"]
+
+
+def _replace_last(text, old, new):
+    at = text.rfind(old)
+    assert at >= 0, old
+    return text[:at] + new + text[at + len(old) :]
+
+
+@pytest.mark.parametrize("key", ("staticqu", "dynamicqu"))
+def test_qu_sentence_overrides_stale_form(prepared, key):
+    item = prepared[key]
+    code = item["code"].replace("100,110,90", "100,120,90").replace("100,80,60", "100,40,60")
+    handled, msg, detail, rows, _installed = _dispatch(code, item["widgets"], _store())
+    assert handled is True, msg
+    assert not detail.get("errors"), detail.get("errors")
+    startup, _on = _ac_until_on(rows)
+    assert startup == ["INST:PHAS THREE", "INST:EDIT ALL", "VOLT 230", "FREQ 50", "OUTP ON"]
+    steps = _ac_between(rows)
+    assert "VOLT 276" in steps
+    assert "VOLT 253" not in steps
+    dc = _dc_curves(rows)
+    assert "SOL:USER:IMP 4" in dc
+    assert "SOL:USER:IMP 8" not in dc
+    un_code = _replace_last(item["code"], "write^VOLT^230^;", "write^VOLT^220^;")
+    handled, msg, detail, un_rows, _installed = _dispatch(un_code, item["widgets"], _store())
+    assert handled is True, msg
+    assert not detail.get("errors"), detail.get("errors")
+    un_startup, _on = _ac_until_on(un_rows)
+    assert un_startup == ["INST:PHAS THREE", "INST:EDIT ALL", "VOLT 230", "FREQ 50", "OUTP ON"]
+    # 句子基准 220，表单 Un 仍是 230。A 相 110% 写成 242.0。
+    assert "VOLT 242.0" in _ac_between(un_rows)
+    assert 3000 not in [int(wait) for wait in _blockly_waits(rows)]
+    _walk(rows)
+    _walk(un_rows)
+
+
+def test_staticcosphi_sentence_overrides_stale_form(prepared):
+    item = prepared["staticcosphi"]
+    code = item["code"].replace(
+        "write^textEdit_PowerLadder^100,50^;",
+        "write^textEdit_PowerLadder^100,25^;",
+    )
+    handled, msg, detail, rows, _installed = _dispatch(code, item["widgets"], _store())
+    assert handled is True, msg
+    assert not detail.get("errors"), detail.get("errors")
+    dc = _dc_curves(rows)
+    assert "SOL:USER:IMP 2.5" in dc
+    assert "SOL:USER:IMP 5" not in dc
+    _walk(rows)
+
+
+def test_dynamiccosphi_sentence_overrides_stale_form(prepared):
+    item = prepared["dynamiccosphi"]
+    code = item["code"].replace(
+        "write^textEdit_PowerLadder^100,50^;",
+        "write^textEdit_PowerLadder^100,25^;",
+    ).replace("write^textEdit_S3_DC_PF^80^;", "write^textEdit_S3_DC_PF^40^;")
+    handled, msg, detail, rows, _installed = _dispatch(code, item["widgets"], _store())
+    assert handled is True, msg
+    assert not detail.get("errors"), detail.get("errors")
+    dc = _dc_curves(rows)
+    assert "SOL:USER:IMP 8" not in dc
+    assert "SOL:USER:IMP 1" in dc
+    _walk(rows)
+
+
+def test_brazil_sentence_overrides_stale_form(prepared):
+    item = prepared["cosphibrazil"]
+    code = item["code"].replace("3:10,4:20,9:100", "3:10,4:50,9:100")
+    code = code.replace("write^VOLT^217.8^;", "write^VOLT^210^;")
+    handled, msg, detail, rows, _installed = _dispatch(code, item["widgets"], _store())
+    assert handled is True, msg
+    assert not detail.get("errors"), detail.get("errors")
+    startup, _on = _ac_until_on(rows)
+    assert "VOLT 230" in startup
+    steps = _ac_between(rows)
+    assert "VOLT 210" in steps
+    assert "VOLT 217.8" not in steps
+    dc = _dc_curves(rows)
+    assert "SOL:USER:IMP 5" in dc
+    assert "SOL:USER:IMP 2" not in dc
+    _walk(rows)

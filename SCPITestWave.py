@@ -708,7 +708,11 @@ def _extra_dc_kind(channel) -> str:
 
 
 def _connect_extra_dc(channel, page):
-    addr = _extra_dc_address(channel)
+    combo = getattr(ui, "comboBox_DC%d" % int(channel), None)
+    if _extra_dc_kind(channel) == "bluesight":
+        addr = _dc_connect_address(channel, combo)
+    else:
+        addr = _commit_combo_address(combo, _extra_dc_address(channel))
     if not addr or addr in (_default_equ_placeholder(), "---"):
         _show_connect_message("请先选择这一路的接口", page)
         return
@@ -2922,6 +2926,27 @@ def _wait_operator_after_test(project_name, pause_after, marker_index=None):
             _append_return_message(f"[队列] 「{name}」已结束，继续下一项")
         else:
             _append_return_message(f"[队列] 「{name}」已结束")
+        # 单项结束立刻上传本项产出（CSV/截图），中途就能在 IOT 看到
+        try:
+            from utils.iot_round_upload import schedule_recent_images_upload
+            from utils.recording_round import finalize_recording_round
+
+            finalize_recording_round(
+                0,
+                note=f"{name}已结束",
+                config_dict=config_dict if isinstance(config_dict, dict) else None,
+                save_file_name=str(globals().get("save_file_name") or ""),
+                log=_append_debug_log,
+            )
+            schedule_recent_images_upload(
+                since_ts=time.time() - 45 * 60,
+                max_files=12,
+            )
+        except Exception as _q_up:
+            try:
+                _append_debug_log(f"[队列] IOT 单项上传跳过: {_q_up}")
+            except Exception:
+                pass
         return
     strTestStatusFlag = "暂停"
     detail = f"「{name}」已结束，请调整逆变器/上位机后点「继续试验」"
@@ -3000,6 +3025,14 @@ def _finish_run_progress(aborted=False):
             operator_pause=False,
             persist=True,
         )
+    try:
+        from utils.conversion_efficiency_report import try_write_conversion_report
+
+        report_path = try_write_conversion_report()
+        if report_path:
+            print(f"[finish] 转换效率报告 {report_path}", flush=True)
+    except Exception as _conv_report_exc:
+        print(f"[finish] 转换效率报告跳过: {_conv_report_exc}", flush=True)
     try:
         from utils.iot_local_run import notify_local_run_finished
 
@@ -3085,6 +3118,12 @@ def _refresh_combo_box_with_states(combo, resources, connected_resources, curren
     previous = _normalize_equ_resource_text(current_value or combo.currentText())
     ordered_resources = [tcp_addr for tcp_addr in resources if tcp_addr and tcp_addr != _default_equ_placeholder()]
     # 手工输入的 IP:端口 / VISA 字符串可能不在 EQUList 里；已连接地址仍须出现在下拉项里才能正确回显
+    try:
+        from utils.equ_address import keep_manual_tcp
+
+        ordered_resources = keep_manual_tcp(ordered_resources, previous)
+    except Exception:
+        pass
     if connected_resources:
         for addr in connected_resources:
             if addr and addr not in ordered_resources:
@@ -3928,6 +3967,182 @@ def _remember_manual_device_slot(slot: str, resource: str, *, kind_hint: str = "
         pass
 
 
+def _dc_kind(channel) -> str:
+    ch = int(channel)
+    if ch == 1:
+        return str(globals().get("_dc1_device_type") or "")
+    if ch >= 5:
+        return str((_extra_dc_device_types or {}).get(ch) or "")
+    return str(globals().get("_dc%d_device_type" % ch) or "")
+
+
+def _write_bluesight_page_address(channel, addr: str) -> None:
+    """设备发现选中的地址写回品牌页。否则连接会仍用页面上记住的上一台。"""
+    from utils.equ_address import endpoint_host_port
+
+    host, port = endpoint_host_port(addr)
+    if not host:
+        return
+    ch = int(channel)
+    if ch == 1:
+        ref = globals().get("_dc1_bs_ref") or {}
+    else:
+        refs = getattr(ui, "_dc_brand_refs", None) or {}
+        ref = (refs.get(ch) or {}).get("bs") or {}
+    if not isinstance(ref, dict):
+        return
+    ip_edit = ref.get("ip_edit")
+    port_edit = ref.get("port_edit")
+    if ip_edit is not None:
+        ip_edit.setText(host)
+    if port_edit is not None and port:
+        port_edit.setText(port)
+
+
+def _bluesight_page_address(channel) -> str:
+    """设备页上这一路蓝电正在显示的 IP:端口。空字符串表示页面没填。"""
+    ch = int(channel)
+    ip_edit = None
+    port_edit = None
+    if ch == 1:
+        ref = globals().get("_dc1_bs_ref") or {}
+        if isinstance(ref, dict):
+            ip_edit = ref.get("ip_edit")
+            port_edit = ref.get("port_edit")
+    else:
+        refs = getattr(ui, "_dc_brand_refs", None) or {}
+        panel = (refs.get(ch) or {}).get("bs") or {}
+        ip_edit = panel.get("ip_edit")
+        port_edit = panel.get("port_edit")
+    if ip_edit is None:
+        return ""
+    try:
+        ip = str(ip_edit.text() or "").strip()
+    except Exception:
+        return ""
+    if not ip:
+        return ""
+    port = "502"
+    if port_edit is not None:
+        try:
+            port = str(port_edit.text() or "").strip() or "502"
+        except Exception:
+            port = "502"
+    return "%s:%s" % (ip, port)
+
+
+def _commit_combo_address(combo, addr: str) -> str:
+    """把手填地址写进下拉。只 setCurrentText 时，列表里没有这一条会仍停在上一台。"""
+    text = _normalize_equ_resource_text(addr)
+    if combo is None or not text:
+        return text
+    combo.blockSignals(True)
+    try:
+        if combo.findData(text) < 0 and combo.findText(text) < 0:
+            combo.addItem(text, text)
+        index = combo.findData(text)
+        if index < 0:
+            index = combo.findText(text)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+        if combo.isEditable():
+            combo.setEditText(text)
+    finally:
+        combo.blockSignals(False)
+    return text
+
+
+def _dc_connect_address(channel, combo) -> str:
+    """蓝电以设备页 IP 为准。页上有地址就用它，不再用下拉里残留的另一台。"""
+    page = ""
+    if _dc_kind(channel) == "bluesight":
+        page = _bluesight_page_address(channel)
+    if page:
+        return _commit_combo_address(combo, page)
+    return _normalize_equ_resource_text(combo.currentText() if combo is not None else "")
+
+
+def _align_bluesight_sockets_to_pages() -> str:
+    """开测前：勾进命令的蓝电，若设备页 IP 和当前插座不一致，改连设备页。"""
+    from utils.dc_channels import parse_dc_token
+    from utils.equ_address import same_endpoint
+
+    used = _devices_used_in_command_queue(strArrayTest)
+    for key in sorted(used):
+        channel = parse_dc_token(key)
+        if channel <= 0 or _dc_kind(channel) != "bluesight":
+            continue
+        page = _bluesight_page_address(channel)
+        if not page:
+            continue
+        ctrl = _dc_controller_for(channel)
+        if ctrl is None:
+            continue
+        current = str(getattr(ctrl, "resource", "") or "")
+        transport = str(getattr(ctrl, "_transport", "") or "")
+        modbus_live = transport == "modbus" and getattr(ctrl, "client", None) is not None
+        if current and same_endpoint(current, page) and modbus_live:
+            continue
+        label = "直流电源%d" % channel
+        try:
+            ui.textEdit_ReturnMessage.append(
+                "[%s] 设备页是 %s，当前连接是 %s，改连设备页"
+                % (label, page, current or "未连接")
+            )
+        except Exception:
+            pass
+        logger.info("%s 改连设备页 %s（当前 %s）" % (label, page, current or "未连接"))
+        combo = getattr(ui, "comboBox_DC%d" % channel, None)
+        _commit_combo_address(combo, page)
+        # 纯 socket 时 client 和 handle 是同一个 ModbusVISA。必须先断开，否则旧 TCP 还占着。
+        if getattr(ctrl, "client", None) is not None or getattr(ctrl, "handle", None) is not None:
+            ctrl.disconnect(_safe_close_handle)
+        if current:
+            _restore_equ_to_combo_boxes(current)
+        _commit_combo_address(combo, page)
+        result = ctrl.connect_modbus(page, ui, ModbusVISA, label)
+        ok = isinstance(result, tuple) and len(result) >= 3 and str(result[2]) == "1"
+        if not ok or not getattr(ctrl, "connected", False):
+            _toggle_connection_button("pushButton_ConnectEQUDC%d" % channel, False)
+            _save_device_status(label, False)
+            if channel == 1:
+                _sync_dc1_connect_buttons()
+            else:
+                _sync_dc_channel_brand_buttons(channel)
+            return "%s改连 %s 失败，已停止试验，避免写到另一台蓝电" % (label, page)
+        per_dc_factor[str(channel - 1)] = "Bluesight"
+        _remember_manual_device_slot(
+            "dc%d" % channel,
+            page,
+            kind_hint="dc",
+            brand_hint="Bluesight",
+        )
+        try:
+            from utils.equ_address import endpoint_host_port
+            from utils.ui_field_helpers import remember_value
+
+            host, port = endpoint_host_port(page)
+            port = port or "502"
+            if channel == 1:
+                remember_value("dc.ip", host)
+                remember_value("dc.port", port)
+            else:
+                remember_value("dc%d.ip" % channel, host)
+                remember_value("dc%d.port" % channel, port)
+        except Exception:
+            pass
+        _remove_equ_from_combo_boxes(page)
+        _commit_combo_address(combo, page)
+        _set_equ_combo_locked("comboBox_DC%d" % channel, True)
+        _toggle_connection_button("pushButton_ConnectEQUDC%d" % channel, True)
+        _save_device_status(label, True, page)
+        if channel == 1:
+            _sync_dc1_connect_buttons()
+        else:
+            _sync_dc_channel_brand_buttons(channel)
+    return ""
+
+
 @_with_device_ui_busy("ConnectEQUDC1")
 def ConnectEQUDC1():
     """连接 DC1。"""
@@ -3938,7 +4153,7 @@ def ConnectEQUDC1():
         return
     if dc1_controller is None:
         dc1_controller = DCController(logger, _show_connect_message, now_to_datenow, ui_setting=uiDC1Setting, rm=rm, configure_scpi_resource=_configure_scpi_resource)
-    tcp_addr = _normalize_equ_resource_text(ui.comboBox_DC1.currentText())
+    tcp_addr = _dc_connect_address(1, ui.comboBox_DC1)
     logger.info(tcp_addr)
     _ep = _split_ipv4_tcp_endpoint(tcp_addr)
     use_ip = _ep is not None or is_ipv4_stdlib(tcp_addr)
@@ -4066,8 +4281,7 @@ def _install_dc234_brand_pages():
 
     def _set_address(channel, addr):
         combo = getattr(ui, "comboBox_DC%d" % int(channel), None)
-        if combo is not None:
-            combo.setCurrentText(addr)
+        _commit_combo_address(combo, addr)
 
     def _log(text):
         try:
@@ -4126,7 +4340,7 @@ def ConnectEQUDC2():
     if ui.pushButton_ConnectEQUDC2.text() == "取消连接":
         DisconnectEQUDC2()
         return
-    tcp_addr = _normalize_equ_resource_text(ui.comboBox_DC2.currentText())
+    tcp_addr = _dc_connect_address(2, ui.comboBox_DC2)
     logger.info(tcp_addr)
     print(tcp_addr)
     if dc2_controller is None:
@@ -4198,7 +4412,7 @@ def ConnectEQUDC3():
     if ui.pushButton_ConnectEQUDC3.text() == "取消连接":
         DisconnectEQUDC3()
         return
-    tcp_addr = _normalize_equ_resource_text(ui.comboBox_DC3.currentText())
+    tcp_addr = _dc_connect_address(3, ui.comboBox_DC3)
     logger.info(tcp_addr)
     print(tcp_addr)
     if dc3_controller is None:
@@ -4270,7 +4484,7 @@ def ConnectEQUDC4():
     if ui.pushButton_ConnectEQUDC4.text() == "取消连接":
         DisconnectEQUDC4()
         return
-    tcp_addr = _normalize_equ_resource_text(ui.comboBox_DC4.currentText())
+    tcp_addr = _dc_connect_address(4, ui.comboBox_DC4)
     logger.info(tcp_addr)
     print(tcp_addr)
     if dc4_controller is None:
@@ -4720,16 +4934,24 @@ def ConnectEQUWT3000():
             mem_host, mem_port = parse_host_port(str(saved_addr or ""))
             if not mem_host:
                 mem_host, mem_port = parse_host_port(tcp_addr)
-            mem_port = int(mem_port or 5025)
-            mem_addr = f"{mem_host}:{mem_port}" if mem_host else (
-                tcp_addr if ":" in tcp_addr else f"{tcp_addr}:5025"
-            )
+            parts = [part for part in str(saved_addr or "").split("::") if part]
+            plain_instr = len(parts) == 3 and parts[0].upper().startswith("TCPIP") and parts[2].upper() == "INSTR"
+            if plain_instr and mem_host:
+                mem_addr = mem_host
+                if port_edit is not None:
+                    port_edit.setText("")
+            else:
+                mem_port = int(mem_port or 5025)
+                mem_addr = f"{mem_host}:{mem_port}" if mem_host else (
+                    tcp_addr if ":" in tcp_addr else f"{tcp_addr}:5025"
+                )
+                if mem_host and mem_host.count(".") == 3 and port_edit is not None:
+                    port_edit.setText(str(mem_port))
             remember_found_resource(mem_addr)
             if mem_host and mem_host.count(".") == 3:
                 remember_value("wt.ip", mem_host)
-                remember_value("wt.port", str(mem_port))
-                if port_edit is not None:
-                    port_edit.setText(str(mem_port))
+                if not plain_instr:
+                    remember_value("wt.port", str(mem_port))
             _remember_manual_device_slot(
                 "wt",
                 mem_addr,
@@ -4821,30 +5043,112 @@ def _finder_set_combo(combo_name: str, text: str) -> None:
         print(f"[设备发现] 写入 {combo_name} 失败: {exc}")
 
 
+_SLOT_CONTROLLERS = {
+    "ac": "ac_controller",
+    "dc1": "dc1_controller",
+    "dc2": "dc2_controller",
+    "dc3": "dc3_controller",
+    "dc4": "dc4_controller",
+    "wt": "wt3000_controller",
+    "scope": "dl850_controller",
+    "dew": "dewetron_controller",
+}
+_SLOT_CONNECT_BUTTONS = {
+    "ac": ("pushButton_ConnectEQUAC",),
+    "dc1": ("pushButton_ConnectEQUDC1",),
+    "dc2": ("pushButton_ConnectEQUDC2",),
+    "dc3": ("pushButton_ConnectEQUDC3",),
+    "dc4": ("pushButton_ConnectEQUDC4",),
+    "wt": ("pushButton_ConnectEQUWT3000",),
+    "scope": ("pushButton_ConnectEQUDL850",),
+    "dew": ("pushButton_ConnectEQUDEWETRON",),
+}
+_SLOT_RESOURCE_COMBOS = {
+    "ac": "comboBox_AC",
+    "dc1": "comboBox_DC1",
+    "dc2": "comboBox_DC2",
+    "dc3": "comboBox_DC3",
+    "dc4": "comboBox_DC4",
+    "wt": "comboBox_WT3000",
+}
+
+
+def _slot_button_texts(slot: str) -> list:
+    ui_obj = globals().get("ui")
+    texts = []
+    for name in _SLOT_CONNECT_BUTTONS.get(slot, ()):
+        btn = getattr(ui_obj, name, None) if ui_obj is not None else None
+        if btn is None:
+            continue
+        try:
+            texts.append(str(btn.text() or ""))
+        except Exception:
+            pass
+    if slot == "ac":
+        ref = globals().get("_ac_itch_ref")
+        btn = ref.get("btn_connect") if isinstance(ref, dict) else None
+        if btn is not None:
+            try:
+                texts.append(str(btn.text() or ""))
+            except Exception:
+                pass
+    return texts
+
+
+def _slot_live_resource(slot: str) -> str:
+    """纠偏心跳时带上真实地址，网页才能把云端那一行对上这路会话。"""
+    ctrl = globals().get(_SLOT_CONTROLLERS.get(slot, ""))
+    resource = str(getattr(ctrl, "resource", "") or "").strip()
+    if resource:
+        return resource
+    combo_name = _SLOT_RESOURCE_COMBOS.get(slot, "")
+    ui_obj = globals().get("ui")
+    combo = getattr(ui_obj, combo_name, None) if ui_obj is not None and combo_name else None
+    if combo is not None:
+        try:
+            text = _normalize_equ_resource_text(combo.currentText())
+            if text and text != _default_equ_placeholder():
+                return text
+        except Exception:
+            pass
+    if slot == "wt":
+        try:
+            page = getattr(ui_obj, "stackedWidget", None) if ui_obj is not None else None
+            page = page.widget(7) if page is not None and page.count() > 7 else None
+            extras = getattr(page, "_extra_widgets_comboBox_WT3000", {}) or {}
+            ip_t = extras.get("lineEdit_WT3000_IP")
+            port_t = extras.get("lineEdit_WT3000_Port")
+            ip_s = str(ip_t.text() or "").strip() if ip_t is not None else ""
+            port_s = str(port_t.text() or "").strip() if port_t is not None else ""
+            if ip_s and port_s:
+                return f"{ip_s}:{port_s}"
+            if ip_s:
+                return ip_s
+        except Exception:
+            pass
+    return ""
+
+
 def _iot_slot_session_ok(slot: str) -> bool:
     """云端回传用：以控制器真实会话为准，不看 TCP 是否通。
 
-    WT 额外认这些「桌面已连」（空闲 + 开跑都不能抖成网页未连接）：
-    1) wt3000_controller.connected（SCPI）
-    2) 首页「取消连接」/ strConnectWT3000=1
-    3) WTViewerEfree Soft Panel 窗口在（宏模式不建 SCPI 会话）
-    4) 正在连续录/ASYNC（_wt_async_session_active / test_status / WT_auto_messure）
+    交流、直流和功率计一样：旗标、句柄还在、或按钮已是取消连接，都算已连。
+    开跑后不能只剩功率计在线。
+    WT 再额外认 Soft Panel 和正在录波。
     """
+    from utils.iot_slot_session import session_open
+
     sl = str(slot or "").strip().lower()
-    name = {
-        "ac": "ac_controller",
-        "dc1": "dc1_controller",
-        "dc2": "dc2_controller",
-        "dc3": "dc3_controller",
-        "dc4": "dc4_controller",
-        "wt": "wt3000_controller",
-        "scope": "dl850_controller",
-        "dew": "dewetron_controller",
-    }.get(sl)
+    name = _SLOT_CONTROLLERS.get(sl)
     if not name:
         return False
     ctrl = globals().get(name)
-    if ctrl is not None and bool(getattr(ctrl, "connected", False)):
+    handle_open = ctrl is not None and getattr(ctrl, "handle", None) is not None
+    if session_open(
+        connected=bool(ctrl is not None and getattr(ctrl, "connected", False)),
+        handle_open=handle_open,
+        button_texts=_slot_button_texts(sl),
+    ):
         return True
     if sl == "wt":
         try:
@@ -4984,37 +5288,7 @@ def _reconcile_status_json_with_sessions(*, on_cold_start: bool = False) -> None
         try:
             ok = bool(_iot_slot_session_ok(slot))
             extra = _dewetron_status_extra() if slot == "dew" and ok else None
-            resource = ""
-            if ok and slot == "wt":
-                try:
-                    ctrl = globals().get("wt3000_controller")
-                    resource = str(getattr(ctrl, "resource", "") or "").strip()
-                except Exception:
-                    resource = ""
-                if not resource:
-                    try:
-                        resource = _normalize_equ_resource_text(
-                            ui.comboBox_WT3000.currentText()
-                        )
-                        if resource == _default_equ_placeholder():
-                            resource = ""
-                    except Exception:
-                        resource = ""
-                if not resource:
-                    try:
-                        page = getattr(ui, "stackedWidget", None)
-                        page = page.widget(7) if page is not None and page.count() > 7 else None
-                        extras = getattr(page, "_extra_widgets_comboBox_WT3000", {}) or {}
-                        ip_t = extras.get("lineEdit_WT3000_IP")
-                        port_t = extras.get("lineEdit_WT3000_Port")
-                        ip_s = str(ip_t.text() or "").strip() if ip_t is not None else ""
-                        port_s = str(port_t.text() or "").strip() if port_t is not None else ""
-                        if ip_s and port_s:
-                            resource = f"{ip_s}:{port_s}"
-                        elif ip_s:
-                            resource = ip_s
-                    except Exception:
-                        resource = ""
+            resource = _slot_live_resource(slot) if ok else ""
             _save_device_status(name, ok, resource, extra=extra)
         except Exception:
             pass
@@ -5147,21 +5421,26 @@ def _apply_device_finder_plan(slot: str, plan: dict, dev) -> None:
             if device_type == "itech" and _dc1_itech_ref and _dc1_itech_ref.get("ip_edit"):
                 host = str(plan.get("host") or addr.split(":")[0])
                 _dc1_itech_ref["ip_edit"].setText(host)
-            if device_type == "bluesight" and _dc1_bs_ref and _dc1_bs_ref.get("ip_edit"):
-                host = str(plan.get("host") or addr.split(":")[0])
-                _dc1_bs_ref["ip_edit"].setText(host)
+            if device_type == "bluesight":
+                _write_bluesight_page_address(1, addr)
             ConnectEQUDC1()
         elif n == 2:
             _dc2_device_type = device_type
             _finder_set_combo("comboBox_DC2", addr)
+            if device_type == "bluesight":
+                _write_bluesight_page_address(2, addr)
             ConnectEQUDC2()
         elif n == 3:
             _dc3_device_type = device_type
             _finder_set_combo("comboBox_DC3", addr)
+            if device_type == "bluesight":
+                _write_bluesight_page_address(3, addr)
             ConnectEQUDC3()
         elif n == 4:
             _dc4_device_type = device_type
             _finder_set_combo("comboBox_DC4", addr)
+            if device_type == "bluesight":
+                _write_bluesight_page_address(4, addr)
             ConnectEQUDC4()
         return
 
@@ -22100,6 +22379,31 @@ def thaiconversioneffSend():
             QMessageBox.information(None, "错误提示信息", msg, QMessageBox.Ok, QMessageBox.Ok)
             return
 
+        rated_w = 0.0
+        panel = getattr(uiThaiConversionEff, "staticMpptPanel", None)
+        if panel is not None:
+            try:
+                rated_w = float(panel.pmpp_w())
+            except (TypeError, ValueError, AttributeError):
+                rated_w = 0.0
+        from utils.conversion_efficiency import describe_startup_power
+
+        startup = describe_startup_power(plan.get("point_metas") or [], rated_w)
+        targets = []
+        for channel in (1, 2, 3, 4):
+            if not any(row and row[0] == "DC%d" % channel for row in (plan.get("commands") or [])):
+                continue
+            page = _bluesight_page_address(channel)
+            ctrl = _dc_controller_for(channel)
+            sock = str(getattr(ctrl, "resource", "") or "") if ctrl is not None else ""
+            targets.append(
+                "DC%d 设备页 %s，当前连接 %s" % (channel, page or "未填", sock or "未连接")
+            )
+        if startup or targets:
+            ui.textEdit_ReturnMessage.append(
+                "[转换效率] " + "；".join([item for item in [startup] + targets if item])
+            )
+
         strArrayTest = plan["commands"]
         strArrayTestStep = plan["steps"]
         if plan["wt_is_checked"] == "1":
@@ -24587,6 +24891,18 @@ def RunProjectPush():
             box.exec_()
             return
 
+        align_error = _align_bluesight_sockets_to_pages()
+        if align_error:
+            ui.textEdit_ReturnMessage.append("[开始试验] " + align_error)
+            logger.info(align_error)
+            box = QMessageBox(None)
+            box.setIcon(QMessageBox.Warning)
+            box.setWindowTitle("连接错误")
+            box.setText(align_error)
+            box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
+            box.exec_()
+            return
+
         # 已在跑：中途追加的命令会由 RunProject while 接着执行，不要再点开始新开 IOT 单。
         # 点下开始后、执行线程把标志写成「运行」之前，strTestFlag 已经是 1。这个窗口里再点一次也会新开一单。
         _run_flag = str(globals().get("strTestStatusFlag") or "").strip()
@@ -24864,14 +25180,9 @@ def _abort_wt_side_effects(reason="manual"):
         is_flicker = globals().get("flicker_is_test") == "1"
         handle = getattr(globals().get("wt3000_controller"), "handle", None) if "wt3000_controller" in globals() else None
         if is_flicker and handle is not None:
-            for cmd in ("FLICKER:STOP", "STOP"):
-                try:
-                    handle.write(cmd)
-                    logger.info(f"结束试验: WT {cmd}")
-                    print(f"结束试验: WT {cmd}")
-                    break
-                except Exception:
-                    continue
+            from utils.wt_flicker_scpi import request_flicker_stop
+
+            request_flicker_stop(handle, logger)
     except Exception as e:
         logger.warning(f"结束试验: 停止 WT 测量失败: {e}")
 
@@ -24885,17 +25196,24 @@ def _force_hardware_safe_off(reason="manual"):
     global ui, per_dc_factor
     messages = []
     closed_dc = False
-    for label, fn_name in (
-        ("DC1", "CloseDC1OUTPUTON"),
-        ("DC2", "CloseDC2OUTPUTON"),
-        ("DC3", "CloseDC3OUTPUTON"),
-        ("DC4", "CloseDC4OUTPUTON"),
-    ):
-        fn = globals().get(fn_name)
-        if not callable(fn):
-            continue
+    from utils.dc_channels import channel_numbers
+
+    for channel in channel_numbers():
+        label = "DC%d" % channel
         try:
-            fn(silent_if_disconnected=True)
+            if channel <= 4:
+                fn = globals().get("CloseDC%dOUTPUTON" % channel)
+                if not callable(fn):
+                    continue
+                fn(silent_if_disconnected=True)
+            else:
+                controller = _dc_controller_for(channel)
+                if controller is None:
+                    continue
+                page = getattr(ui, "uiDC%dSetting" % channel, None)
+                controller.close_output(
+                    label, page, logger, silent_if_disconnected=True
+                )
             messages.append(label)
             closed_dc = True
             logger.info(f"结束试验: 已强制关闭 {label} ({reason})")
@@ -24905,7 +25223,8 @@ def _force_hardware_safe_off(reason="manual"):
         try:
             factors = per_dc_factor if isinstance(per_dc_factor, dict) else {}
             has_bluesight = any(
-                str(factors.get(str(i), "")).casefold() == "bluesight" for i in range(4)
+                str(factors.get(str(channel - 1), "")).casefold() == "bluesight"
+                for channel in channel_numbers()
             )
             wait_01s = (
                 BLUESIGHT_DC_OFF_SETTLE_01S
@@ -26122,6 +26441,14 @@ def RunProject():
         save_file_name = ''
         # 上一轮结束会把 first_test 闩成 1，下一单就整段跳过 WT 宏。
         first_test = ''
+        # 结束试验会把停采打成 True。两台功率计看这个标志，不清掉的话
+        # 下一局第一段刚开始采集就 0 秒退出。
+        try:
+            from utils.wt_scpi_session import clear_stale_measure_stop
+
+            clear_stale_measure_stop(sys.modules[__name__])
+        except Exception as _latch_exc:
+            _append_debug_log(f"[run_loop] clear stale measure stop failed: {_latch_exc}")
         _append_debug_log(
             f"[run_loop] reset on start: now_save_file=0, save_file_name='', total_save_file={total_save_file}"
         )
@@ -27105,6 +27432,24 @@ def RunProject():
                                 except Exception:
                                     pass
                                 _append_return_message(f"[DEWETRON] 数据已导出: {csv_path}")
+                                try:
+                                    from utils.iot_round_upload import schedule_artifact_upload
+
+                                    names = list(getattr(section, "_dew_file_names", None) or [])
+                                    label = names[idx] if section is not None and idx < len(names) else ""
+                                    ordinal = globals().get("_dew_active_ordinal")
+                                    if ordinal is None:
+                                        ordinal = idx
+                                    schedule_artifact_upload(
+                                        file_path=str(csv_path),
+                                        round_index=int(ordinal or 0),
+                                        file_label=str(label or ""),
+                                        kind="CSV",
+                                    )
+                                except Exception as _dew_up:
+                                    _append_debug_log(
+                                        f"[DEWETRON] IOT 上传调度失败: {_dew_up}"
+                                    )
                             if section is not None:
                                 names = list(getattr(section, "_dew_file_names", None) or [])
                                 label = names[idx] if idx < len(names) else f"轮次{idx + 1}"
@@ -27314,21 +27659,34 @@ def RunProject():
                             if command.upper().replace(" ", "").startswith("IMAGE:"):
                                 # 截图只是存证。失败只记日志，不能把已经跑完的闪变标成中止。
                                 _img_norm = command.upper().replace(" ", "")
+                                _img_local_path = ""
                                 if _img_norm in ("IMAGE:EXEC", ":IMAGE:EXEC"):
+                                    # 选 USB 仍拉一份到工控机，结束/中途可上传 IOT
                                     try:
-                                        if wt3000_controller is None or wt3000_controller.handle is None:
-                                            raise RuntimeError("WT 未连接")
-                                        wt3000_controller.handle.write("IMAGE:EXEC")
-                                        ok_img, msg_img = True, "已发给功率分析仪，保存到仪器 U 盘"
+                                        from utils.wt_screen_image import save_usb_then_local_for_iot
+
+                                        ok_img, msg_img, _img_local_path = save_usb_then_local_for_iot(
+                                            wt3000_controller
+                                        )
                                     except Exception as img_exc:
-                                        ok_img, msg_img = False, str(img_exc)
+                                        ok_img, msg_img, _img_local_path = False, str(img_exc), ""
                                 else:
                                     try:
+                                        from utils.wt_save_path import ensure_wt_save_dir
                                         from utils.wt_screen_image import save_wt_screen
 
-                                        ok_img, msg_img = save_wt_screen(wt3000_controller)
+                                        _img_local_path = os.path.join(
+                                            ensure_wt_save_dir(),
+                                            f"wt_screen_{time.strftime('%Y%m%d_%H%M%S')}.png",
+                                        )
+                                        ok_img, msg_img = save_wt_screen(
+                                            wt3000_controller, _img_local_path
+                                        )
+                                        if not ok_img:
+                                            _img_local_path = ""
                                     except Exception as img_exc:
                                         ok_img, msg_img = False, str(img_exc)
+                                        _img_local_path = ""
                                 strtimenow = now_to_datenow()
                                 line = f"{strtimenow} [WT截图] {msg_img}"
                                 logger.info(line)
@@ -27336,6 +27694,25 @@ def RunProject():
                                 _append_return_message(
                                     f"[WT截图] {msg_img}" if ok_img else f"[WT截图] 未保存：{msg_img}"
                                 )
+                                # 本机有图就传；本机失败仍扫近期截图兜底（U 盘有图时 IOT 也能收到本机副本）
+                                try:
+                                    from utils.iot_round_upload import (
+                                        schedule_artifact_upload,
+                                        schedule_recent_images_upload,
+                                    )
+
+                                    if _img_local_path and os.path.isfile(_img_local_path):
+                                        schedule_artifact_upload(
+                                            file_path=_img_local_path,
+                                            kind="截图",
+                                        )
+                                    else:
+                                        schedule_recent_images_upload(
+                                            since_ts=time.time() - 120.0,
+                                            max_files=2,
+                                        )
+                                except Exception as _up_exc:
+                                    _append_debug_log(f"[WT截图] IOT 上传调度失败: {_up_exc}")
                             else:
                                 if wt3000_controller is None or wt3000_controller.handle is None:
                                     raise RuntimeError("WT3000 未连接，无法发送命令")
@@ -29941,6 +30318,21 @@ def messure_testing():
                             )
                     except Exception:
                         pass
+                    # 每轮/每功率段立刻上传（转换效率含效率列；追加多实验不等整单）
+                    if csv_path:
+                        try:
+                            from utils.iot_round_upload import schedule_artifact_upload
+
+                            schedule_artifact_upload(
+                                file_path=str(csv_path),
+                                round_index=int(now_save_file or 0),
+                                file_label=str(save_file_name or ""),
+                                kind="CSV",
+                            )
+                        except Exception as _up_exc:
+                            _append_debug_log(
+                                f"[messure_testing] IOT 轮次上传调度失败: {_up_exc}"
+                            )
                 else:
                     err = (
                         _csv_from.last_error()
@@ -30392,6 +30784,23 @@ def testing_stop(test_count, count_now):
             except Exception:
                 pass
             try:
+                from utils.recording_round import finalize_recording_round
+
+                _label = ""
+                if isinstance(test_count, (list, tuple)) and 0 <= int(count_now) < len(test_count):
+                    _label = str(test_count[int(count_now)] or "").strip()
+                finalize_recording_round(
+                    int(count_now),
+                    test_count if isinstance(test_count, (list, tuple)) else None,
+                    note="本轮完成",
+                    config_dict=config_dict if isinstance(config_dict, dict) else None,
+                    save_file_name=_label or str(globals().get("save_file_name") or ""),
+                    set_round=_set_run_progress_round,
+                    log=_append_debug_log,
+                )
+            except Exception as _fin_exc:
+                _append_debug_log(f"[testing_stop] IOT 轮次上传跳过: {_fin_exc}")
+            try:
                 cfg = config_dict if isinstance(config_dict, dict) else {}
                 mp = str(cfg.get("wt_merge_output_path") or "").strip()
                 if mp and str(cfg.get("wt_merge_single_file", "")).strip() in ("1", "true", "True", "YES", "yes"):
@@ -30412,6 +30821,32 @@ def testing_stop(test_count, count_now):
                 _set_run_progress_round(count_now, "完成", note="本项目完成")
             except Exception:
                 pass
+            try:
+                from utils.iot_round_upload import (
+                    schedule_recent_images_upload,
+                )
+                from utils.recording_round import finalize_recording_round
+
+                _label = ""
+                if isinstance(test_count, (list, tuple)) and 0 <= int(count_now) < len(test_count):
+                    _label = str(test_count[int(count_now)] or "").strip()
+                finalize_recording_round(
+                    int(count_now),
+                    test_count if isinstance(test_count, (list, tuple)) else None,
+                    note="本项目完成",
+                    config_dict=config_dict if isinstance(config_dict, dict) else None,
+                    save_file_name=_label or str(globals().get("save_file_name") or ""),
+                    set_round=_set_run_progress_round,
+                    log=_append_debug_log,
+                )
+                # 闪变等截图：本项结束立刻上传，不等整单
+                schedule_recent_images_upload(
+                    since_ts=time.time() - 45 * 60,
+                    round_index=int(count_now or 0),
+                    max_files=12,
+                )
+            except Exception as _proj_up:
+                _append_debug_log(f"[testing_stop] 本项 IOT 上传跳过: {_proj_up}")
             test_status = '0'
             setting_status = '' 
             messure_status = ''
@@ -30428,6 +30863,23 @@ def testing_stop(test_count, count_now):
                 _set_run_progress_round(count_now, "完成", note="本轮完成")
             except Exception:
                 pass
+            try:
+                from utils.recording_round import finalize_recording_round
+
+                _label = ""
+                if isinstance(test_count, (list, tuple)) and 0 <= int(count_now) < len(test_count):
+                    _label = str(test_count[int(count_now)] or "").strip()
+                finalize_recording_round(
+                    int(count_now),
+                    test_count if isinstance(test_count, (list, tuple)) else None,
+                    note="本轮完成",
+                    config_dict=config_dict if isinstance(config_dict, dict) else None,
+                    save_file_name=_label or str(globals().get("save_file_name") or ""),
+                    set_round=_set_run_progress_round,
+                    log=_append_debug_log,
+                )
+            except Exception as _nf_up:
+                _append_debug_log(f"[testing_stop] 下一轮前 IOT 上传跳过: {_nf_up}")
             next_index = max(0, min(count_now + 1, len(test_count) - 1))
             save_file_name = test_count[next_index]
             _append_debug_log(
@@ -33626,8 +34078,8 @@ if __name__ == "__main__":
                     if not ip:
                         QMessageBox.warning(None, "提示", "请输入 Bluesight 的 IP 地址")
                         return
-                    # 同步到 comboBox_DC1 供 ConnectEQUDC1 读取
-                    ui.comboBox_DC1.setCurrentText(f"{ip}:{port}")
+                    # 同步到 comboBox_DC1。列表里没有这条时 setCurrentText 不会改当前项。
+                    _commit_combo_address(ui.comboBox_DC1, f"{ip}:{port}")
                     _bs_dc1["log_edit"].append(f"正在连接 {ip}:{port} ...")
                     ui.textEdit_ReturnMessage.append(f"[DC1 Bluesight] 正在连接 {ip}:{port} ...")
                     ConnectEQUDC1()

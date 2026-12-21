@@ -574,7 +574,8 @@ class LiveMeasurePage(QtWidgets.QWidget):
         root.addLayout(header)
 
         hint = QtWidgets.QLabel(
-            "没接仪器时勾选模拟数据源。功率计 1 和功率计 2 都连上时一起显示。试验正在录波时，直接看已经采到的数。"
+            "开始查看只读实时数，不保存 CSV。功率计 1 和功率计 2 都连上时一起显示。"
+            "试验正在跑时，只看试验已经采到的数，不改测量项。"
             "在曲线上按住拖动，查看这一段的时间和平均、最小、最大。"
         )
         hint.setWordWrap(True)

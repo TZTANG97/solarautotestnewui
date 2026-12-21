@@ -46,7 +46,19 @@ def itech_factors() -> Dict[str, str]:
 
 
 def has_boot(actions: Sequence[Any]) -> bool:
-    return any(isinstance(item, dict) and item.get("op") == "boot_time" for item in actions or [])
+    """第一条采集之前的 BootTime 是启机，秒和毫秒也算。
+
+    采集之后的 BootTime 是点间等待。句子里没有启机时，不把对话框里的 5 分钟补回来。
+    """
+    for item in actions or []:
+        if not isinstance(item, dict):
+            continue
+        op = item.get("op")
+        if op == "reconnect_dwell":
+            return False
+        if op == "boot_time":
+            return True
+    return False
 
 
 def boot_01s(ui) -> int:
@@ -133,6 +145,323 @@ def apply_widgets(ui, values: Dict[str, Any]) -> None:
             widget.blockSignals(previous)
 
 
+def apply_sentence(ui, actions: Sequence[Any]) -> None:
+    """句子里的电压、频率、采集、等待和功率点/时序表盖过对话框里的旧值。"""
+    from PyQt5.QtWidgets import QWidget
+
+    host = getattr(ui, "_blockly_host", None)
+    kids = host.findChildren(QWidget) if host is not None else []
+    for widget in kids:
+        widget.blockSignals(True)
+    try:
+        _overlay_actions(ui, actions)
+    finally:
+        for widget in kids:
+            widget.blockSignals(False)
+
+
+def _overlay_actions(ui, actions: Sequence[Any]) -> None:
+    volts: List[str] = []
+    freq_done = False
+    measures: List[Dict[str, Any]] = []
+    waits: List[Dict[str, Any]] = []
+    bag: Dict[str, List[Any]] = {}
+    seen_measure = False
+    for item in actions or []:
+        if not isinstance(item, dict):
+            continue
+        op = item.get("op")
+        if op == "write":
+            key = str(item.get("key") or "").upper()
+            args = [str(part) for part in (item.get("args") or []) if str(part) != ""]
+            if key == "VOLT" and args:
+                volts.append(args[0])
+            elif key == "FREQ" and args and not freq_done:
+                _overlay_unless_default(ui, "textEdit_S1_AC_FR", args[0], "50")
+                freq_done = True
+            elif key == "VOLT_B" and args:
+                _overlay_unless_default(ui, "textEdit_S1_AC_VOLT_2", args[0], "230")
+            elif key == "VOLT_C" and args:
+                _overlay_unless_default(ui, "textEdit_S1_AC_VOLT_3", args[0], "230")
+            continue
+        if op == "ac_phase_volt":
+            name = "textEdit_S1_AC_VOLT_3" if item.get("phase") == "c" else "textEdit_S1_AC_VOLT_2"
+            _set_plain(ui, name, item.get("value"))
+            continue
+        if op == "reconnect_dwell":
+            measures.append(item)
+            seen_measure = True
+            continue
+        if op == "boot_time":
+            amount = str(item.get("amount") or "").strip()
+            if not seen_measure and amount:
+                _set_plain(ui, "textEdit_S1_TIME", amount)
+                _set_unit(ui, "comboBox_S1_TIME", item.get("unit") or "min")
+            else:
+                waits.append(item)
+            continue
+        if op == "unmapped" and str(item.get("key") or "").upper() == "VOLT":
+            args = [str(part) for part in (item.get("args") or []) if str(part) != ""]
+            if args:
+                volts.append(args[0])
+            continue
+        if op != "unmapped":
+            continue
+        key = str(item.get("key") or "")
+        args = list(item.get("args") or [])
+        if key and args:
+            bag[key] = args
+    if volts:
+        _overlay_unless_default(ui, "textEdit_S1_AC_VOLT", volts[0], "230")
+    _apply_power_points(ui, (bag.get("textEdit_PowerPoints") or [""])[0])
+    _apply_timing(ui, (bag.get("textEdit_TimingProfile") or [""])[0])
+    _apply_dynamic(ui, (bag.get("textEdit_DynamicProfile") or [""])[0], volts)
+    _apply_pu(ui, bag)
+    _apply_step_volts(ui, volts[1:])
+    _apply_collect(ui, measures, waits)
+    _apply_conversion_bands(ui, volts[1:])
+
+
+def _apply_power_points(ui, text: str) -> None:
+    wanted = _percent_set(text)
+    if not wanted:
+        return
+    panel = getattr(ui, "staticMpptPanel", None)
+    if panel is not None and bool(getattr(panel, "en50530_active", lambda: False)()):
+        from utils.en50530_static_mppt import PERCENTS
+
+        for boxes in getattr(panel, "_cell_boxes", []):
+            for pct, box in zip(PERCENTS, boxes):
+                box.setChecked(float(pct) in wanted)
+        return
+    for pct in (100, 75, 50, 30, 25, 20, 10, 5):
+        box = getattr(ui, "checkBox_S2_Pn_%s" % pct, None)
+        if box is not None:
+            box.setChecked(float(pct) in wanted)
+    if panel is None:
+        return
+    from components.bluesight_static_mppt_panel import POWER_PERCENTS
+
+    for pct, box in zip(POWER_PERCENTS, getattr(panel, "_enable_boxes", [])):
+        box.setChecked(float(pct) in wanted)
+
+
+def _apply_timing(ui, text: str) -> None:
+    table = getattr(ui, "timingProfileTable", None)
+    if table is None or not str(text or "").strip() or not hasattr(table, "from_json"):
+        return
+    if hasattr(table, "get_bundle_dict"):
+        return
+    from utils.timing_profile import profile_from_json
+
+    try:
+        incoming = profile_from_json(text, table.schema)
+    except Exception:
+        return
+    current = table.get_profile(allow_empty=True) if hasattr(table, "get_profile") else []
+    if _profile_same(current, incoming):
+        return
+    table.from_json(text)
+
+
+def _apply_dynamic(ui, text: str, volts: Sequence[str]) -> None:
+    panel = getattr(ui, "en50530Panel", None)
+    if panel is None:
+        return
+    found = _pairs(text)
+    if len(volts) >= 2:
+        found["vmp"] = volts[1]
+    if "vmp" in found and hasattr(panel, "textEdit_S3_vmp"):
+        panel.textEdit_S3_vmp.setText(found["vmp"])
+    if "pmpp" in found and hasattr(panel, "textEdit_S3_pmpp"):
+        panel.textEdit_S3_pmpp.setText(found["pmpp"])
+
+
+def _apply_pu(ui, bag: Dict[str, List[Any]]) -> None:
+    mapping = (
+        ("Un", "textEdit_VoltageLadder_Un"),
+        ("PuFreq", "textEdit_VoltageLadder_FR"),
+        ("UList", "textEdit_VoltageLadder"),
+        ("Dwell", "textEdit_VoltageLadder_TIME"),
+    )
+    for key, name in mapping:
+        args = bag.get(key) or []
+        if not args:
+            continue
+        _set_plain(ui, name, args[0])
+        if key == "Dwell" and len(args) > 1:
+            _set_unit(ui, "comboBox_VoltageLadder_TIME", args[1])
+
+
+def _apply_step_volts(ui, extra: Sequence[str]) -> None:
+    if not hasattr(ui, "textEdit_S3_volt_end_rvc"):
+        return
+    steps = []
+    for number in range(3, 9):
+        box = getattr(ui, "checkBox_S%d" % number, None)
+        if box is not None and not box.isChecked():
+            continue
+        steps.append(number)
+    pairs = list(zip(extra[0::2], extra[1::2]))
+    for number, (start, end) in zip(steps, pairs):
+        _set_plain(ui, "textEdit_S%d_volt_start_rvc" % number, start)
+        _set_plain(ui, "textEdit_S%d_volt_end_rvc" % number, end)
+
+
+def _apply_collect(ui, measures: Sequence[Dict[str, Any]], waits: Sequence[Dict[str, Any]]) -> None:
+    panel = getattr(ui, "staticMpptPanel", None)
+    if panel is None or not measures:
+        return
+    amount = str(measures[0].get("amount") or "")
+    unit = str(measures[0].get("unit") or "s")
+    if not amount or any(str(item.get("amount") or "") != amount for item in measures):
+        return
+    seconds = _to_seconds(amount, unit)
+    if bool(getattr(panel, "en50530_active", lambda: False)()):
+        if hasattr(panel, "textEdit_MpptPoint"):
+            panel.textEdit_MpptPoint.setText("%g" % seconds)
+        if waits:
+            panel.textEdit_MpptWait.setText("%g" % _to_seconds(waits[0].get("amount"), waits[0].get("unit")))
+        return
+    minutes = seconds / 60.0
+    if hasattr(panel, "set_measure_minutes"):
+        panel.set_measure_minutes("%g" % minutes)
+    _set_plain(ui, "textEdit_S3_PER_M", "%g" % minutes)
+    _set_plain(ui, "textEdit_S3_PER_H", "0")
+
+
+def _apply_conversion_bands(ui, extra: Sequence[str]) -> None:
+    panel = getattr(ui, "staticMpptPanel", None)
+    if panel is None or bool(getattr(panel, "en50530_active", lambda: False)()):
+        return
+    if len(extra) < 3:
+        return
+    bands = (
+        ("Vmin", extra[0]),
+        ("Vnom", extra[1]),
+        ("Vmax", extra[2]),
+    )
+    for band, value in bands:
+        edit = getattr(panel, "textEdit_Static_%s" % band.lower(), None)
+        if edit is not None and hasattr(edit, "setText"):
+            edit.setText(str(value))
+        _set_plain(ui, "textEdit_BS_%s_Vmp" % band, value)
+
+
+def _percent_set(text: str) -> set:
+    found = set()
+    for part in str(text or "").replace("，", ",").split(","):
+        part = part.strip().rstrip("%")
+        if not part:
+            continue
+        try:
+            found.add(float(part))
+        except ValueError:
+            continue
+    return found
+
+
+def _pairs(text: str) -> Dict[str, str]:
+    found: Dict[str, str] = {}
+    for part in str(text or "").split(","):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        found[key.strip()] = value.strip()
+    return found
+
+
+def _profile_same(current, incoming) -> bool:
+    keys = (
+        "enabled",
+        "t_pre",
+        "t_dwell",
+        "t_post",
+        "u_pu",
+        "phase_deg",
+        "l1",
+        "l2",
+        "l3",
+        "repeats",
+        "p_pct",
+    )
+    left = list(current or [])
+    right = list(incoming or [])
+    if len(left) != len(right):
+        return False
+    for one, two in zip(left, right):
+        for key in keys:
+            if key not in one and key not in two:
+                continue
+            if _same_cell(one.get(key), two.get(key)) is False:
+                return False
+    return True
+
+
+def _same_cell(left, right) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return bool(left) == bool(right)
+    try:
+        return float(left) == float(right)
+    except (TypeError, ValueError):
+        return str(left or "") == str(right or "")
+
+
+def _to_seconds(amount, unit) -> float:
+    value = float(amount or 0)
+    text = str(unit or "s").strip().lower()
+    if text in ("min", "m", "分", "分钟"):
+        return value * 60.0
+    if text in ("ms", "毫秒"):
+        return value / 1000.0
+    if text in ("h", "小时"):
+        return value * 3600.0
+    return value
+
+
+def _overlay_unless_default(ui, name: str, value, default: str) -> None:
+    """表单是空的、句子只是积木默认值时，保持对话框原样。句子改过才盖上去。"""
+    if _plain_text(ui, name) == "" and str(value) == default:
+        return
+    _set_plain(ui, name, value)
+
+
+def _plain_text(ui, name: str) -> str:
+    widget = getattr(ui, name, None)
+    if widget is None:
+        return ""
+    if hasattr(widget, "toPlainText"):
+        return str(widget.toPlainText() or "").strip()
+    if hasattr(widget, "text"):
+        return str(widget.text() or "").strip()
+    return ""
+
+
+def _set_plain(ui, name: str, value) -> None:
+    widget = getattr(ui, name, None)
+    if widget is None or value is None:
+        return
+    text = str(value)
+    if hasattr(widget, "setPlainText"):
+        widget.setPlainText(text)
+        return
+    if hasattr(widget, "setText"):
+        widget.setText(text)
+
+
+def _set_unit(ui, name: str, unit) -> None:
+    widget = getattr(ui, name, None)
+    if widget is None or not hasattr(widget, "findText"):
+        return
+    text = str(unit or "").strip().lower()
+    shown = {"s": "秒", "sec": "秒", "min": "分钟", "m": "分钟", "ms": "毫秒", "h": "小时"}.get(text, str(unit))
+    index = widget.findText(shown)
+    if index < 0:
+        index = widget.findText(str(unit))
+    if index >= 0:
+        widget.setCurrentIndex(index)
+
+
 def settle_tenths(ui, plan: Dict[str, Any]) -> List[int]:
     """EN50530 每个功率点曲线发出后的台架等待。采集时长另留在原查询行。"""
     panel = getattr(ui, "staticMpptPanel", None)
@@ -212,6 +541,7 @@ def plan_rows(actions, store, context):
         "Ui_Dialog_thaistaticmppttest",
     )
     apply_widgets(ui, context_values(context))
+    apply_sentence(ui, actions)
     try:
         plan = build_static_mppt_bluesight_plan(
             ui,

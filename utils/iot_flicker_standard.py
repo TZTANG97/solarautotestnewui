@@ -182,6 +182,10 @@ def normalize_flicker_standard_id(raw: Optional[str]) -> str:
     s = canonical_stress_id(s)
     if s in FLICKER_STANDARD_DEFAULTS or has_stress("flicker", s):
         return s
+    from utils.utoo_standards import accept_catalog_id
+    catalog_id = accept_catalog_id(raw)
+    if catalog_id:
+        return catalog_id
     return ""
 
 
@@ -210,6 +214,8 @@ def flicker_cycle_seconds(standard_id: str, widgets: Optional[Dict[str, Any]] = 
         except (TypeError, ValueError):
             pass
     sid = normalize_flicker_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(sid)
     d = FLICKER_STANDARD_DEFAULTS.get(sid) or {}
     try:
         return max(60, int(float(d.get("_flickerCycleSec") or 600)))
@@ -225,10 +231,12 @@ def apply_flicker_standard_to_widgets(
 ) -> Dict[str, Any]:
     """把标准默认合并进 widgets；force 时覆盖同名键（空/_ 元数据除外的标准键）。"""
     out = dict(widgets or {})
-    sid = normalize_flicker_standard_id(standard_id) or "thai"
+    stored = normalize_flicker_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
     defaults = stress_widgets("flicker", sid) or FLICKER_STANDARD_DEFAULTS.get(sid) or {}
-    out["solarStandard"] = sid
+    out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:
             out[k] = v
@@ -256,7 +264,8 @@ def list_flicker_standard_options() -> list:
     rows = [dict(x) for x in FLICKER_STANDARD_OPTIONS]
     from utils.iot_stress_defaults import stress_options
     rows.extend(stress_options("flicker"))
-    return rows
+    from utils.utoo_standards import catalog_or_fallback
+    return catalog_or_fallback('flicker', rows)
 
 
 def apply_flicker_standard_to_ui(

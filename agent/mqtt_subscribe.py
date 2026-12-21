@@ -190,8 +190,15 @@ def subscriber_running() -> bool:
     return bool(_thread and _thread.is_alive())
 
 
-def publish_connected(topic: str, payload: str, qos: int = 1) -> bool:
-    """经当前这条长连接发布。未连上时返回 False，由调用方走 HTTPS，不再另开连接。"""
+def publish_connected(
+    topic: str, payload: str, qos: int = 1, *, wait_publish_s: float = 2.0
+) -> bool:
+    """经当前这条长连接发布。未连上或未确认入队送达时返回 False，由调用方走 HTTPS。
+
+    QoS1 默认短等 ``wait_for_publish``，避免本地入队即算成功、随后断线丢进度。
+    """
+    import time
+
     client = _client
     if client is None:
         return False
@@ -203,4 +210,25 @@ def publish_connected(topic: str, payload: str, qos: int = 1) -> bool:
         logger.warning("MQTT 长连接发布失败 topic=%s: %s", topic, exc)
         return False
     rc = getattr(info, "rc", 1)
-    return int(rc) == 0
+    if int(rc) != 0:
+        return False
+    wait_s = float(wait_publish_s or 0.0)
+    if wait_s <= 0:
+        return True
+    try:
+        if hasattr(info, "wait_for_publish"):
+            try:
+                info.wait_for_publish(timeout=wait_s)
+            except TypeError:
+                deadline = time.time() + wait_s
+                while not bool(getattr(info, "is_published", lambda: True)()):
+                    if time.time() >= deadline:
+                        logger.debug("MQTT wait_for_publish 超时 topic=%s", topic)
+                        return False
+                    time.sleep(0.05)
+            if hasattr(info, "is_published") and not info.is_published():
+                return False
+    except Exception as exc:
+        logger.debug("MQTT wait_for_publish 失败 topic=%s: %s", topic, exc)
+        return False
+    return True

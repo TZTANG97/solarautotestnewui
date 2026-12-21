@@ -132,14 +132,17 @@ def plan_rows(
 ) -> Tuple[List[List[Any]], List[str], List[str]]:
     from utils.reconnect_blockly import _record_flags, plan_reconnect_rows
 
-    rows, skipped, errors = plan_reconnect_rows(actions, store, context)
+    from utils.blockly_experiments.flicker import _clock_tenths, _split_clocks
+
+    kept, _volts, _freqs, boots, measures = _split_clocks(actions)
+    rows, skipped, errors = plan_reconnect_rows(kept, store, context)
     if errors:
         return rows, skipped, errors
     ctx = _merged(actions, context)
     head, tail = _before_ac_off(rows)
     extra: List[Any] = []
     if _on(ctx, "checkBox_S1", True):
-        boot = _tenths(ctx, "textEdit_S1_TIME", "comboBox_S1_TIME", "分钟")
+        boot = _clock_tenths(boots, 0, ctx, "textEdit_S1_TIME", "comboBox_S1_TIME", "分钟")
         if boot:
             extra.append(_blockly_wait(boot))
     chosen = []
@@ -155,8 +158,8 @@ def plan_rows(
     if not chosen or not _on(ctx, "checkBox_S1_DC1", True):
         return head + extra + tail, skipped, errors
     wt_on, continuous = _record_flags(ctx)
-    collect = _tenths(ctx, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2", "分钟")
-    pause = _tenths(ctx, "textEdit_S3_TIME_3", "comboBox_S3_TIME_3", "秒")
+    collect = _clock_tenths(measures, 0, ctx, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2", "分钟")
+    pause = _clock_tenths(boots, 1, ctx, "textEdit_S3_TIME_3", "comboBox_S3_TIME_3", "秒")
     for index, pf in enumerate(chosen):
         if not _append_curve(extra, errors, store, ctx, pf):
             return rows, skipped, errors

@@ -300,6 +300,20 @@ def test_blockly_chain_matches_dialog(test_type, block_name, dialog_cls, builder
     _ = qapp
     monkeypatch.setattr("utils.ac_scpi_commands.resolve_chroma_61800", lambda ac_controller=None: False)
     code = _code(test_type, block_name)
+    compact = code.replace(" ", "").replace("\n", "")
+    assert compact.count("write^VOLT^230^;") >= 2
+    assert "write^FREQ^50^;" in compact
+    assert "write^MeasTime^2^s;" in compact
+    assert "write^BootTime^1^min;" in compact
+    assert "write^textEdit_PowerLadder^50,100^;" in compact
+    assert "mid_textEdit_" not in code
+    assert "mid_checkBox_" not in code
+    assert "mid_comboBox_" not in code
+    if with_cos:
+        assert "write^checkBox_cos_pos09^true^;" in compact
+        assert "write^checkBox_cos_neg09^true^;" in compact
+    else:
+        assert "write^textEdit_QLadder^-50,50^;" in compact
     dialog = QtWidgets.QDialog()
     ui = dialog_cls()
     ui.setupUi(dialog)
@@ -363,3 +377,85 @@ def test_blockly_chain_matches_dialog(test_type, block_name, dialog_cls, builder
 
     dialog.close()
     dialog.deleteLater()
+
+
+def _replace_last(text: str, old: str, new: str) -> str:
+    pos = text.rfind(old)
+    assert pos >= 0, old
+    return text[:pos] + new + text[pos + len(old) :]
+
+
+@pytest.mark.parametrize(
+    ("test_type", "block_name", "dialog_cls", "builder", "with_cos"),
+    SPECS,
+    ids=[item[0] for item in SPECS],
+)
+def test_sentence_ladder_and_voltage_override_stale_form(
+    test_type, block_name, dialog_cls, builder, with_cos, qapp, monkeypatch
+):
+    """表单仍是 230 / 50,100 时，队列跟句子里后一档电压和改过的阶梯。"""
+    _ = qapp
+    monkeypatch.setattr("utils.ac_scpi_commands.resolve_chroma_61800", lambda ac_controller=None: False)
+    code = _code(test_type, block_name)
+    assert code.count("write^VOLT^230^;") >= 2
+    changed = _replace_last(code, "write^VOLT^230^;", "write^VOLT^241^;")
+    changed = changed.replace(
+        "write^textEdit_PowerLadder^50,100^;",
+        "write^textEdit_PowerLadder^20,80^;",
+        1,
+    )
+    assert "write^VOLT^230^;" in changed
+    assert "write^VOLT^241^;" in changed
+    body = _body(changed, "blockly_interpret")
+    assert body["textEdit_S1_AC_VOLT"] == "230"
+    assert body["textEdit_PowerLadder"] == "50,100"
+
+    installed = []
+    handled, msg, detail = try_dispatch_blockly(
+        body,
+        log=lambda _line: None,
+        install_rows=installed.append,
+        store=_store(),
+    )
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch", msg
+    assert detail.get("appended") is True
+    assert "errors" not in detail
+    rows = installed[0]
+
+    fresh = QtWidgets.QDialog()
+    ui = dialog_cls()
+    ui.setupUi(fresh)
+    _fill(ui, with_cos=with_cos)
+    ui.textEdit_S1_AC_VOLT.setPlainText("241")
+    ui.textEdit_PowerLadder.setPlainText("20,80")
+    plan = builder(ui, wt_config_dict={}, str_add_flag="0", dc_iv_resolver=_itech_resolver)
+    assert plan["ok"] is True, plan.get("error")
+    assert plan["dc_errors"] == []
+    dialog_rows = plan["commands"]
+
+    b_start, b_wait = _ac_until_on(rows)
+    d_start, d_wait = _ac_until_on(dialog_rows)
+    assert b_start == d_start
+    assert "VOLT 241" in b_start
+    assert "VOLT 230" not in b_start
+    assert b_wait == d_wait == 30
+    assert _dc_writes(rows) == _dc_writes(dialog_rows)
+    assert "SOL:USER:IMP 2" in _dc_writes(rows)
+    assert "SOL:USER:IMP 5" not in _dc_writes(rows)
+    assert "SOL:USER:IMP 10" not in _dc_writes(rows)
+
+    stale = QtWidgets.QDialog()
+    stale_ui = dialog_cls()
+    stale_ui.setupUi(stale)
+    _fill(stale_ui, with_cos=with_cos)
+    stale_plan = builder(
+        stale_ui, wt_config_dict={}, str_add_flag="0", dc_iv_resolver=_itech_resolver
+    )
+    assert _dc_writes(rows) != _dc_writes(stale_plan["commands"])
+    assert _ac_until_on(stale_plan["commands"])[0] != b_start
+
+    fresh.close()
+    fresh.deleteLater()
+    stale.close()
+    stale.deleteLater()

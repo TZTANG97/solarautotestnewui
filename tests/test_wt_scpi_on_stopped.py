@@ -97,6 +97,23 @@ def test_run_measure_blocking_clears_stop_request_for_next_round(monkeypatch):
     assert durations[1] >= 0.08
 
 
+def test_clear_stale_measure_stop_drops_abort_latch():
+    """结束试验留下的停采不能带到下一局。第一段不能 0 秒退采。"""
+    from types import SimpleNamespace
+
+    sess.request_stop("abort:manual")
+    host = SimpleNamespace(
+        _wt_async_stop_requested=True,
+        _wt_async_deadline_ts=123.0,
+        _wt_async_session_active=True,
+    )
+    sess.clear_stale_measure_stop(host)
+    assert host._wt_async_stop_requested is False
+    assert host._wt_async_deadline_ts == 0.0
+    assert host._wt_async_session_active is False
+    assert sess._stop_requested is False
+
+
 def test_analysis_root_accepts_bundled_cei_layout(tmp_path):
     from utils.iot_data_analysis_bridge import _looks_like_analysis_root
 

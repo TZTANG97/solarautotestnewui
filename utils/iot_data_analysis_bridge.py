@@ -356,6 +356,11 @@ def _prefer_keys_for_test(tt: str) -> tuple:
     if low in ("reactiveqcap", "无功能力范围", "qcap", "reactive-qcap", "reactive_qcap"):
         # 桌面德威创连续录常落成 reactive-qcap_*.csv；WT 侧多为 QCap_BR
         return ("qcap_br", "qcap", "reactiveqcap", "reactive-qcap", "reactive_qcap")
+    if low in ("conversioneff", "conversion_eff", "转换效率", "转换效率测试"):
+        # 只用前缀，避免 eta/efficiency 子串误收 meta/delta 等旁路 CSV
+        return ("conveff", "conv_eff", "conversioneff")
+    if low in ("staticmppt", "静态mppt", "静态mppt测试"):
+        return ("staticmppt",)
     return (low,) if low else ()
 
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """实时测量页的纯数据：解析一轮读数、滚动缓存、按已连接仪器读一帧。
 
-不写文件。试验正在录波时只看已有最新行，不再改 NUMERIC 通道。
+不写文件。试验正在跑或正在录波时只看已有最新行，不再改 NUMERIC 通道。
 """
 from __future__ import annotations
 
@@ -103,35 +103,41 @@ def detect_connected_wt_model() -> str:
     return _last_wt_model
 
 
+def _confirmed_model(raw: str) -> str:
+    """只认回包里写明的型号。认不出时不要默认成 3000。"""
+    text = str(raw or "").upper()
+    for tag in ("5000", "1806", "1800", "3000"):
+        if tag in text:
+            return tag
+    return ""
+
+
 def model_for_controller(ctrl) -> str:
-    """认出这一台功率计的型号。正在录波时不发 *IDN?。"""
+    """认出这一台功率计的型号。正在录波或试验占着仪器时不发 *IDN?。"""
     global _last_wt_model
     from devices.wt_data_collector import gathering_collector
 
     active = gathering_collector(ctrl)
     if active is not None:
-        inferred = _model_from_open_items(active.latest_item_map())
-        if inferred == "3000" or (inferred and _last_wt_model == "3000"):
-            _last_wt_model = inferred
-            _model_by_ctrl[id(ctrl)] = inferred
-        return _model_by_ctrl.get(id(ctrl), _last_wt_model)
+        # U,/I,/TOTAL 才能确定是 3000。URMS 这一族分不出 1800、1806、5000，不能记成 1800。
+        if _model_from_open_items(active.latest_item_map()) == "3000":
+            _last_wt_model = "3000"
+            _model_by_ctrl[id(ctrl)] = "3000"
+            return "3000"
+        return _model_by_ctrl.get(id(ctrl), "")
     cached = _model_by_ctrl.get(id(ctrl))
     if cached in _WT_STYLE:
         return cached
     collector = _idle_collector(ctrl, None)
-    if collector is None:
-        return _last_wt_model
-    if collector.is_gather.is_set():
-        return _model_by_ctrl.get(id(ctrl), _last_wt_model)
-    from utils.wt_scale_probe import detect_model_from_idn
-
-    raw = collector._query("*IDN?")
-    model = detect_model_from_idn(str(raw or ""))
-    if model in _WT_STYLE:
-        _last_wt_model = model
-        _model_by_ctrl[id(ctrl)] = model
-        return model
-    return _model_by_ctrl.get(id(ctrl), _last_wt_model)
+    if collector is None or collector.is_gather.is_set() or _test_owns_meter(collector):
+        return _model_by_ctrl.get(id(ctrl), "")
+    raw = str(collector._query("*IDN?") or "").strip()
+    model = _confirmed_model(raw)
+    if not model:
+        return _model_by_ctrl.get(id(ctrl), "")
+    _last_wt_model = model
+    _model_by_ctrl[id(ctrl)] = model
+    return model
 
 
 def _model_from_open_items(measures: Mapping[str, float]) -> str:
@@ -212,6 +218,26 @@ def read_wt_checks(config: Mapping) -> Tuple[Dict[str, float], str]:
     return merged, " · ".join(notes) or "WT 实时"
 
 
+def _test_owns_meter(collector=None) -> bool:
+    """试验在跑，或这台采集器正在录波。数据查看这时不能改测量项。"""
+    if collector is not None and collector.is_gather.is_set():
+        return True
+    import sys
+
+    for name in ("SCPITestWave", "__main__"):
+        mod = sys.modules.get(name)
+        if mod is not None and getattr(mod, "strTestStatusFlag", "") == "运行":
+            return True
+    try:
+        from utils.wt_scpi_session import recording_hold
+
+        if recording_hold():
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _read_one_meter(ctrl, config: Mapping, label: str) -> Tuple[Dict[str, float], str]:
     from devices.wt_data_collector import gathering_collector
 
@@ -219,19 +245,27 @@ def _read_one_meter(ctrl, config: Mapping, label: str) -> Tuple[Dict[str, float]
     if active is not None:
         row = active.latest_item_map()
         if not row:
-            return {}, f"{label} 试验录波中，还没有数"
-        return row, f"{label} 试验录波"
-    model = model_for_controller(ctrl)
-    items = items_for_wt_checks(config, model)
-    if not items:
-        return {}, f"{label} 先勾选测量项"
+            return {}, f"{label} 试验录波中，还没有数。只看实时，不写文件"
+        return row, f"{label} 试验录波，不写文件"
     collector = _idle_collector(ctrl, None)
     if collector is None:
         return {}, f"{label} 未连接"
+    if _test_owns_meter(collector):
+        _wt_prepared.pop(id(collector), None)
+        row = collector.latest_item_map()
+        if not row:
+            return {}, f"{label} 试验进行中，还没有数。只看实时，不改测量项、不写文件"
+        return row, f"{label} 试验进行中，只看已采到的数，不写文件"
+    model = model_for_controller(ctrl)
+    if model not in _WT_STYLE:
+        return {}, f"{label} 没认出型号，没有改测量项，也不写文件"
+    items = items_for_wt_checks(config, model)
+    if not items:
+        return {}, f"{label} 先勾选测量项"
     row, note = _sample_idle_wt(collector, items)
     if not row:
         return {}, f"{label} {note}" if note else f"{label} 没有读到数"
-    return row, f"{label} WT{model}" + (f" {note}" if note and note != "WT 实时" else "")
+    return row, f"{label} WT{model}" + (f" {note}" if note and note != "实时" else "")
 
 
 def _idle_collector(ctrl, logger):
@@ -250,26 +284,49 @@ def _idle_collector(ctrl, logger):
     return slot
 
 
+def _configure_view_items(collector, wanted: Sequence[str]):
+    """按勾选改测量项。试验占着仪器时返回 None，调用方只读已有数。"""
+    from utils.wt_scpi_session import configure_live_meter
+
+    key = tuple(wanted)
+    if _wt_prepared.get(id(collector)) == key and not _test_owns_meter(collector):
+        return True, "", ""
+    result = configure_live_meter(
+        collector,
+        items=list(wanted),
+        rate_text="500ms",
+        save_path="",
+    )
+    if result is None:
+        _wt_prepared.pop(id(collector), None)
+        return None
+    ok, _accepted, warnings = result
+    if not ok:
+        _wt_prepared.pop(id(collector), None)
+        return False, collector.last_error() or "WT 测量项配置失败", ""
+    _wt_prepared[id(collector)] = key
+    note = "；".join(str(item) for item in warnings[:2]) if warnings else ""
+    return True, "", note
+
+
 def _sample_idle_wt(collector, items: Sequence[str]) -> Tuple[Dict[str, float], str]:
-    """空闲功率计按本页勾选读一帧。已经在录波的采集器不要走这里。"""
+    """空闲功率计按本页勾选读一帧。不把点写入录波缓冲，也不设 CSV 路径。"""
     wanted = [str(item).strip() for item in items if str(item).strip()]
     if not wanted:
         return {}, "先勾选测量项"
-    key = tuple(wanted)
-    note = ""
-    if _wt_prepared.get(id(collector)) != key:
-        ok, _accepted, warnings = collector.prepare(
-            items=wanted, rate_text="500ms", save_path=""
-        )
-        if not ok:
-            _wt_prepared.pop(id(collector), None)
-            return {}, collector.last_error() or "WT 测量项配置失败"
-        _wt_prepared[id(collector)] = key
-        if warnings:
-            note = "；".join(str(item) for item in warnings[:2])
-    if not collector.sample_once():
+    configured = _configure_view_items(collector, wanted)
+    if configured is None:
+        row = collector.latest_item_map()
+        if not row:
+            return {}, "试验进行中，没有改测量项，也不写文件"
+        return row, "试验进行中，只看已采到的数，不写文件"
+    ok, err, note = configured
+    if not ok:
+        return {}, err
+    row = collector.peek_item_map()
+    if not row:
         return {}, collector.last_error() or note or "WT 没有读到数"
-    return collector.latest_item_map(), note or "WT 实时"
+    return row, note or "实时"
 
 
 def read_snapshot(kind: str, items: Sequence[str]) -> Tuple[Dict[str, float], str]:
@@ -288,32 +345,27 @@ def _read_wt(ctx, items: Sequence[str]) -> Tuple[Dict[str, float], str]:
     collector = ensure_collector(getattr(ctx, "logger", None))
     if collector is None:
         return {}, "WT 未连接"
-    if collector.is_gather.is_set():
-        current = {
-            key: value
-            for key, value in collector.latest_item_map().items()
-            if key in {str(item).strip().upper() for item in items}
-        }
-        return current, "试验正在录波，只显示已采到的数"
+    if collector.is_gather.is_set() or _test_owns_meter(collector):
+        current = collector.latest_item_map()
+        if items:
+            wanted = {str(item).strip().upper() for item in items}
+            current = {key: value for key, value in current.items() if key in wanted}
+        if not current:
+            return {}, "试验进行中，只看已采到的数，不写文件"
+        return current, "试验正在录波，只显示已采到的数，不写文件"
     wanted = [str(item).strip() for item in items if str(item).strip()]
     if not wanted:
         return {}, "先勾选测量项"
-    key = tuple(wanted)
-    note = ""
-    if _wt_prepared.get(id(collector)) != key:
-        ok, _accepted, warnings = collector.prepare(
-            items=wanted, rate_text="500ms", save_path=""
-        )
-        if not ok:
-            _wt_prepared.pop(id(collector), None)
-            return {}, collector.last_error() or "WT 测量项配置失败"
-        _wt_prepared[id(collector)] = key
-        if warnings:
-            note = "；".join(str(item) for item in warnings[:2])
-    if not collector.sample_once():
+    configured = _configure_view_items(collector, wanted)
+    if configured is None:
+        return {}, "试验进行中，只看已采到的数，不写文件"
+    ok, err, note = configured
+    if not ok:
+        return {}, err
+    row = collector.peek_item_map()
+    if not row:
         return {}, collector.last_error() or note or "WT 没有读到数"
-    row = collector.latest_item_map()
-    return row, note or "WT 实时"
+    return row, note or "实时"
 
 
 def _read_dewetron(ctx, items: Sequence[str]) -> Tuple[Dict[str, float], str]:

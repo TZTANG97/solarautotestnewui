@@ -1,38 +1,24 @@
 # -*- coding: utf-8 -*-
-"""蓝点 SAS 曲线 → 实验直流源四点。
+"""实验直流参数只用自动化对话框里填写的值。
 
-实验对话框和 IOT 实验管理用的是 Vmp/Imp/Voc/Isc（textEdit_S1_DC1_*），
-不是蓝点页上的 Pmpp/Umpp/填充因子。下发曲线后要写回这些字段。
+蓝点页的 Pmpp、Umpp、填充因子只给设备下发曲线，不再换算成 Vmp/Imp/Voc/Isc
+写回实验。
 """
 from __future__ import annotations
 
 from typing import Any, Dict, Mapping
 
-EXPERIMENT_DC1_BY_IV = {
-    "vmp": "textEdit_S1_DC1_VOLT",
-    "imp": "textEdit_S1_DC1_CURR",
-    "voc": "textEdit_S1_DC1_Voc",
-    "isc": "textEdit_S1_DC1_Isc",
-    "pf": "textEdit_S1_DC1_PF",
-}
-
 
 def experiment_dc1_widgets(iv: Mapping[str, Any] | None) -> Dict[str, str]:
-    """蓝点四点 → 实验直流电源1 的控件名。空值不带。"""
-    src = iv if isinstance(iv, Mapping) else {}
-    out: Dict[str, str] = {}
-    for key, widget_name in EXPERIMENT_DC1_BY_IV.items():
-        val = str(src.get(key) or "").strip()
-        if val:
-            out[widget_name] = val
-    return out
+    """曲线换算结果不进入实验控件。"""
+    _ = iv
+    return {}
 
 
 def overlay_experiment_dc1(widgets: Mapping[str, Any] | None, iv: Mapping[str, Any] | None) -> Dict[str, Any]:
-    """上报实验参数时，用蓝点实际四点盖掉对话框里的旧直流值。"""
-    out = dict(widgets or {})
-    out.update(experiment_dc1_widgets(iv))
-    return out
+    """上报实验时保持对话框原值，不用曲线结果覆盖。"""
+    _ = iv
+    return dict(widgets or {})
 
 
 def apply_experiment_dc1_to_open_widgets(iv: Mapping[str, Any] | None) -> int:

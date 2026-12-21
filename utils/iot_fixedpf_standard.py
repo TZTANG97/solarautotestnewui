@@ -103,7 +103,8 @@ def list_fixedpf_standard_options() -> List[Dict[str, str]]:
     rows = [dict(x) for x in FIXEDPF_STANDARD_OPTIONS]
     from utils.iot_stress_defaults import stress_options
     rows.extend(stress_options("fixedpf"))
-    return rows
+    from utils.utoo_standards import catalog_or_fallback
+    return catalog_or_fallback('fixedpf', rows)
 
 
 def normalize_fixedpf_standard_id(raw: Optional[str]) -> str:
@@ -114,6 +115,10 @@ def normalize_fixedpf_standard_id(raw: Optional[str]) -> str:
     s = canonical_stress_id(s)
     if s in FIXEDPF_STANDARD_DEFAULTS or has_stress("fixedpf", s):
         return s
+    from utils.utoo_standards import accept_catalog_id
+    catalog_id = accept_catalog_id(raw)
+    if catalog_id:
+        return catalog_id
     return ""
 
 
@@ -140,10 +145,12 @@ def apply_fixedpf_standard_to_widgets(
     force: bool = False,
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
-    sid = normalize_fixedpf_standard_id(standard_id) or "thai"
+    stored = normalize_fixedpf_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
     defaults = stress_widgets("fixedpf", sid) or FIXEDPF_STANDARD_DEFAULTS.get(sid) or {}
-    out["solarStandard"] = sid
+    out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:
             out[k] = v

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from utils.blockly_experiments.staticmppt import (
+    apply_sentence,
     apply_widgets,
     context_values,
     itech_resolver,
@@ -16,6 +17,7 @@ def plan_rows(actions, store, context):
 
     ui = open_dialog("dialogs.Dialog_thaiphasejump", "Ui_Dialog_thaiphasejump")
     apply_widgets(ui, context_values(context))
+    apply_sentence(ui, actions)
     try:
         plan = build_phase_jump_plan(
             ui,

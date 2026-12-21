@@ -761,6 +761,27 @@ def _element_echo_ok(sent: str, echoed: str) -> bool:
     return bool(short) and echo_u == short
 
 
+_SIGMA_FALLBACK = {
+    "SIGMAA": "SIGMA",
+    "SIGMAB": "SIGMB",
+    "SIGMAC": "SIGMC",
+}
+
+
+def sigma_fallback_token(token: str) -> str:
+    """仪器不认 SIGMAA 时改发 SIGMA。3000/5000 的合计短名是 SIGM。"""
+    parts = [part.strip() for part in str(token or "").split(",") if part.strip()]
+    changed = False
+    for index, part in enumerate(parts):
+        nxt = _SIGMA_FALLBACK.get(part.upper())
+        if nxt:
+            parts[index] = nxt
+            changed = True
+    if not changed:
+        return ""
+    return ",".join(parts)
+
+
 def item_echo_matches(token: str, reply: str) -> bool:
     """ITEM? 回读必须对上功能名。仪器常在后面补 ,TOTAL，或把长名收成短名。
 

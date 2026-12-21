@@ -13,7 +13,7 @@ from agent.job_inbox import result_path
 _MAX_BYTES = 20 * 1024 * 1024
 # Oxygen 原始录波常远超 20MB，单独放宽
 _MAX_DMD_BYTES = 512 * 1024 * 1024
-_MAX_FILES = 48
+_MAX_FILES = 64
 _RECENT_GLOBS = (
     "command_save_files/command_data/**/*.*",
     "command_save_files/dewetron_data/**/*.*",
@@ -284,6 +284,7 @@ def _widget_save_dirs(result: Dict[str, Any] | None) -> List[Path]:
     for key in (
         "textEdit_SavePath",
         "SavePath",
+        "textEdit_ConvSavePath",
         "lineEdit_DEW_SaveDir",
         "lineEdit_DEW_SavePath",
     ):
@@ -392,6 +393,8 @@ def recording_token_for_test(test_name: str) -> str:
             return "qu_dyn_curve"
         if low in {"静态qu", "staticqu"}:
             return "qu_curve"
+        if "转换效率" in raw or "conversioneff" in low or "conveff" in low:
+            return "conveff"
         return ""
     low = raw.lower().replace(" ", "").replace("_", "")
     canon = _ALIASES.get(raw) or _ALIASES.get(low) or low
@@ -400,6 +403,8 @@ def recording_token_for_test(test_name: str) -> str:
             return "qu_dyn_curve"
         if low in {"静态qu", "staticqu"}:
             return "qu_curve"
+        if "转换效率" in raw or "conversioneff" in low or "conveff" in low:
+            return "conveff"
         # 德威创无功能力常写成 reactive-qcap_*.csv
         if "qcap" in low or low in {"无功能力范围", "无功能力"}:
             return "qcap"
@@ -596,7 +601,13 @@ def collect_report_files(
             return False
         if size <= 0:
             return False
-        limit = _MAX_DMD_BYTES if path.suffix.lower() == ".dmd" else _MAX_BYTES
+        if path.suffix.lower() == ".dmd":
+            limit = _MAX_DMD_BYTES
+        elif path.suffix.lower() in {".xlsx", ".xls"}:
+            # 转换效率整表含各点原始录波，四十个点会超过普通 20MB 上限。
+            limit = 80 * 1024 * 1024
+        else:
+            limit = _MAX_BYTES
         return size <= limit
 
     def _priority(path: Path) -> tuple:

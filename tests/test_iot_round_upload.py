@@ -5,7 +5,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from utils.iot_round_upload import find_round_csv, schedule_round_csv_upload
+from utils.iot_round_upload import (
+    find_round_csv,
+    schedule_artifact_upload,
+    schedule_round_csv_upload,
+)
 
 
 def test_find_round_csv_by_label(tmp_path: Path):
@@ -86,3 +90,10 @@ def test_schedule_round_csv_upload_no_job_does_not_raise(tmp_path: Path):
         wait_s=0.2,
     )
     time.sleep(0.4)
+
+
+def test_schedule_artifact_upload_no_job_does_not_raise(tmp_path: Path):
+    png = tmp_path / "wt_screen_demo.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    schedule_artifact_upload(file_path=str(png), job_id=0, kind="截图")
+    time.sleep(0.3)

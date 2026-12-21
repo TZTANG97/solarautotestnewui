@@ -155,8 +155,7 @@ def _context_values(context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _apply_actions(bag: Dict[str, Any], actions: Sequence[Dict[str, Any]]) -> None:
-    seen_volt = False
-    seen_freq = False
+    """句子盖过表单。后出现的电压、频率、采集和台架等待算数。"""
     seen_wait = False
     seen_ac_out = False
     seen_dc_out = set()
@@ -183,15 +182,31 @@ def _apply_actions(bag: Dict[str, Any], actions: Sequence[Dict[str, Any]]) -> No
                 bag["textEdit_S1_DC%d_%s" % (number, suffix)] = str(item.get("value") or "")
                 bag["checkBox_S1_DC%d" % number] = True
             continue
-        if op == "write" and str(item.get("key") or "").upper() == "VOLT" and not seen_volt:
-            args = item.get("args") or []
-            bag["textEdit_S1_AC_VOLT"] = str(args[0] if args else "")
-            seen_volt = True
+        if op == "boot_time":
+            amount = str(item.get("amount") or "").strip()
+            if amount:
+                bag["textEdit_S1_TIME"] = amount
+            unit = str(item.get("unit") or "").strip()
+            if unit:
+                bag["comboBox_S1_TIME"] = _cn_unit(unit)
             continue
-        if op == "write" and str(item.get("key") or "").upper() == "FREQ" and not seen_freq:
+        if op == "reconnect_dwell":
+            amount = str(item.get("amount") or "").strip()
+            if amount:
+                bag["textEdit_S3_TIME_2"] = amount
+            unit = str(item.get("unit") or "").strip()
+            if unit:
+                bag["comboBox_S3_TIME_2"] = _cn_unit(unit)
+            continue
+        if op == "write" and str(item.get("key") or "").upper() == "VOLT":
             args = item.get("args") or []
-            bag["textEdit_S1_AC_FR"] = str(args[0] if args else "")
-            seen_freq = True
+            if args and str(args[0]).strip() != "":
+                bag["textEdit_S1_AC_VOLT"] = str(args[0])
+            continue
+        if op == "write" and str(item.get("key") or "").upper() == "FREQ":
+            args = item.get("args") or []
+            if args and str(args[0]).strip() != "":
+                bag["textEdit_S1_AC_FR"] = str(args[0])
             continue
         if op == "write" and str(item.get("key") or "").upper() == "OUTP":
             args = item.get("args") or []

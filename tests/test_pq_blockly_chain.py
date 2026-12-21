@@ -449,15 +449,33 @@ def _assert_flicker_wt(rows, ui, count):
     assert any(row[2] == "FLICKER:COUNT " + str(count) for row in writes)
 
 
+def _flicker_group_waits(gap, dwell, between, pulses, cycle_seconds=600):
+    """对话框一组：开头用首次间隔，后面每次之间用闪变间隔，最后一次后面不放间隔，再补齐周期。"""
+    waits = []
+    for index in range(pulses):
+        hold = gap if index == 0 else between
+        if hold:
+            waits.append(hold)
+        if dwell:
+            waits.append(dwell)
+    remain = int(max(0.0, float(cycle_seconds) - sum(waits) / 10.0))
+    if remain:
+        waits.append(remain * 10)
+    return waits
+
+
 def _assert_flicker_timing(ui, rows, count):
     _assert_power_on(ui, rows)
     boot = _tenths_of(ui, "textEdit_S1_TIME", "comboBox_S1_TIME")
     gap = _tenths_of(ui, "textEdit_S2_TIME", "comboBox_S2_TIME")
     dwell = _tenths_of(ui, "textEdit_S3_TIME", "comboBox_S3_TIME")
     between = _tenths_of(ui, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2")
-    assert _blockly_waits(rows) == [boot] + [gap, dwell, between] * count
-    assert _dc_writes(rows).count("OUTP OFF") >= 1
-    assert "OUTP ON" in _dc_writes(rows)
+    pulses = {"1": 1, "2": 2, "3": 3}[ui.comboBox_S2_PER_FLICK_COUNT.currentText()]
+    group = _flicker_group_waits(gap, dwell, between, pulses)
+    assert _blockly_waits(rows) == [boot] + group * count
+    # 启动曲线开一次，每组每次闪变关一次再开一次，关机再关一次。
+    assert _dc_writes(rows).count("OUTP OFF") == pulses * count + 1
+    assert _dc_writes(rows).count("OUTP ON") == pulses * count + 1
     _assert_shutdown(rows)
     assert _walk_queue(rows) > 0
 
@@ -472,6 +490,59 @@ def test_flicker_blockly_matches_dialog_timing(qapp):
     assert handled is True, msg
     assert msg == "ok_blockly_dispatch"
     assert detail["appended"] is True
+    _assert_flicker_timing(ui, rows, 2)
+    _assert_flicker_wt(rows, ui, 2)
+
+
+def test_flicker_per1_repeats_without_between(qapp):
+    from dialogs.Dialog_thaiguodianyashanbian import Ui_Dialog_thaiguodianyashanbian
+
+    widgets = _flicker_widgets(10)
+    widgets.update(
+        {
+            "comboBox_S2_PER_FLICK_COUNT": "1",
+            "textEdit_S2_TIME": "10",
+            "comboBox_S2_TIME": "分钟",
+            "textEdit_S3_TIME": "10",
+            "comboBox_S3_TIME": "秒",
+            "textEdit_S3_TIME_2": "5",
+            "comboBox_S3_TIME_2": "分钟",
+        }
+    )
+    ui, synced, code = _prepare(
+        Ui_Dialog_thaiguodianyashanbian, "flicker", "solar_flicker", widgets
+    )
+    handled, msg, detail, rows, _store = _dispatch(code, synced, "blockly_interpret")
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
+    assert detail["appended"] is True
+    _assert_flicker_timing(ui, rows, 10)
+    _assert_flicker_wt(rows, ui, 10)
+    between = _tenths_of(ui, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2")
+    assert between not in _blockly_waits(rows)
+
+
+def test_flicker_per2_pads_one_cycle(qapp):
+    from dialogs.Dialog_thaiguodianyashanbian import Ui_Dialog_thaiguodianyashanbian
+
+    widgets = _flicker_widgets(2)
+    widgets.update(
+        {
+            "comboBox_S2_PER_FLICK_COUNT": "2",
+            "textEdit_S2_TIME": "1",
+            "comboBox_S2_TIME": "分钟",
+            "textEdit_S3_TIME": "15",
+            "comboBox_S3_TIME": "秒",
+            "textEdit_S3_TIME_2": "1",
+            "comboBox_S3_TIME_2": "分钟",
+        }
+    )
+    ui, synced, code = _prepare(
+        Ui_Dialog_thaiguodianyashanbian, "flicker", "solar_flicker", widgets
+    )
+    handled, msg, _detail, rows, _store = _dispatch(code, synced, "blockly_interpret")
+    assert handled is True, msg
+    assert msg == "ok_blockly_dispatch"
     _assert_flicker_timing(ui, rows, 2)
     _assert_flicker_wt(rows, ui, 2)
 
@@ -613,3 +684,111 @@ def test_dccomponent_blockly_matches_dialog_points(qapp):
     assert any(row[6] == "WAIT_END" for row in rows)
     _assert_shutdown(rows)
     assert _walk_queue(rows) > 0
+
+
+def _replace_nth(text, old, new, nth):
+    start = 0
+    found = -1
+    for _index in range(nth):
+        found = text.find(old, start)
+        if found < 0:
+            raise AssertionError(old)
+        start = found + len(old)
+    return text[:found] + new + text[found + len(old) :]
+
+
+def test_sentence_clocks_override_stale_widgets(qapp):
+    """改句子里的电压、采集、等待或功率点，表单仍是旧值，队列跟句子。"""
+    from dialogs.Dialog_thaifixedPF import Ui_Dialog_thaifixedPF
+    from dialogs.Dialog_thaiguodianyashanbian import Ui_Dialog_thaiguodianyashanbian
+    from dialogs.Dialog_thaixiebodianliu import Ui_Dialog_thaixiebodianliu
+    from dialogs.Dialog_thaizhiliufenliang import Ui_Dialog_thaizhiliufenliang
+
+    ui, synced, code = _prepare(
+        Ui_Dialog_thaiguodianyashanbian, "flicker", "solar_flicker", _flicker_widgets(2)
+    )
+    changed = _replace_nth(code, "write^VOLT^230^", "write^VOLT^231^", 2)
+    changed = changed.replace("write^BootTime^15^s", "write^BootTime^16^s", 1)
+    _handled, msg, _detail, rows, _store = _dispatch(changed, synced, "blockly_interpret")
+    assert msg == "ok_blockly_dispatch", msg
+    assert any(row[2] == "VOLT 231" for row in rows if row[0] == "AC" and row[1] == "write")
+    assert any(row[2] == "FLICKER:UN:VALue 231" for row in rows)
+    assert "FLICKER:UN:VALue 230" not in [row[2] for row in rows]
+    boot = _tenths_of(ui, "textEdit_S1_TIME", "comboBox_S1_TIME")
+    gap = _tenths_of(ui, "textEdit_S2_TIME", "comboBox_S2_TIME")
+    between = _tenths_of(ui, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2")
+    assert _blockly_waits(rows) == [boot] + [gap, 160, between, 160, between, 160] * 2
+    assert [row[2] for row in rows if row[0] == "WT3000"].count("FLICKER:START") == 1
+
+    widgets = _base_widgets()
+    for card, _pf, dc_key in _HARM_CARDS:
+        widgets[card] = False
+        widgets[dc_key] = False
+    widgets.update(
+        {
+            "checkBox_S3": True,
+            "checkBox_S1_DC1_2": True,
+            "textEdit_S1_DC1_PF_2": "100",
+            "checkBox_S3_2": True,
+            "checkBox_S1_DC1_3": True,
+            "textEdit_S1_DC1_PF_3": "50",
+        }
+    )
+    ui, synced, code = _prepare(Ui_Dialog_thaixiebodianliu, "harmonic", "solar_harmonic", widgets)
+    changed = code.replace("write^MeasTime^90^s", "write^MeasTime^45^s", 1)
+    changed = changed.replace("write^textEdit_S1_DC1_PF_3^50^;", "write^textEdit_S1_DC1_PF_3^80^;", 1)
+    _handled, msg, _detail, rows, store = _dispatch(changed, synced, "blockly_interpret")
+    assert msg == "ok_blockly_dispatch", msg
+    assert _query_slot(rows, 7).count(450) == 2
+    assert 900 not in _query_slot(rows, 7)
+    writes = _dc_writes(rows)
+    _assert_subseq(writes, _curve(store, ui, "80"))
+    assert ui.textEdit_S1_DC1_PF_3.toPlainText() == "50"
+    assert ui.textEdit_S3_TIME_2.toPlainText() == "90"
+
+    widgets = _base_widgets()
+    for step in range(4, 9):
+        widgets["checkBox_S%d" % step] = False
+        widgets["checkBox_S1_DC1_%d" % step] = False
+    widgets.update(
+        {
+            "checkBox_S4": True,
+            "checkBox_S1_DC1_4": True,
+            "textEdit_S1_DC1_PF_4": "100",
+            "checkBox_S5": True,
+            "checkBox_S1_DC1_5": True,
+            "textEdit_S1_DC1_PF_5": "50",
+        }
+    )
+    fixed_ui, synced, code = _prepare(Ui_Dialog_thaifixedPF, "fixedpf", "solar_fixedpf", widgets)
+    changed = code.replace("write^BootTime^20^s", "write^BootTime^21^s", 1)
+    _handled, msg, _detail, rows, _store = _dispatch(changed, synced, "blockly_interpret")
+    assert msg == "ok_blockly_dispatch", msg
+    boot = _tenths_of(fixed_ui, "textEdit_S1_TIME", "comboBox_S1_TIME")
+    assert _blockly_waits(rows) == [boot, 210, 210]
+    assert fixed_ui.textEdit_S3_TIME_3.toPlainText() == "20"
+
+    widgets = _base_widgets()
+    widgets.update(
+        {
+            "checkBox_S3": True,
+            "checkBox_S3_DC1": True,
+            "textEdit_S3_DC_PF": "100",
+            "checkBox_S4": True,
+            "checkBox_S4_DC1": True,
+            "textEdit_S4_DC_PF": "66",
+            "checkBox_S5": False,
+            "checkBox_S6": False,
+            "textEdit_S3_TIME_3": "1",
+            "comboBox_S3_TIME_3": "分钟",
+        }
+    )
+    ui, synced, code = _prepare(
+        Ui_Dialog_thaizhiliufenliang, "dccomponent", "solar_dccomponent", widgets
+    )
+    changed = code.replace("write^BootTime^1^min", "write^BootTime^3^min", 1)
+    _handled, msg, _detail, rows, _store = _dispatch(changed, synced, "blockly_interpret")
+    assert msg == "ok_blockly_dispatch", msg
+    boot = _tenths_of(ui, "textEdit_S1_TIME", "comboBox_S1_TIME")
+    assert _blockly_waits(rows) == [boot, 1800]
+    assert ui.textEdit_S3_TIME_3.toPlainText() == "1"

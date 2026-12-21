@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence
 
 from utils.antibackflow_commands import _apply_dc_pct, collect_scenario_points
+from utils.blockly_experiments.power_sentence import apply_numbers, chain_for_plan
 from utils.matrix_recording_commands import (
     append_matrix_dwell,
     get_record_mode,
@@ -53,10 +54,22 @@ class _UI:
 
 
 def plan_rows(actions, store, context):
-    rows, skipped, errors = plan_reconnect_rows(actions, store, context)
+    rows, skipped, errors = plan_reconnect_rows(
+        chain_for_plan(actions, fold_volt=True, fold_freq=True),
+        store,
+        context,
+    )
     if errors:
         return rows, skipped, errors
     data = _merged(actions, context)
+    apply_numbers(
+        data,
+        actions,
+        meas_amount_key="textEdit_S3_TIME_2",
+        meas_unit_key="comboBox_S3_TIME_2",
+        fold_volt=True,
+        fold_freq=True,
+    )
     try:
         extra, step_errors = _steps(data)
     except Exception as exc:

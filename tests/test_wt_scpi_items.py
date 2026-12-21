@@ -497,6 +497,47 @@ def test_wh_echoed_as_wp_is_kept_by_collector():
     assert collector.warnings() == []
 
 
+def test_sigmaa_ignored_by_the_meter_is_sent_again_as_sigma():
+    """仪器不收 SIGMAA、槽里还留着上一档的电流时，改发 SIGMA 再写一次。"""
+    from devices.wt_data_collector import WtScpiCollector
+
+    class _Handle:
+        def __init__(self):
+            self.items = {4: "IRMS,1"}
+
+        def write(self, command):
+            text = str(command).strip()
+            if not text.upper().startswith(":NUMERIC:NORMAL:ITEM"):
+                return
+            head, _, token = text.partition(" ")
+            index = int("".join(ch for ch in head if ch.isdigit()))
+            if "SIGMAA" in token.upper():
+                return
+            self.items[index] = token.strip()
+
+        def query(self, command):
+            text = str(command).strip().upper()
+            if not text.startswith(":NUMERIC:NORMAL:ITEM"):
+                return "0"
+            index = int("".join(ch for ch in text if ch.isdigit()))
+            token = self.items.get(index, "NONE")
+            parts = token.split(",")
+            if len(parts) >= 2 and parts[1].upper() == "SIGMA":
+                parts[1] = "SIGM"
+            return ":NUMERIC:NORMAL:ITEM%d %s" % (index, ",".join(parts))
+
+    class _Ctrl:
+        connected = True
+        handle = _Handle()
+
+    collector = WtScpiCollector(_Ctrl())
+    accepted = collector._setup_numeric_items(
+        ["URMS,1", "URMS,2", "URMS,3", "URMS,SIGMAA", "IRMS,1"]
+    )
+    assert accepted == ["URMS,1", "URMS,2", "URMS,3", "URMS,SIGMA", "IRMS,1"]
+    assert collector.warnings() == []
+
+
 def test_rejected_item_still_warns_and_drops():
     from devices.wt_data_collector import WtScpiCollector
 

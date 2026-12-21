@@ -11,20 +11,24 @@ from utils.blockly_experiments.staticqu import (
     _code,
     _context_map,
     _fnum,
+    _hits,
     _pick,
     _pick_unit,
     _record_flags,
     _truthy,
+    _unit,
     bench_wait,
     clean_actions,
     dc_channels,
     insert_before_ac_off,
     iv_rows,
+    ordered_writes,
     plan_reconnect_rows,
     s1_dc_on,
     sentence_writes,
     step_dc_on,
     wait_to_tenths,
+    without_step_words,
 )
 from utils.dynamic_cosphi_commands import parse_power_ladder
 from utils.matrix_recording_commands import row_wt_async_marker
@@ -37,15 +41,20 @@ def _step_rows(
     writes: Dict[str, Tuple[str, str]],
     *,
     scale: bool,
+    pairs: Optional[Sequence[Tuple[str, str, str]]] = None,
 ) -> Tuple[List[List[Any]], List[str]]:
     levels = parse_power_ladder(_pick(writes, ctx, "textEdit_PowerLadder", ""))
     if not levels:
         return [], []
     base = _fnum(_pick(writes, ctx, "textEdit_S3_DC_PF", "100"), 100.0)
-    tenths = wait_to_tenths(
-        _pick(writes, ctx, "textEdit_S3_TIME_2", "0"),
-        _pick_unit(writes, ctx, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2", "s"),
-    )
+    boots = _hits(list(pairs or []), "BootTime")
+    if boots:
+        tenths = wait_to_tenths(boots[-1][1], _unit(boots[-1][2], "s"))
+    else:
+        tenths = wait_to_tenths(
+            _pick(writes, ctx, "textEdit_S3_TIME_2", "0"),
+            _pick_unit(writes, ctx, "textEdit_S3_TIME_2", "comboBox_S3_TIME_2", "s"),
+        )
     wt_on, continuous = _record_flags(ctx)
     if "checkBox_S2" in ctx:
         wt_on = _truthy(ctx.get("checkBox_S2"), True) and wt_on
@@ -89,11 +98,15 @@ def plan_cosphi_rows(
     scale: bool,
 ) -> Tuple[List[List[Any]], List[str], List[str]]:
     ctx = _context_map(context)
-    writes = sentence_writes(_code(context))
-    rows, skipped, errors = plan_reconnect_rows(clean_actions(actions), store, context)
+    code = _code(context)
+    writes = sentence_writes(code)
+    pairs = ordered_writes(code)
+    rows, skipped, errors = plan_reconnect_rows(
+        without_step_words(clean_actions(actions)), store, context
+    )
     if errors:
         return rows, skipped, errors
-    extra, step_errors = _step_rows(actions, store, ctx, writes, scale=scale)
+    extra, step_errors = _step_rows(actions, store, ctx, writes, scale=scale, pairs=pairs)
     if step_errors:
         return rows, skipped, list(errors) + step_errors
     return insert_before_ac_off(rows, extra), skipped, errors

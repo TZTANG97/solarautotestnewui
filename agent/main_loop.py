@@ -224,12 +224,32 @@ def _do_heartbeat(
         error_logs = peek_unsent(Path(status_json_path).resolve().parent)
     except Exception:
         error_logs = []
+    instruments = collect_instruments_snapshot(status_json_path=status_json_path)
+
+    def _mqtt_status_once() -> None:
+        # 学箱体周期在线：与 HTTPS 心跳并行走 /EquMessage，HTTPS 挂了 EMQX 仍有流量
+        try:
+            from agent.mqtt_publish import publish_equipment_status
+
+            pid = str(getattr(client, "pythonid", "") or "").strip()
+            if not pid:
+                return
+            publish_equipment_status(
+                pythonid=pid,
+                busy=bool(busy),
+                instruments=instruments,
+                agent_version=agent_version,
+                host_name=host_name,
+            )
+        except Exception as exc:
+            logger.debug("MQTT 周期状态跳过: %s", exc)
+
     try:
         hb = client.heartbeat(
             agent_version=agent_version,
             host_name=host_name,
             busy=busy,
-            instruments=collect_instruments_snapshot(status_json_path=status_json_path),
+            instruments=instruments,
             local_resources=collect_local_endpoints(),
             probe_results=probe_results,
             probe_request_id=rid,
@@ -239,7 +259,8 @@ def _do_heartbeat(
             error_logs=error_logs or None,
         )
     except Exception:
-        # 回传失败时把结果塞回去，下一轮再试
+        # 回传失败时把结果塞回去，下一轮再试；仍发 MQTT 在线态
+        _mqtt_status_once()
         if probe_results is not None:
             with _probe_lock:
                 if _pending_probe_results is None:
@@ -272,6 +293,7 @@ def _do_heartbeat(
                 store_reported_profiles(profiles)
             except Exception:
                 logger.debug("心跳配置档落盘失败", exc_info=True)
+    _mqtt_status_once()
     # 二期：本机开测 / UI 占用时也能收到网页远程中止 → stop_request → 关电源
     try:
         from agent.remote_abort import sync_cloud_abort_to_stop_inbox
@@ -382,9 +404,35 @@ def _abort_current_on_exit(reason: str) -> None:
     client = _client_ref
     if not job_id or not client:
         return
+    fail = str(reason or "")[:500]
+    from agent.job_dedupe import claim_uplink, job_end_already_sent
+
+    # 正常结案已完成时，禁止再用 aborted 盖掉 OK/FAIL
+    if job_end_already_sent(int(job_id)):
+        logger.info("退出前结案跳过（本单已结案）job=%s", job_id)
+        _current_job_id = None
+        return
+    if not claim_uplink("end:{0}:abort".format(job_id)):
+        logger.info("退出前结案跳过（已 aborted）job=%s", job_id)
+        _current_job_id = None
+        return
+    mqtt_ok = False
     try:
-        client.done(job_id, status="aborted", fail_reason=reason[:500])
-        logger.info("退出前已结案任务 %s: %s", job_id, reason)
+        from agent.mqtt_publish import publish_exper_auto_end
+
+        mqtt_ok = bool(
+            publish_exper_auto_end(
+                pythonid=str(getattr(client, "pythonid", "") or ""),
+                job_id=int(job_id),
+                status="NG",
+                fail_reason=fail,
+            )
+        )
+    except Exception as exc:
+        logger.debug("退出前 MQTT 结案跳过: %s", exc)
+    try:
+        client.done(job_id, status="aborted", fail_reason=fail)
+        logger.info("退出前已结案任务 %s mqtt=%s: %s", job_id, mqtt_ok, reason)
     except Exception as exc:
         logger.warning("退出前结案失败 job=%s: %s", job_id, exc)
     _current_job_id = None
@@ -489,7 +537,7 @@ def run_once_job(
             runner.set_abort_check(_cloud_abort_check)
 
         def on_progress(percent: int, text: str, step: str) -> None:
-            # 进度：WS 优先（步 D）→ MQTT → HTTPS 兜底
+            # 中间状态学箱体：MQTT 优先 → HTTPS 兜底（WS 仅开测/控制交互）
             measures = None
             try:
                 from utils.wt_scpi_session import latest_cloud_measures
@@ -510,65 +558,40 @@ def run_once_job(
                 progress_mark += ":" + str(sorted(measures.keys()))
             if not claim_uplink(progress_mark):
                 return
-            ws_ok = False
-            try:
-                from agent import ws_gateway
-
-                equ: dict = {
-                    "equ_id": f"SOLAR-JOB-{job_id}",
-                    "progress_percent": int(percent),
-                    "progress_text": text,
-                    "current_step": step,
-                    "channel": "solar",
-                }
-                ws_body: dict = {
-                    "type": "SolarEquipment_experdata_return",
-                    "pythonid": str(client.pythonid or job.get("pythonid") or ""),
-                    "experid": str(job_id),
-                    "time": "1",
-                    "equs": [equ],
-                    "channel": "solar",
-                }
-                if exper_ref:
-                    equ["experId"] = exper_ref
-                if isinstance(measures, dict) and measures:
-                    equ["measures"] = dict(measures)
-                    ws_body["measures"] = dict(measures)
-                ws_ok = bool(ws_gateway.presence_running() and ws_gateway.send_json(ws_body))
-            except Exception as exc:
-                logger.debug("WS progress 跳过: %s", exc)
             mqtt_ok = False
-            if not ws_ok:
-                try:
-                    from agent.mqtt_publish import publish_experdata
+            try:
+                from agent.mqtt_publish import publish_experdata
 
-                    mqtt_ok = bool(
-                        publish_experdata(
-                            pythonid=str(client.pythonid or job.get("pythonid") or ""),
-                            job_id=job_id,
-                            progress_percent=percent,
-                            progress_text=text,
-                            current_step=step,
-                            exper_id=exper_ref,
-                            measures=measures,
-                        )
-                    )
-                except Exception as exc:
-                    logger.warning("MQTT progress 失败: %s", exc)
-            https_ok = False
-            if not ws_ok and not mqtt_ok:
-                try:
-                    client.progress(
-                        job_id,
+                mqtt_ok = bool(
+                    publish_experdata(
+                        pythonid=str(client.pythonid or job.get("pythonid") or ""),
+                        job_id=job_id,
                         progress_percent=percent,
                         progress_text=text,
                         current_step=step,
+                        exper_id=exper_ref,
                         measures=measures,
                     )
-                    https_ok = True
-                except Exception as exc:
+                )
+            except Exception as exc:
+                logger.warning("MQTT progress 失败: %s", exc)
+            # HTTPS 始终补一枪：MQTT 本地入队假成功时任务页仍能更新
+            https_ok = False
+            try:
+                client.progress(
+                    job_id,
+                    progress_percent=percent,
+                    progress_text=text,
+                    current_step=step,
+                    measures=measures,
+                )
+                https_ok = True
+            except Exception as exc:
+                if not mqtt_ok:
                     logger.warning("HTTPS progress 兜底失败: %s", exc)
-            if not ws_ok and not mqtt_ok and not https_ok:
+                else:
+                    logger.debug("HTTPS progress 跳过: %s", exc)
+            if not mqtt_ok and not https_ok:
                 release_uplink(progress_mark)
 
         from pathlib import Path as _Path
@@ -577,7 +600,7 @@ def run_once_job(
 
         root = _Path(repo_root) if repo_root else _agent_repo_root()
         result = runner.run(job, on_progress)
-        # 结案：WS 优先 → MQTT → HTTPS 兜底；HTTPS 仍幂等补报告元数据
+        # 结案学箱体：MQTT 优先 → HTTPS 兜底；HTTPS 仍幂等补报告元数据
         proto_status = {
             "success": "OK",
             "aborted": "NG",
@@ -587,71 +610,47 @@ def run_once_job(
 
         end_mark = "end:{0}:{1}".format(job_id, proto_status)
         end_claimed = claim_uplink(end_mark)
-        ws_end_ok = False
         mqtt_end_ok = False
+        https_end_ok = False
         if not end_claimed:
             logger.info("结案已上报过，跳过重复通道 job=%s status=%s", job_id, proto_status)
         else:
             try:
-                from agent import ws_gateway
+                from agent.mqtt_publish import publish_exper_auto_end
 
-                ws_end_ok = bool(
-                    ws_gateway.presence_running()
-                    and ws_gateway.send_json(
-                        {
-                            "type": "SolarEquipment_experautoend_return",
-                            "pythonid": str(client.pythonid or job.get("pythonid") or ""),
-                            "experid": str(job_id),
-                            "status": proto_status,
-                            "fail_reason": result.get("fail_reason") or "",
-                            "result_summary": result.get("result_summary") or {},
-                            "channel": "solar",
-                        }
+                mqtt_end_ok = bool(
+                    publish_exper_auto_end(
+                        pythonid=str(client.pythonid or job.get("pythonid") or ""),
+                        job_id=job_id,
+                        status=proto_status,
+                        fail_reason=str(result.get("fail_reason") or ""),
+                        result_summary=result.get("result_summary")
+                        if isinstance(result.get("result_summary"), dict)
+                        else None,
                     )
                 )
             except Exception as exc:
-                logger.debug("WS auto_end 跳过: %s", exc)
-            if not ws_end_ok:
-                try:
-                    from agent.mqtt_publish import publish_exper_auto_end
-
-                    mqtt_end_ok = bool(
-                        publish_exper_auto_end(
-                            pythonid=str(client.pythonid or job.get("pythonid") or ""),
-                            job_id=job_id,
-                            status=proto_status,
-                            fail_reason=str(result.get("fail_reason") or ""),
-                            result_summary=result.get("result_summary")
-                            if isinstance(result.get("result_summary"), dict)
-                            else None,
-                        )
-                    )
-                except Exception as exc:
-                    logger.debug("MQTT auto_end 跳过: %s", exc)
-            if not ws_end_ok and not mqtt_end_ok:
+                logger.debug("MQTT auto_end 跳过: %s", exc)
+            try:
+                client.done(
+                    job_id,
+                    status=result.get("status") or "failed",
+                    fail_reason=result.get("fail_reason") or "",
+                    result_summary=result.get("result_summary"),
+                    report_meta=None,
+                )
+                https_end_ok = True
+            except Exception as exc:
+                if not mqtt_end_ok:
+                    logger.warning("HTTPS done 兜底失败: %s", exc)
+                else:
+                    logger.debug("HTTPS done 跳过: %s", exc)
+            if not mqtt_end_ok and not https_end_ok:
                 release_uplink(end_mark)
-        if not ws_end_ok and not mqtt_end_ok:
-            try:
-                client.done(
-                    job_id,
-                    status=result.get("status") or "failed",
-                    fail_reason=result.get("fail_reason") or "",
-                    result_summary=result.get("result_summary"),
-                    report_meta=None,
-                )
-            except Exception as exc:
-                logger.warning("HTTPS done 兜底失败: %s", exc)
-        else:
-            try:
-                client.done(
-                    job_id,
-                    status=result.get("status") or "failed",
-                    fail_reason=result.get("fail_reason") or "",
-                    result_summary=result.get("result_summary"),
-                    report_meta=None,
-                )
-            except Exception:
-                pass
+            elif mqtt_end_ok or https_end_ok:
+                # 终态已落库：清当前 job，避免分析/上传期间信号再发 aborted 盖写
+                _current_job_id = None
+        # 结案通道已认领过：后续报告上传仍走 HTTPS，不再重复 done
         # 先收集原始产出，再跑结案分析，最后统一上传（收集失败不阻断分析）
         try:
             from agent.reports import collect_report_files
@@ -722,8 +721,20 @@ def run_once_job(
         logger.info("任务 %s 结案: %s mqtt_end=%s", job_id, result.get("status"), mqtt_end_ok)
     except Exception as exc:
         logger.error("任务 %s 异常: %s\n%s", job_id, exc, traceback.format_exc())
+        fail = str(exc)[:500]
         try:
-            client.done(job_id, status="failed", fail_reason=str(exc)[:500])
+            from agent.mqtt_publish import publish_exper_auto_end
+
+            publish_exper_auto_end(
+                pythonid=str(client.pythonid or job.get("pythonid") or ""),
+                job_id=job_id,
+                status="FAIL",
+                fail_reason=fail,
+            )
+        except Exception:
+            pass
+        try:
+            client.done(job_id, status="failed", fail_reason=fail)
         except Exception:
             pass
     finally:

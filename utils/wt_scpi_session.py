@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Any, Mapping, Optional
 
-from devices.wt_data_collector import WtScpiCollector
+from devices.wt_data_collector import WtScpiCollector, prepare_lock
 from utils.wt_acquire_mode import (
     is_scpi_mode,
     rate_text_from_config,
@@ -18,6 +18,7 @@ from utils.wt_scpi_items import describe_mapping, items_from_wt_config
 _collector: Optional[WtScpiCollector] = None
 _session_lock = threading.Lock()
 _active = False
+_record_hold = False
 _stop_requested = False
 _deadline_ts = 0.0
 _last_csv = ""
@@ -28,8 +29,9 @@ _override_lock = threading.Lock()
 
 
 def reset_session_state():
-    global _active, _stop_requested, _deadline_ts, _last_csv, _last_error
+    global _active, _record_hold, _stop_requested, _deadline_ts, _last_csv, _last_error
     _active = False
+    _record_hold = False
     _stop_requested = False
     _deadline_ts = 0.0
     _last_csv = ""
@@ -39,6 +41,55 @@ def reset_session_state():
 
 def is_active() -> bool:
     return _active
+
+
+def _desktop_test_running():
+    """主程序试验标志。没加载主程序时返回 None，不把单元测试里的占用清掉。"""
+    import sys
+
+    seen = False
+    for name in ("SCPITestWave", "__main__"):
+        mod = sys.modules.get(name)
+        if mod is None or not hasattr(mod, "strTestStatusFlag"):
+            continue
+        seen = True
+        if getattr(mod, "strTestStatusFlag", "") == "运行":
+            return True
+    return False if seen else None
+
+
+def recording_hold() -> bool:
+    """试验已经在配功率计，或正在录波。这段时间数据查看不能改测量项。"""
+    global _record_hold
+    with prepare_lock:
+        if _active:
+            return True
+        if not _record_hold:
+            return False
+        # 试验已经结束（标志不是「运行」）时放开。停在配置成功、测量没走完 finally 也会清掉。
+        if _desktop_test_running() is False:
+            _record_hold = False
+            return False
+        return True
+
+
+def release_record_hold() -> None:
+    """试验结束或强制停采后，数据查看可以重新按勾选读数。"""
+    global _record_hold
+    with prepare_lock:
+        _record_hold = False
+
+
+def configure_live_meter(collector, **kwargs):
+    """数据查看要改测量项时调用。试验占着功率计就返回 None，不写仪器。"""
+    kwargs["keep_save_path"] = True
+    with prepare_lock:
+        if collector is None:
+            return None
+        gathering = getattr(collector, "is_gather", None)
+        if recording_hold() or (gathering is not None and gathering.is_set()):
+            return None
+        return collector.prepare(**kwargs)
 
 
 def set_cloud_measures_override(measures: Optional[dict]) -> None:
@@ -85,6 +136,21 @@ def clear_stop_request() -> None:
     """新一段录波开始前清掉上一轮 WAIT_END 残留的停采标志。"""
     global _stop_requested
     _stop_requested = False
+
+
+def clear_stale_measure_stop(host=None) -> None:
+    """新开一局时清掉上一局「结束试验」留下的停采。
+
+    结束试验会把标志打成 True，让正在录的那一段马上停。
+    下一局若还看着它，第一段会在采集线程刚起来时 0 秒退出、0 行。
+    不要在录波中途调用：当前段的 WAIT_END 靠这个标志提前停。
+    """
+    clear_stop_request()
+    if host is None:
+        return
+    host._wt_async_stop_requested = False
+    host._wt_async_deadline_ts = 0.0
+    host._wt_async_session_active = False
 
 
 def _get_controller():
@@ -175,11 +241,20 @@ def ensure_collector(logger=None) -> Optional[WtScpiCollector]:
 
 def prepare_from_config(config: Mapping, logger=None) -> tuple[bool, str]:
     """Prepare RATE + NUMERIC from Upper_WT_Config dict."""
-    global _last_error
+    global _last_error, _record_hold
     if not is_scpi_mode(config):
         return True, ""
+    # 先占住锁再写 NUMERIC，数据查看要等这一轮写完才能决定改不改。
+    with prepare_lock:
+        return _prepare_from_config_locked(config, logger)
+
+
+def _prepare_from_config_locked(config: Mapping, logger=None) -> tuple[bool, str]:
+    global _last_error, _record_hold
+    _record_hold = True
     collector = ensure_collector(logger)
     if collector is None:
+        _record_hold = False
         _last_error = "WT SCPI 未连接（设备管理中连接功率分析仪）"
         return False, _last_error
     rate = rate_text_from_config(config)
@@ -210,6 +285,7 @@ def prepare_from_config(config: Mapping, logger=None) -> tuple[bool, str]:
     if warnings:
         print(f"[wt_scpi_session] warnings: {warnings}")
     if not ok:
+        _record_hold = False
         _last_error = collector.last_error() or "prepare 失败"
         return False, _last_error
     return True, ""
@@ -230,7 +306,7 @@ def run_measure_blocking(
     ``on_stopped``：停采后、导出前回调（用于先放行 WAIT_END，避免慢导出堵关机）。
     Sets module ``_active`` while running. Caller should set external ``test_status``.
     """
-    global _active, _stop_requested, _deadline_ts, _last_csv, _last_error
+    global _active, _record_hold, _stop_requested, _deadline_ts, _last_csv, _last_error
 
     ok, err = prepare_from_config(config, logger=logger)
     if not ok:
@@ -240,6 +316,7 @@ def run_measure_blocking(
 
     collector = ensure_collector(logger)
     if collector is None:
+        _record_hold = False
         return False
 
     csv_path = resolve_csv_path(config, file_index)
@@ -262,6 +339,7 @@ def run_measure_blocking(
     )
     if not collector.start_gathering():
         _active = False
+        _record_hold = False
         _last_error = collector.last_error() or "start_gathering 失败"
         return False
 
@@ -344,6 +422,7 @@ def run_measure_blocking(
         # 本轮已消费停采请求：必须清零，否则下一段/下一项进门 0.00s 秒退采到 0 行
         _stop_requested = False
         _active = False
+        _record_hold = False
     return exported_ok
 
 
@@ -354,6 +433,7 @@ def stop_and_export(config: Optional[Mapping] = None, file_index: int = 0) -> Op
     collector = _collector
     if collector is None:
         _active = False
+        release_record_hold()
         return None
     collector.stop_gathering()
     path = ""
@@ -362,6 +442,7 @@ def stop_and_export(config: Optional[Mapping] = None, file_index: int = 0) -> Op
     exported = collector.export_to_csv(path or None)
     _last_csv = exported or _last_csv
     _active = False
+    release_record_hold()
     return exported
 
 

@@ -5,6 +5,7 @@
 只接了一台时只读这一台，不另开一条空连接。"""
 from __future__ import annotations
 
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,8 +17,10 @@ from utils.wt_pair_efficiency import (
     auto_range_commands,
     build_paired_table,
     build_wired_table,
-    integration_start_commands,
+    current_item_tokens,
+    current_range_queries,
     integration_stop_commands,
+    measurement_in_range,
     meter_has_work,
     pair_connection_problems,
     write_meter_commands,
@@ -28,6 +31,95 @@ _last_csv = ""
 _last_error = ""
 _segment_lock = threading.Lock()
 _segment_marks: list = []
+
+
+def _query_meter(controller, command: str) -> Optional[str]:
+    for owner in (controller, getattr(controller, "handle", None)):
+        query = getattr(owner, "query", None)
+        if not callable(query):
+            continue
+        try:
+            return str(query(command))
+        except Exception:
+            return None
+    return None
+
+
+def _send_auto_range(controller, model, items) -> list:
+    """按这台真正认识的语法打开自动量程。命令写进日志，下一份工况日志能对上。"""
+    commands = auto_range_commands(model, items)
+    if commands:
+        print("[wt_pair] auto range %s" % " | ".join(commands))
+    return write_meter_commands(controller, commands)
+
+
+def _range_wait_timeout() -> float:
+    raw = os.environ.get("SOLARAUTOTEST_RANGE_WAIT", "")
+    if not str(raw).strip():
+        return 20.0
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 20.0
+
+
+def _meter_error_text(controller) -> str:
+    reply = _query_meter(controller, ":STATUS:ERROR?")
+    if reply is None:
+        return ""
+    text = str(reply).strip().strip('"')
+    head = text.split(",", 1)[0].strip().lstrip("+")
+    if head in {"", "0", "0.0"}:
+        return ""
+    return text
+
+
+def _wait_until_currents_in_range(collector, controller, model, items) -> list:
+    """复位之后打开自动量程，电流不再超量程才允许开积分。
+
+    开积分会把当时的电流档锁死，之后自动量程改不动。
+    档位数字连续两次一样不能当真：小档也会连续读到同一个数。
+    """
+    notes = list(_send_auto_range(controller, model, items) or [])
+    rejected = _meter_error_text(controller)
+    if rejected:
+        print("[wt_pair] auto range rejected %s" % rejected)
+        notes.append(rejected)
+    tokens = current_item_tokens(items)
+    if not tokens or collector is None:
+        return notes
+    deadline = time.time() + _range_wait_timeout()
+    next_send = time.time() + 1.0
+    while True:
+        mapped = {}
+        peek = getattr(collector, "peek_item_map", None)
+        if callable(peek):
+            try:
+                mapped = peek() or {}
+            except Exception as exc:
+                print("[wt_pair] current read failed %s" % exc)
+                mapped = {}
+        bad = [
+            token for token in tokens
+            if not measurement_in_range(mapped.get(token))
+        ]
+        if not bad:
+            print("[wt_pair] current in range")
+            return notes
+        if time.time() >= deadline:
+            ranges = [
+                _query_meter(controller, command) or ""
+                for command in current_range_queries(model, items)
+            ]
+            print(
+                "[wt_pair] current still overrange %s range=%s"
+                % (",".join(bad), ranges)
+            )
+            return notes
+        if time.time() >= next_send:
+            notes.extend(_send_auto_range(controller, model, items) or [])
+            next_send = time.time() + 1.0
+        time.sleep(0.2)
 
 
 def clear_power_segments() -> None:
@@ -114,6 +206,62 @@ def run_side_by_side(left: Callable[[], _T], right: Callable[[], _T]) -> tuple:
         return left_done.result(), right_done.result()
 
 
+def _release_collectors(collectors) -> bool:
+    """两台同时停采。先后停会让还在采的那台多记一段积分。"""
+    items = [collector for collector in collectors if collector is not None]
+    if not items:
+        return True
+    if len(items) == 1:
+        return bool(items[0].release_for_setup())
+    if len(items) == 2:
+        left, right = run_side_by_side(items[0].release_for_setup, items[1].release_for_setup)
+        return bool(left) and bool(right)
+    return all(collector.release_for_setup() for collector in items)
+
+
+def _freeze_integration(jobs) -> list:
+    """读线程退出后，两台一起停积分，把 WP 冻在同一时刻。"""
+    pending = [job for job in jobs if job.get("integrated")]
+    if not pending:
+        return []
+
+    def _stop(job):
+        notes = write_meter_commands(job["controller"], integration_stop_commands())
+        if not notes:
+            job["integrated"] = False
+        return notes
+
+    if len(pending) == 1:
+        return list(_stop(pending[0]) or [])
+    if len(pending) == 2:
+        left, right = run_side_by_side(lambda: _stop(pending[0]), lambda: _stop(pending[1]))
+        return list(left or []) + list(right or [])
+    notes = []
+    for job in pending:
+        notes.extend(_stop(job) or [])
+    return notes
+
+
+def _sample_frozen(collectors) -> None:
+    """积分停住后再各读一拍。这时的 WP 才是共同结束值。"""
+    items = [collector for collector in collectors if collector is not None]
+
+    def _once(collector):
+        try:
+            collector.sample_once()
+        except Exception as exc:
+            print("[wt_pair] 停积分后补读失败: %s" % exc)
+        return True
+
+    if len(items) == 1:
+        _once(items[0])
+    elif len(items) == 2:
+        run_side_by_side(lambda: _once(items[0]), lambda: _once(items[1]))
+    else:
+        for collector in items:
+            _once(collector)
+
+
 def run_pair_blocking(
     config: Mapping,
     *,
@@ -190,35 +338,48 @@ def run_pair_blocking(
         if not ac_items or not dc_items:
             _last_error = "仪器没有接受测量项"
             return False
-        if pair.get("auto_range"):
-            ac_range, dc_range = run_side_by_side(
-                lambda: write_meter_commands(
-                    ac_controller, auto_range_commands(ac_side.get("model"), ac_items)
-                ),
-                lambda: write_meter_commands(
-                    dc_controller, auto_range_commands(dc_side.get("model"), dc_items)
-                ),
-            )
-            arm_warnings.extend(ac_range)
-            arm_warnings.extend(dc_range)
         if arm_warnings or ac_warn or dc_warn:
             print("[wt_pair] warnings arm=%s ac=%s dc=%s" % (arm_warnings, ac_warn, dc_warn))
-        def _start_ac():
+
+        def _reset_ac():
             nonlocal ac_integrated
             ac_integrated = True
-            return write_meter_commands(ac_controller, integration_start_commands())
+            return write_meter_commands(ac_controller, [":INTEGRATE:RESET"])
 
-        def _start_dc():
+        def _reset_dc():
             nonlocal dc_integrated
             dc_integrated = True
-            return write_meter_commands(dc_controller, integration_start_commands())
+            return write_meter_commands(dc_controller, [":INTEGRATE:RESET"])
 
-        ac_integ, dc_integ = run_side_by_side(_start_ac, _start_dc)
+        ac_reset, dc_reset = run_side_by_side(_reset_ac, _reset_dc)
+        reset_warnings = list(ac_reset) + list(dc_reset)
+        if reset_warnings:
+            _last_error = "积分未能复位：" + "；".join(reset_warnings)
+            return False
+        # 停着的积分改不了自动量程。先复位，再打开，电流进档之后才开始。
+        # 一开始就锁档的话，后面整段电流和功率都是超量程。
+        ac_wait, dc_wait = run_side_by_side(
+            lambda: _wait_until_currents_in_range(
+                ac, ac_controller, ac_side.get("model"), ac_items
+            ),
+            lambda: _wait_until_currents_in_range(
+                dc, dc_controller, dc_side.get("model"), dc_items
+            ),
+        )
+        for notes in (ac_wait, dc_wait):
+            arm_warnings.extend(notes or [])
+        if arm_warnings:
+            print("[wt_pair] auto range notes %s" % arm_warnings)
+        ac_integ, dc_integ = run_side_by_side(
+            lambda: write_meter_commands(ac_controller, [":INTEGRATE:START"]),
+            lambda: write_meter_commands(dc_controller, [":INTEGRATE:START"]),
+        )
         integ_warnings = list(ac_integ) + list(dc_integ)
         if integ_warnings:
             _last_error = "积分未能开始：" + "；".join(integ_warnings)
             return False
-        if not ac.start_gathering() or not dc.start_gathering():
+        ac_started, dc_started = run_side_by_side(ac.start_gathering, dc.start_gathering)
+        if not ac_started or not dc_started:
             _last_error = ac.last_error() or dc.last_error() or "两台功率计未能开始采集"
             return False
 
@@ -237,9 +398,25 @@ def run_pair_blocking(
             except Exception as exc:
                 print("[wt_pair] on_stopped failed: %s" % exc)
 
-        if not ac.release_for_setup() or not dc.release_for_setup():
+        if not _release_collectors((ac, dc)):
             _last_error = "功率计读线程没有退出"
             return False
+        freeze_notes = []
+        if ac_integrated or dc_integrated:
+            freeze_jobs = []
+            if ac_integrated:
+                freeze_jobs.append({"integrated": True, "controller": ac_controller, "flag": "ac"})
+            if dc_integrated:
+                freeze_jobs.append({"integrated": True, "controller": dc_controller, "flag": "dc"})
+            freeze_notes = _freeze_integration(freeze_jobs)
+            for job in freeze_jobs:
+                if job.get("flag") == "ac" and not job.get("integrated"):
+                    ac_integrated = False
+                if job.get("flag") == "dc" and not job.get("integrated"):
+                    dc_integrated = False
+        if freeze_notes:
+            print("[wt_pair] 积分停止未完成: %s" % "；".join(freeze_notes))
+        _sample_frozen((ac, dc))
         ac_rows = ac.get_rows()
         dc_rows = dc.get_rows()
         header, table, eta = build_paired_table(
@@ -340,24 +517,39 @@ def _run_wired_blocking(
                 _last_error = job["collector"].last_error() or "功率计准备失败"
                 return False
             job["items"] = got
-        if pair.get("auto_range"):
-            def _range(job):
-                return write_meter_commands(
-                    job["controller"],
-                    auto_range_commands(job["meter"].get("model"), job["items"]),
-                )
 
-            if len(jobs) == 1:
-                warnings.extend(_range(jobs[0]))
-            else:
-                for notes in run_side_by_side(lambda: _range(jobs[0]), lambda: _range(jobs[1])):
-                    warnings.extend(notes)
+        def _reset(job):
+            job["integrated"] = True
+            return write_meter_commands(job["controller"], [":INTEGRATE:RESET"])
+
+        if len(jobs) == 1:
+            reset_notes = _reset(jobs[0])
+        else:
+            reset_notes = []
+            for notes in run_side_by_side(lambda: _reset(jobs[0]), lambda: _reset(jobs[1])):
+                reset_notes.extend(notes)
+        if reset_notes:
+            _last_error = "积分未能复位：" + "；".join(reset_notes)
+            return False
+
+        def _arm(job):
+            return _wait_until_currents_in_range(
+                job["collector"],
+                job["controller"],
+                job["meter"].get("model"),
+                job["items"],
+            )
+
+        if len(jobs) == 1:
+            warnings.extend(_arm(jobs[0]))
+        else:
+            for notes in run_side_by_side(lambda: _arm(jobs[0]), lambda: _arm(jobs[1])):
+                warnings.extend(notes or [])
         if warnings:
             print("[wt_pair] warnings %s" % warnings)
 
         def _start(job):
-            job["integrated"] = True
-            return write_meter_commands(job["controller"], integration_start_commands())
+            return write_meter_commands(job["controller"], [":INTEGRATE:START"])
 
         if len(jobs) == 1:
             integ_notes = _start(jobs[0])
@@ -368,10 +560,23 @@ def _run_wired_blocking(
         if integ_notes:
             _last_error = "积分未能开始：" + "；".join(integ_notes)
             return False
-        for job in jobs:
-            if not job["collector"].start_gathering():
-                _last_error = job["collector"].last_error() or "功率计未能开始采集"
-                return False
+        started = []
+        if len(jobs) == 1:
+            started = [jobs[0]["collector"].start_gathering()]
+        elif len(jobs) == 2:
+            started = list(run_side_by_side(
+                jobs[0]["collector"].start_gathering,
+                jobs[1]["collector"].start_gathering,
+            ))
+        else:
+            started = [job["collector"].start_gathering() for job in jobs]
+        if not all(started):
+            _last_error = "功率计未能开始采集"
+            for job, ok in zip(jobs, started):
+                if not ok:
+                    _last_error = job["collector"].last_error() or _last_error
+                    break
+            return False
         deadline = time.time() + _stop_seconds(config)
         while True:
             if callable(stop_event_check) and stop_event_check():
@@ -386,10 +591,13 @@ def _run_wired_blocking(
                 on_stopped()
             except Exception as exc:
                 print("[wt_pair] on_stopped failed: %s" % exc)
-        for job in jobs:
-            if not job["collector"].release_for_setup():
-                _last_error = "功率计读线程没有退出"
-                return False
+        if not _release_collectors([job["collector"] for job in jobs]):
+            _last_error = "功率计读线程没有退出"
+            return False
+        freeze_notes = _freeze_integration(jobs)
+        if freeze_notes:
+            print("[wt_pair] 积分停止未完成: %s" % "；".join(freeze_notes))
+        _sample_frozen([job["collector"] for job in jobs])
         recordings = []
         for job in jobs:
             slot = str(job["meter"].get("slot") or "")
@@ -403,6 +611,9 @@ def _run_wired_blocking(
                 "gather_start": float(getattr(job["collector"], "_gather_start", 0.0) or 0.0),
             })
         header, table, eta = build_wired_table(recordings, segments=power_segment_windows())
+        from utils.wt_pair_efficiency import as_viewer_csv
+
+        header, table = as_viewer_csv(header, table)
         csv_path = resolve_csv_path(config, file_index)
         if len(table) < 2 or not csv_path:
             _last_error = "功率计采点不足，未生成 CSV"

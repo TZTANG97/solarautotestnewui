@@ -182,7 +182,8 @@ def list_voltprotect10min_standard_options() -> List[Dict[str, str]]:
     rows = [dict(x) for x in VOLTPROTECT10MIN_STANDARD_OPTIONS]
     from utils.iot_stress_defaults import stress_options
     rows.extend(stress_options("voltprotect10min"))
-    return rows
+    from utils.utoo_standards import catalog_or_fallback
+    return catalog_or_fallback('voltprotect10min', rows)
 
 
 def normalize_voltprotect10min_standard_id(raw: Optional[str]) -> str:
@@ -193,6 +194,10 @@ def normalize_voltprotect10min_standard_id(raw: Optional[str]) -> str:
     s = canonical_stress_id(s)
     if s in VOLTPROTECT10MIN_STANDARD_DEFAULTS or has_stress("voltprotect10min", s):
         return s
+    from utils.utoo_standards import accept_catalog_id
+    catalog_id = accept_catalog_id(raw)
+    if catalog_id:
+        return catalog_id
     return ""
 
 
@@ -219,10 +224,12 @@ def apply_voltprotect10min_standard_to_widgets(
     force: bool = False,
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
-    sid = normalize_voltprotect10min_standard_id(standard_id) or "thai"
+    stored = normalize_voltprotect10min_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
     defaults = stress_widgets("voltprotect10min", sid) or VOLTPROTECT10MIN_STANDARD_DEFAULTS.get(sid) or {}
-    out["solarStandard"] = sid
+    out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:
             out[k] = v

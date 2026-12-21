@@ -41,6 +41,8 @@ DEFAULT_WT_ITEMS = (
 
 # 正在录波的采集器，按功率计控制器区分。实时页只读这里的最新行。
 _gathering_by_ctrl: Dict[int, "WtScpiCollector"] = {}
+# 试验配测量项和数据查看配测量项共用这把锁，避免两套 NUMERIC 写到一起。
+prepare_lock = threading.RLock()
 
 
 def gathering_collector(ctrl):
@@ -114,11 +116,42 @@ class WtScpiCollector:
         save_path: str = "",
         header_style: str = "",
         scaling_commands: Optional[Sequence[str]] = None,
+        keep_save_path: bool = False,
     ) -> Tuple[bool, List[str], List[str]]:
         """Configure RATE + NUMERIC items. Returns (ok, items, warnings)."""
+        with prepare_lock:
+            return self._prepare_locked(
+                items,
+                rate_text,
+                save_path,
+                header_style,
+                scaling_commands,
+                keep_save_path,
+            )
+
+    def _prepare_locked(
+        self,
+        items: Optional[Sequence[str]],
+        rate_text: str,
+        save_path: str,
+        header_style: str,
+        scaling_commands: Optional[Sequence[str]],
+        keep_save_path: bool,
+    ) -> Tuple[bool, List[str], List[str]]:
+        if self.is_gather.is_set():
+            self._last_error = "试验正在录波，不能改测量项"
+            return False, [], [self._last_error]
+        if keep_save_path:
+            from utils.wt_scpi_session import recording_hold
+
+            if recording_hold():
+                self._last_error = "试验进行中，不能改测量项"
+                return False, [], [self._last_error]
         self._warnings = []
         self._last_error = ""
-        self._save_path = save_path or ""
+        # 数据查看只改测量项来读数，不能清掉试验已经定好的 CSV 路径。
+        if not keep_save_path:
+            self._save_path = save_path or ""
         self._rate_ms = snap_rate_ms(parse_rate_ms(rate_text))
         wanted = list(items) if items else list(DEFAULT_WT_ITEMS)
 
@@ -222,12 +255,7 @@ class WtScpiCollector:
             return None
         return float(self._gather_start) + float(row[0])
 
-    def latest_item_map(self) -> Dict[str, float]:
-        """最新一行按 NUMERIC item 名映射（如 URMS,1）。"""
-        row = self.latest_row()
-        if not row:
-            return {}
-        _t, values = row
+    def _map_items(self, values: Sequence[float]) -> Dict[str, float]:
         items = list(self._items or [])
         out: Dict[str, float] = {}
         for i, token in enumerate(items):
@@ -238,6 +266,23 @@ class WtScpiCollector:
                 continue
             out[str(token).strip().upper()] = float(v)
         return out
+
+    def latest_item_map(self) -> Dict[str, float]:
+        """最新一行按 NUMERIC item 名映射（如 URMS,1）。"""
+        row = self.latest_row()
+        if not row:
+            return {}
+        return self._map_items(row[1])
+
+    def peek_item_map(self) -> Dict[str, float]:
+        """读一帧当前 NUMERIC。不写入录波缓冲，也不产生 CSV。"""
+        raw = self._query(":NUMERIC:NORMAL:VALUE?")
+        if not raw:
+            return {}
+        values = self._parse_values(raw)
+        if not values:
+            return {}
+        return self._map_items(values)
 
     def latest_cloud_measures(self) -> Optional[Dict[str, float]]:
         """映射为云端曲线字段 u_rms / i_rms / p / freq。"""
@@ -432,7 +477,7 @@ class WtScpiCollector:
 
     def _setup_numeric_items(self, wanted: Sequence[str]) -> List[str]:
         """Program ITEM1..N; drop items the instrument rejects."""
-        from utils.wt_scpi_items import item_echo_matches
+        from utils.wt_scpi_items import item_echo_matches, sigma_fallback_token
 
         if not self._write(":NUMERIC:FORMAT ASCII"):
             return []
@@ -453,8 +498,15 @@ class WtScpiCollector:
             # WH 回成 WP、长名回成短名都算接受。列名仍用下发的 token，不改成回读串。
             if item_echo_matches(token, check):
                 accepted.append(token)
-            else:
-                self._warnings.append(f"ITEM{index} 未接受 {token!r} (reply={check!r})")
+                continue
+            fallback = sigma_fallback_token(token)
+            if fallback and self._write(f":NUMERIC:NORMAL:ITEM{index} {fallback}"):
+                retry = self._query(f":NUMERIC:NORMAL:ITEM{index}?")
+                if retry is not None and item_echo_matches(fallback, retry):
+                    accepted.append(fallback)
+                    continue
+                check = retry or check
+            self._warnings.append(f"ITEM{index} 未接受 {token!r} (reply={check!r})")
 
         if not accepted:
             self._last_error = "没有任何 NUMERIC ITEM 被仪器接受"

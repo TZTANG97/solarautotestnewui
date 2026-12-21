@@ -98,7 +98,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         topLayout.addWidget(stdLabel)
         self.comboBox_SolarStandard = QtWidgets.QComboBox()
         self.comboBox_SolarStandard.setObjectName("comboBox_SolarStandard")
-        self.comboBox_SolarStandard.setFixedWidth(168)
+        self.comboBox_SolarStandard.setFixedWidth(280)
         self.comboBox_SolarStandard.setStyleSheet(
             "QComboBox { font-size: 12px; padding: 2px 6px; background: white; }"
         )
@@ -110,7 +110,7 @@ class Ui_Dialog_thaistaticmppttest(object):
         except Exception:
             self.comboBox_SolarStandard.addItem("泰国 PEA/MEA（现行）", "thai")
         self.comboBox_SolarStandard.setCurrentIndex(0)
-        self._solar_standard = "thai"
+        self._solar_standard = str(self.comboBox_SolarStandard.currentData() or "thai")
         self.comboBox_SolarStandard.currentIndexChanged.connect(self._on_solar_standard_changed)
         topLayout.addWidget(self.comboBox_SolarStandard)
 
@@ -727,9 +727,10 @@ class Ui_Dialog_thaistaticmppttest(object):
             except (TypeError, ValueError):
                 return
             if not keep_imp:
-                _write("textEdit_BS_%s_Imp" % band, "%.8g" % ends["imp"])
-            _write("textEdit_BS_%s_Voc" % band, "%.8g" % ends["voc"])
-            _write("textEdit_BS_%s_Isc" % band, "%.8g" % ends["isc"])
+                # 8 位有效数字会把 10000W/900V 截成 11.111111，10% 下发变成 0.99999999kW。
+                _write("textEdit_BS_%s_Imp" % band, "%.16g" % ends["imp"])
+            _write("textEdit_BS_%s_Voc" % band, "%.16g" % ends["voc"])
+            _write("textEdit_BS_%s_Isc" % band, "%.16g" % ends["isc"])
 
         def _apply_shared_pmpp():
             if self._bs_lock:

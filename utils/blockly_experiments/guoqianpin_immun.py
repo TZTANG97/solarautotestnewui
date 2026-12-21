@@ -5,9 +5,14 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.blockly_experiments.ovuf import (
+    _muted,
+    apply_boot,
+    apply_named_pairs,
     bench_boot_row,
     chroma_flag,
+    enabled_steps,
     prepare_bench_ui,
+    split_power_program,
     _finish,
 )
 
@@ -34,10 +39,24 @@ def plan_rows(
     from utils.reconnect_blockly import plan_reconnect_rows
     from utils.time_helpers import SetTimeFunction
 
-    base = plan_reconnect_rows(actions, store, context)
+    power, program = split_power_program(actions)
+    base = plan_reconnect_rows(power, store, context)
     if base[2]:
         return base
-    ui = prepare_bench_ui(Ui_Dialog_thaiguoqianpin_immun, actions, context)
+    ui = prepare_bench_ui(Ui_Dialog_thaiguoqianpin_immun, power, context)
+    names = []
+    for step in enabled_steps(ui, range(3, 12)):
+        names.append(
+            (
+                "textEdit_S%d_AC_FR_Start" % step,
+                "textEdit_S%d_AC_FR_End" % step,
+                "textEdit_S%d_TIME" % step,
+                "comboBox_S%d_TIME" % step,
+            )
+        )
+    with _muted(ui):
+        apply_boot(ui, program, 0, "textEdit_S1_TIME", "comboBox_S1_TIME")
+        apply_named_pairs(ui, program, names)
     phase = ui.comboBox_S1_AC_2.currentText()
     chroma = chroma_flag(context)
     rate_s = None

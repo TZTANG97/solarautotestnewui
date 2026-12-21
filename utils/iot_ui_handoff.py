@@ -1886,6 +1886,14 @@ class IotUiHandoffService(QObject):
         except Exception:
             pass
         try:
+            from utils.conversion_efficiency_report import write_report_for_finished_job
+
+            written = write_report_for_finished_job(result, aw)
+            if written:
+                self._log(f"转换效率报告 {written}")
+        except Exception as exc:
+            self._log(f"转换效率报告跳过: {exc}")
+        try:
             self._attach_report_files(result, job_id)
         except Exception:
             pass

@@ -126,7 +126,8 @@ def list_frequencyadaptability_standard_options() -> List[Dict[str, str]]:
     rows = [dict(x) for x in FREQUENCYADAPTABILITY_STANDARD_OPTIONS]
     from utils.iot_stress_defaults import stress_options
     rows.extend(stress_options("frequencyadaptability"))
-    return rows
+    from utils.utoo_standards import catalog_or_fallback
+    return catalog_or_fallback('frequencyadaptability', rows)
 
 
 def normalize_frequencyadaptability_standard_id(raw: Optional[str]) -> str:
@@ -137,6 +138,10 @@ def normalize_frequencyadaptability_standard_id(raw: Optional[str]) -> str:
     s = canonical_stress_id(s)
     if s in FREQUENCYADAPTABILITY_STANDARD_DEFAULTS or has_stress("frequencyadaptability", s):
         return s
+    from utils.utoo_standards import accept_catalog_id
+    catalog_id = accept_catalog_id(raw)
+    if catalog_id:
+        return catalog_id
     return ""
 
 
@@ -163,10 +168,12 @@ def apply_frequencyadaptability_standard_to_widgets(
     force: bool = False,
 ) -> Dict[str, Any]:
     out = dict(widgets or {})
-    sid = normalize_frequencyadaptability_standard_id(standard_id) or "thai"
+    stored = normalize_frequencyadaptability_standard_id(standard_id) or "thai"
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
     defaults = stress_widgets("frequencyadaptability", sid) or FREQUENCYADAPTABILITY_STANDARD_DEFAULTS.get(sid) or {}
-    out["solarStandard"] = sid
+    out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:
             out[k] = v

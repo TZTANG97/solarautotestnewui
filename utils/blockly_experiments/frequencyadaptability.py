@@ -5,8 +5,14 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.blockly_experiments.ovuf import (
+    _muted,
+    apply_boot,
+    apply_named_pairs,
     bench_boot_row,
+    enabled_steps,
+    page_on,
     prepare_bench_ui,
+    split_power_program,
     _finish,
 )
 
@@ -25,10 +31,35 @@ def plan_rows(
     )
     from utils.reconnect_blockly import plan_reconnect_rows
 
-    base = plan_reconnect_rows(actions, store, context)
+    power, program = split_power_program(actions)
+    base = plan_reconnect_rows(power, store, context)
     if base[2]:
         return base
-    ui = prepare_bench_ui(Ui_Dialog_thaifrequencyadaptability, actions, context)
+    ui = prepare_bench_ui(Ui_Dialog_thaifrequencyadaptability, power, context)
+    names = []
+    if page_on(ui, "checkBox_guopin_page", True):
+        for step in enabled_steps(ui, range(3, 12)):
+            names.append(
+                (
+                    "textEdit_S%d_freq_start_guopin" % step,
+                    "textEdit_S%d_freq_end_guopin" % step,
+                    "textEdit_S%d_test_duration_guopin" % step,
+                    "comboBox_S%d_test_time_unit_guopin" % step,
+                )
+            )
+    if page_on(ui, "checkBox_qianpin_page", False):
+        for step in enabled_steps(ui, range(12, 21)):
+            names.append(
+                (
+                    "textEdit_S%d_freq_start_qianpin" % step,
+                    "textEdit_S%d_freq_end_qianpin" % step,
+                    "textEdit_S%d_test_duration_qianpin" % step,
+                    "comboBox_S%d_test_time_unit_qianpin" % step,
+                )
+            )
+    with _muted(ui):
+        apply_boot(ui, program, 0, "textEdit_S1_TIME", "comboBox_S1_TIME")
+        apply_named_pairs(ui, program, names)
     phase = ui.comboBox_S1_AC_2.currentText()
     ok, err, rate_interval_s, per_second = read_update_rate(ui)
     if not ok:

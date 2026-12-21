@@ -16,6 +16,63 @@ POWER_PERCENTS = tuple(pct for _name, pct in PN_PERCENT_CHECKS)
 # 指导书从轻载走到满载。勾选表本身是 100% 在前，这里只改转换效率的执行顺序。
 SOP_POWER_ORDER = (5.0, 10.0, 20.0, 25.0, 30.0, 50.0, 75.0, 100.0)
 FILE_PREFIX = "ConvEff"
+# CGC/GF035：ΔU = 最大 − 最小。五档从高到低，中间三档不手填。
+CONV_VOLTAGE_BANDS = ("Vmax", "V70", "V50", "V30", "Vmin")
+_CONV_LEVEL_KEY = {"Max": "Vmax", "U07": "V70", "U05": "V50", "U03": "V30", "Min": "Vmin"}
+
+
+def estimate_conversion_duration(
+    power_minutes,
+    *,
+    band_count: int = 5,
+    segment_wait_s: float = 0.0,
+) -> Dict[str, float]:
+    """预计总时长按总工况算：每个勾选功率点都要在每个电压档各测一次。
+
+    段与段之间的等待只加在相邻工况之间。第一段前面没有这段等待。
+    """
+    minutes = []
+    for item in power_minutes or []:
+        try:
+            value = float(item)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            minutes.append(value)
+    bands = max(0, int(band_count or 0))
+    conditions = len(minutes) * bands
+    measure_min = sum(minutes) * bands
+    try:
+        wait_s = max(0.0, float(segment_wait_s or 0.0))
+    except (TypeError, ValueError):
+        wait_s = 0.0
+    wait_min = 0.0 if conditions <= 1 else (conditions - 1) * wait_s / 60.0
+    return {
+        "conditions": float(conditions),
+        "power_count": float(len(minutes)),
+        "band_count": float(bands),
+        "measure_min": measure_min,
+        "wait_min": wait_min,
+        "total_min": measure_min + wait_min,
+    }
+
+
+def format_conversion_duration(estimate: Dict[str, float], segment_wait_s: float = 0.0) -> str:
+    total = float(estimate.get("total_min") or 0.0)
+    conditions = int(estimate.get("conditions") or 0)
+    powers = int(estimate.get("power_count") or 0)
+    bands = int(estimate.get("band_count") or 0)
+    measure = float(estimate.get("measure_min") or 0.0)
+    wait_min = float(estimate.get("wait_min") or 0.0)
+    total_text = ("%g" % round(total, 1)) if abs(total - round(total)) > 0.05 else ("%.0f" % round(total))
+    text = (
+        "预计总时长 ≈ %s min（%.2f h）= 总工况 %d 个（勾选功率点 %d × 电压档 %d）"
+        % (total_text, total / 60.0, conditions, powers, bands)
+    )
+    if wait_min > 0:
+        text += "，测量 %.1f min，段间等待 %.1f min" % (measure, wait_min)
+    text += "。功率和测量时间可在表里改。"
+    return text
 
 
 def retag_static_mppt_plan(plan: Dict[str, Any], prefix: str = FILE_PREFIX) -> Dict[str, Any]:
@@ -134,10 +191,118 @@ def segment_gap_01s_from_ui(ui) -> int:
     return int(round(seconds * 10.0))
 
 
+def conversion_voltage_points(vmin: float, vmax: float) -> List[Dict[str, Any]]:
+    """五个电压档。只认最小和最大，中间三档按 ΔU 的 0.7、0.5、0.3 计算。"""
+    from utils.en50530_static_mppt import LEVELS, level_vmp
+
+    low = float(vmin)
+    high = float(vmax)
+    points: List[Dict[str, Any]] = []
+    for key, label, ratio in LEVELS:
+        points.append({
+            "band": _CONV_LEVEL_KEY[key],
+            "label": label,
+            "vmp": level_vmp(low, high, ratio),
+        })
+    return points
+
+
+def _widget_text(widget) -> str:
+    if widget is None:
+        return ""
+    if hasattr(widget, "text"):
+        return str(widget.text() or "").strip()
+    try:
+        return str(widget.toPlainText() or "").strip()
+    except Exception:
+        return ""
+
+
+def _set_plain(widget, text: str) -> None:
+    if widget is None:
+        return
+    if hasattr(widget, "setPlainText"):
+        widget.blockSignals(True)
+        widget.setPlainText(text)
+        widget.blockSignals(False)
+        return
+    if hasattr(widget, "setText"):
+        widget.blockSignals(True)
+        widget.setText(text)
+        widget.blockSignals(False)
+
+
+def _ensure_plain(ui, name: str):
+    widget = getattr(ui, name, None)
+    if widget is not None:
+        return widget
+    from PyQt5 import QtWidgets
+
+    host = getattr(ui, "stackedWidget", None)
+    parent = host.window() if host is not None else None
+    widget = QtWidgets.QTextEdit(parent)
+    widget.setObjectName(name)
+    widget.hide()
+    setattr(ui, name, widget)
+    return widget
+
+
+def ensure_conversion_band_widgets(ui) -> None:
+    """五档勾选。原有 Vmin/Vmax 保持用户勾选；新的三档缺了才补上并默认勾选。"""
+    from PyQt5 import QtWidgets
+
+    from utils.dc_channels import channel_numbers
+
+    host = getattr(ui, "stackedWidget", None)
+    parent = host.window() if host is not None else None
+    for channel in channel_numbers():
+        for band in CONV_VOLTAGE_BANDS:
+            name = "checkBox_S1_DC%d_%s" % (channel, band)
+            box = getattr(ui, name, None)
+            if box is None:
+                box = QtWidgets.QCheckBox(parent)
+                box.setObjectName(name)
+                box.setChecked(True)
+                box.hide()
+                setattr(ui, name, box)
+            for suffix in ("Vmp", "Imp", "Voc", "Isc"):
+                _ensure_plain(ui, "textEdit_BS_%s_%s" % (band, suffix))
+
+
+def sync_conversion_curve_fields(ui) -> None:
+    """按当前最小、最大和填充因子，把五档 IV 写进下发用的字段。"""
+    from utils.bluesight_static_curve import endpoints_from_pmpp
+
+    ensure_conversion_band_widgets(ui)
+    panel = getattr(ui, "staticMpptPanel", None)
+    if panel is not None and hasattr(panel, "pmpp_w"):
+        pmpp_w = float(panel.pmpp_w())
+        ff = float(panel.fill_factor())
+    else:
+        pmpp_w = float(_widget_text(getattr(ui, "textEdit_Static_pmpp_w", None)) or "0")
+        ff = float(_widget_text(getattr(ui, "textEdit_Conv_FF", None)) or _widget_text(getattr(ui, "textEdit_BS_FF", None)) or "0.85")
+    vmin = float(_widget_text(getattr(panel, "textEdit_Static_vmin", None) if panel is not None else None) or _widget_text(getattr(ui, "textEdit_Static_vmin", None)) or "0")
+    vmax = float(_widget_text(getattr(panel, "textEdit_Static_vmax", None) if panel is not None else None) or _widget_text(getattr(ui, "textEdit_Static_vmax", None)) or "0")
+    ff_box = getattr(ui, "textEdit_BS_FF", None)
+    _set_plain(ff_box, "%g" % ff)
+    for point in conversion_voltage_points(vmin, vmax):
+        ends = endpoints_from_pmpp(point["vmp"], pmpp_w / 1000.0, ff)
+        band = point["band"]
+        _set_plain(_ensure_plain(ui, "textEdit_BS_%s_Vmp" % band), "%.16g" % ends["vmp"])
+        _set_plain(_ensure_plain(ui, "textEdit_BS_%s_Imp" % band), "%.16g" % ends["imp"])
+        _set_plain(_ensure_plain(ui, "textEdit_BS_%s_Voc" % band), "%.16g" % ends["voc"])
+        _set_plain(_ensure_plain(ui, "textEdit_BS_%s_Isc" % band), "%.16g" % ends["isc"])
+
+
 def build_conversion_efficiency_plan(ui, **kwargs) -> Dict[str, Any]:
     """功率从 5% 走到 100%。每个功率段单独录一个文件，两台仍写进这一个文件。"""
     from utils.wt_recording_mode import MODE_SPLIT
 
+    try:
+        sync_conversion_curve_fields(ui)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "最小/最大电压、Pmpp 或填充因子格式错误"}
+    kwargs["voltage_bands"] = CONV_VOLTAGE_BANDS
     if "pn_order" not in kwargs:
         kwargs["pn_order"] = SOP_POWER_ORDER
     # 静态 MPPT 启机用额定 100%。转换效率要从 5% 轻载走起，不能先打满。
@@ -210,6 +375,31 @@ def stop_time_for_segment(measure_01s) -> str:
     hours, rem = divmod(stop_sec, 3600)
     minutes, seconds = divmod(rem, 60)
     return "%02d:%02d:%02d" % (hours, minutes, seconds)
+
+
+def describe_startup_power(point_metas, rated_w=0.0) -> str:
+    """告诉操作员第一下写的是轻载，不是额定功率。"""
+    if not point_metas:
+        return ""
+    first = point_metas[0] or {}
+    try:
+        pct = float(first.get("pn_pct") or 0)
+        watts = float(first.get("p_w") or 0)
+        rated = float(rated_w or 0)
+    except (TypeError, ValueError):
+        return ""
+    if pct <= 0:
+        return ""
+    # 启机曲线按勾选百分比，不按表里改过的那一格。说明跟第一下写入走。
+    nominal = rated * pct / 100.0 if rated > 0 else watts
+    if nominal <= 0:
+        return ""
+    text = "先从 %g%% 写起，这一档 %.3f kW" % (pct, nominal / 1000.0)
+    if rated > 0 and watts > 0 and abs(watts - nominal) > 1.0:
+        text += "（表里这一行是 %.3f kW，启机曲线仍按 %g%%）" % (watts / 1000.0, pct)
+    elif rated > 0:
+        text += "（额定 %.3f kW，100%% 那一点才写满额定）" % (rated / 1000.0)
+    return text
 
 
 def stop_time_for_measure(measure_01s) -> str:
