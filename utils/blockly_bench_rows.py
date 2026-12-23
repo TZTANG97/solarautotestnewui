@@ -35,11 +35,29 @@ def test_key_from_block(key: Any) -> str:
     return text
 
 
-def recording_names(test_key: str, continuous: bool, step_nos: Sequence[int]) -> List[str]:
+def recording_names(
+    test_key: str,
+    continuous: bool,
+    step_nos: Sequence[int],
+    ctx: Optional[Dict[str, Any]] = None,
+) -> List[str]:
     key = test_key_from_block(test_key) or "reconnect"
     if key in ("reconnect", "chonglian", "重连"):
         mode = MODE_CONTINUOUS if continuous else MODE_SPLIT
         return reconnect_recommended_filenames(list(step_nos) or [3], mode)
+    if key in ("staticqu", "static_qu") and not continuous:
+        from utils.dynamic_qu_commands import parse_voltage_ladder
+        from utils.staticqu_recording import split_filenames_from_percents
+
+        bag = dict(ctx or {})
+        nested = bag.get("widgets")
+        if isinstance(nested, dict):
+            merged = dict(nested)
+            merged.update(bag)
+            bag = merged
+        percents = parse_voltage_ladder(bag.get("textEdit_VoltageLadder") or "")
+        if percents:
+            return split_filenames_from_percents(percents)
     if continuous:
         return [continuous_filename_for_test(key)]
     return [continuous_filename_for_test(key)]
@@ -54,7 +72,7 @@ def wt_config_row(
 ) -> List[Any]:
     """功率计配置行。文件名与对话框连续录/分开录一致，采集走 SCPI，不依赖 WTViewer 宏。"""
     body = ctx or {}
-    names = recording_names(test_key, continuous, step_nos)
+    names = recording_names(test_key, continuous, step_nos, ctx=body)
     config = {
         "textEdit_FileNameList": ",".join(names),
         "comboBox_AutoSave": 1,

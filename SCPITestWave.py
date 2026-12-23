@@ -7153,6 +7153,149 @@ def thaidianyashanbianAppend():
     thaidianyashanbianSend()
     commit_append_if_success(globals(), '电压闪变', _prev_setting)
 
+def _flicker_gt75_seconds(text_edit, unit_combo, default_s):
+    raw = ""
+    try:
+        raw = text_edit.toPlainText().strip()
+    except Exception:
+        raw = ""
+    try:
+        value = float(raw) if raw else float(default_s)
+    except (TypeError, ValueError):
+        value = float(default_s)
+    unit = ""
+    try:
+        unit = unit_combo.currentText()
+    except Exception:
+        unit = ""
+    if unit == "分钟":
+        return value * 60.0
+    if unit == "毫秒":
+        return value / 1000.0
+    return value
+
+
+def _append_flicker_gt75_commands(dc_error_messages):
+    """>75A：按功率档改直流、分文件录德威创。不改 IEC 闪变命令。"""
+    global strArrayTest
+    from utils.flicker_gt75 import parse_levels, plan_gt75_steps, seconds_to_ticks
+
+    ui_dlg = uiThaiDianYaShanBian
+    levels = parse_levels(ui_dlg.textEdit_GT75_LEVELS.toPlainText())
+    if not levels:
+        dc_error_messages.append("EN 50549 >75A 功率档为空，请填写 0–100 的百分数")
+        return
+    dwell_s = _flicker_gt75_seconds(
+        ui_dlg.textEdit_GT75_DWELL, ui_dlg.comboBox_GT75_DWELL, 600
+    )
+    settle_s = _flicker_gt75_seconds(
+        ui_dlg.textEdit_GT75_SETTLE, ui_dlg.comboBox_GT75_SETTLE, 30
+    )
+    if dwell_s < 60:
+        dc_error_messages.append("EN 50549 >75A 每档 Pst 至少 60 秒")
+        return
+
+    dc_specs = []
+    for idx, checked, volt, curr, voc, isc in (
+        (0, ui_dlg.checkBox_S1_DC1, ui_dlg.textEdit_S1_DC1_VOLT, ui_dlg.textEdit_S1_DC1_CURR, ui_dlg.textEdit_S1_DC1_Voc, ui_dlg.textEdit_S1_DC1_Isc),
+        (1, ui_dlg.checkBox_S1_DC2, ui_dlg.textEdit_S1_DC2_VOLT, ui_dlg.textEdit_S1_DC2_CURR, ui_dlg.textEdit_S1_DC2_Voc, ui_dlg.textEdit_S1_DC2_Isc),
+        (2, ui_dlg.checkBox_S1_DC3, ui_dlg.textEdit_S1_DC3_VOLT, ui_dlg.textEdit_S1_DC3_CURR, ui_dlg.textEdit_S1_DC3_Voc, ui_dlg.textEdit_S1_DC3_Isc),
+        (3, ui_dlg.checkBox_S1_DC4, ui_dlg.textEdit_S1_DC4_VOLT, ui_dlg.textEdit_S1_DC4_CURR, ui_dlg.textEdit_S1_DC4_Voc, ui_dlg.textEdit_S1_DC4_Isc),
+    ):
+        if not checked.isChecked():
+            continue
+        dc_specs.append(
+            {
+                "n": idx,
+                "name": "DC%d" % (idx + 1),
+                "vmp": volt.toPlainText(),
+                "imp": curr.toPlainText(),
+                "voc": voc.toPlainText(),
+                "isc": isc.toPlainText(),
+            }
+        )
+
+    ui_dlg._gt75_levels = list(levels)
+    ui_dlg._gt75_export_index = 0
+    ui.textEdit_ReturnMessage.append(
+        "[闪变] EN 50549 >75A：%d 档，每档 Pst %.0f 秒，换档等待 %.0f 秒"
+        % (len(levels), dwell_s, settle_s)
+    )
+
+    def _row(dev, op, cmd, wait_s=0):
+        item = ["" for _ in range(10)]
+        item[0], item[1], item[2] = dev, op, cmd
+        if wait_s:
+            item[9] = seconds_to_ticks(wait_s)
+        strArrayTest.append(item)
+
+    for step in plan_gt75_steps(levels, dwell_s=dwell_s, settle_s=settle_s):
+        kind = step["kind"]
+        if kind == "power":
+            level = int(step["level"])
+            if level <= 0:
+                for spec in dc_specs:
+                    _row(spec["name"], "write", "OUTP OFF")
+                continue
+            for spec in dc_specs:
+                curve = DCGetIVValueFunction(
+                    spec["vmp"], spec["imp"], spec["voc"], spec["isc"], str(level), spec["n"]
+                )
+                if curve == "1":
+                    dc_error_messages.append("%s 在 %d%% 赋值错误" % (spec["name"], level))
+                elif curve == "2":
+                    dc_error_messages.append("%s 在 %d%% 电流超范围" % (spec["name"], level))
+                elif curve == "3":
+                    dc_error_messages.append("%s 厂家未识别，已拦截 IV 命令" % spec["name"])
+                else:
+                    DC_IV_Commands_Set([], curve, spec["name"])
+                    _row(spec["name"], "write", "OUTP ON")
+        elif kind == "wait":
+            _row("AC", "query", "*IDN?", step.get("seconds") or 0)
+        elif kind == "dew_start":
+            _row("DEWETRON", "write", ":ACQUISITION:START")
+        elif kind == "dew_stop":
+            _row("DEWETRON", "write", ":ACQUISITION:STOP")
+
+
+def _publish_flicker_gt75_csv(csv_path):
+    """>75A 停录后把这一档写成 10%.csv。其它闪变模式原样返回。"""
+    if not csv_path:
+        return csv_path
+    try:
+        mode = getattr(uiThaiDianYaShanBian, "_mode", None)
+    except Exception:
+        mode = None
+    if mode != "gt75":
+        return csv_path
+    levels = list(getattr(uiThaiDianYaShanBian, "_gt75_levels", None) or [])
+    if not levels:
+        try:
+            from utils.flicker_gt75 import parse_levels
+
+            levels = parse_levels(uiThaiDianYaShanBian.textEdit_GT75_LEVELS.toPlainText())
+            uiThaiDianYaShanBian._gt75_levels = list(levels)
+        except Exception:
+            levels = []
+    index = int(getattr(uiThaiDianYaShanBian, "_gt75_export_index", 0) or 0)
+    if index >= len(levels):
+        return csv_path
+    level = int(levels[index])
+    uiThaiDianYaShanBian._gt75_export_index = index + 1
+    try:
+        from utils.flicker_gt75 import publish_gt75_csv
+        from utils.wt_save_path import default_dewetron_save_dir
+
+        published = publish_gt75_csv(csv_path, default_dewetron_save_dir(), level)
+        ui.textEdit_ReturnMessage.append(
+            "[闪变] >75A %d%% 已写成 %s" % (level, published)
+        )
+        return published
+    except Exception as exc:
+        ui.textEdit_ReturnMessage.append("[闪变] >75A 功率档文件未写出: %s" % exc)
+        return csv_path
+
+
 def thaidianyashanbianSend():
     global uiThaiDianYaShanBian,strArrayTest,dialog_windowTdianyashanbian
     global strSettingTestFlag, strArrayTestStep
@@ -7161,8 +7304,10 @@ def thaidianyashanbianSend():
     if 'flicker_append_count' not in globals():
         flicker_append_count = 0
 
-    # ── 德威创模式标记 ──
-    is_dewetron = hasattr(uiThaiDianYaShanBian, '_mode') and uiThaiDianYaShanBian._mode == 'dewetron'
+    # ── 德威创模式标记。gt75 也走德威创采集，但不走下面的 IEC 循环。──
+    _flicker_mode = getattr(uiThaiDianYaShanBian, '_mode', None)
+    is_gt75 = _flicker_mode == 'gt75'
+    is_dewetron = _flicker_mode == 'dewetron'
 
     def _get_wait_seconds(str_array_single):
         """提取单条命令的等待时间（秒）。
@@ -7258,7 +7403,7 @@ def thaidianyashanbianSend():
         if is_dewetron and hasattr(uiThaiDianYaShanBian, "checkBox_S2_DEW")
         else uiThaiDianYaShanBian.checkBox_S2.isChecked()
     )
-    if _step2_for_validate:
+    if _step2_for_validate and not is_gt75:
         S3_TIME_VALUE = uiThaiDianYaShanBian.textEdit_S3_TIME.toPlainText().strip()
         S3_TIME_UNIT = uiThaiDianYaShanBian.comboBox_S3_TIME.currentText()
         fS3SetTime = 0.0 if S3_TIME_VALUE == "" else float(S3_TIME_VALUE)
@@ -7601,12 +7746,15 @@ def thaidianyashanbianSend():
 
         strArrayTestStep.append(strArrayTestStepSingle)
 
+    if is_gt75:
+        _append_flicker_gt75_commands(dc_error_messages)
+
     # step2（德威创模式看 S2_DEW，WT 模式看 S2——两套勾选容易不同步）
     if is_dewetron and hasattr(uiThaiDianYaShanBian, "checkBox_S2_DEW"):
         _step2_on = bool(uiThaiDianYaShanBian.checkBox_S2_DEW.isChecked())
     else:
         _step2_on = bool(uiThaiDianYaShanBian.checkBox_S2.isChecked())
-    if _step2_on:
+    if _step2_on and not is_gt75:
         strArrayTestStepSingle = []
         # WT 模式在本段重读 step2；德威创已在函数前部读过 DEW 字段，勿覆盖
         if not is_dewetron:
@@ -7808,7 +7956,7 @@ def thaidianyashanbianSend():
         # strArrayTestStep.append(strArrayTestStepSingle)
 
     # ── 德威创：step2 未勾时也要有 START，否则跑完只导出空表头 CSV ──
-    if is_dewetron:
+    if is_dewetron and not is_gt75:
         has_start = any(
             str(r[0]).upper() == "DEWETRON"
             and ":ACQUISITION:START" in str(r[2]).upper()
@@ -7823,7 +7971,7 @@ def thaidianyashanbianSend():
                 "[闪变] 德威创模式：已自动补上 :ACQUISITION:START（避免无采集却导出空 CSV）"
             )
 
-    if uiThaiDianYaShanBian.checkBox_S3.isChecked():
+    if uiThaiDianYaShanBian.checkBox_S3.isChecked() and not is_gt75:
         if S2_PER_FLICK_COUNT == '3':
             strArrayTestStepSingle = []
             # 闪变循环次数：12
@@ -8924,7 +9072,7 @@ def thaidianyashanbianSend():
             # DEWETRON 模式 step4 开始部分已在 step2 处理
             pass
 
-        if not is_dewetron:
+        if not is_dewetron and not is_gt75:
             # ── WT3000 模式 Step4 ──
             from utils.wt_screen_image import flicker_screen_save_command_from_ui
 
@@ -9115,7 +9263,7 @@ def thaidianyashanbianSend():
             _step4_on = bool(uiThaiDianYaShanBian.checkBox_S4.isChecked())
     else:
         _step4_on = bool(uiThaiDianYaShanBian.checkBox_S4.isChecked())
-    if is_dewetron and _step4_on:
+    if is_dewetron and _step4_on and not is_gt75:
         # 读取等待时间参数
         long_flicker_val = uiThaiDianYaShanBian.textEdit_DEW_LongFlickerTime.toPlainText().strip()
         long_minutes = float(long_flicker_val) if long_flicker_val else 120
@@ -15386,7 +15534,7 @@ def thaistaticQUSend():
                 wt_type = 'WT5000'
             test_program.append([test_project_now_index, wt_type])
 
-    # Q(U) 电压 list：连续录 1 条 QU_curve（与试验室一致；动态QU 为 QU_dyn_curve）
+    # Q(U) 电压 list：连续录 1 条 QU_curve；分开录按电压表一行一个文件
     use_voltage_ladder = False
     staticqu_file_names = []
     ladder_widget = getattr(uiThaiStaticQU, "textEdit_VoltageLadder", None)
@@ -15419,6 +15567,19 @@ def thaistaticQUSend():
         dwell_unit = time_u.currentText() if time_u is not None else "秒"
         f_ladder_dwell = SetTimeFunction(float(dwell_raw), dwell_unit)
         u_pct_list = _parse_wt_style_list(ladder_text)
+        from utils.matrix_recording_commands import get_record_mode
+        from utils.staticqu_recording import (
+            pair_row_waits,
+            split_filenames_from_percents,
+            wait_tenths,
+        )
+        from utils.wt_recording_mode import MODE_CONTINUOUS
+
+        dwell_widget = getattr(uiThaiStaticQU, "textEdit_DwellLadder", None)
+        dwell_list_raw = dwell_widget.toPlainText() if dwell_widget is not None else ""
+        row_wait_raw = pair_row_waits(dwell_list_raw, len(u_pct_list), dwell_raw)
+        row_wait_tenths = [wait_tenths(item, dwell_unit, dwell_raw) for item in row_wait_raw]
+        wt_continuous = get_record_mode(uiThaiStaticQU) == MODE_CONTINUOUS
         power_widget = getattr(uiThaiStaticQU, "textEdit_PowerLadder", None)
         power_levels = _parse_wt_style_list(
             power_widget.toPlainText() if power_widget is not None else ""
@@ -15477,6 +15638,7 @@ def thaistaticQUSend():
         )
 
         # 连续录：首点 ASYNC_START，中间改功率(可选)+改压+驻留，末点 WAIT_END → 单文件 QU_curve
+        # 分开录：每行用该行等待，col6 触发逐点存盘
         # 功率变化时对步骤①已勾选的 DC1~DC4 同步按 power% 重下 IV（各通道用各自 Vmp/Imp）
         prev_power = object()
         dc_full_chain_done = False
@@ -15484,6 +15646,7 @@ def thaistaticQUSend():
         for idx, pct in enumerate(u_pct_list):
             strArrayTestStepSingle = []
             power_pct = pair_powers[idx] if idx < len(pair_powers) else None
+            f_row_dwell = row_wait_tenths[idx] if idx < len(row_wait_tenths) else f_ladder_dwell
             if power_pct is not None and power_pct != prev_power:
                 # 首点且与步骤①各路 PF 一致：不再重复灌 IV（避免误假定一定是 100%）
                 if idx == 0 and step1_dc_pf_matches(uiThaiStaticQU, power_pct):
@@ -15505,7 +15668,7 @@ def thaistaticQUSend():
                     dc_full_chain_done = True
                     prev_power = power_pct
             strArrayTestStepSingle.extend(_append_ladder_volt(pct))
-            if idx == 0:
+            if wt_continuous and idx == 0:
                 row = ["" for _ in range(10)]
                 row[0] = "AC"
                 row[1] = "query"
@@ -15514,10 +15677,16 @@ def thaistaticQUSend():
                 strArrayTest.append(row)
                 strArrayTestStepSingle.append(row)
             row = ["" for _ in range(10)]
-            row[0] = "AC"
-            row[1] = "wait"
-            row[2] = ""
-            row[9] = f_ladder_dwell
+            if wt_continuous:
+                row[0] = "AC"
+                row[1] = "wait"
+                row[2] = ""
+                row[9] = f_row_dwell
+            else:
+                row[0] = "AC"
+                row[1] = "query"
+                row[2] = "*IDN?"
+                row[6] = f_row_dwell
             strArrayTest.append(row)
             strArrayTestStepSingle.append(row)
             if uiThaiStaticQU.checkBox_S2.isChecked():
@@ -15539,15 +15708,24 @@ def thaistaticQUSend():
             )
 
         if u_pct_list:
-            row = ["" for _ in range(10)]
-            row[0] = "AC"
-            row[1] = "query"
-            row[2] = "*IDN?"
-            row[6] = "WAIT_END"
-            strArrayTest.append(row)
-            total_save_file = total_save_file + 1
-            staticqu_file_names = _finalize_recording_file_names(["QU_curve"])
-            stop_sec = int(round(len(u_pct_list) * (float(f_ladder_dwell) / 10.0) + 5))
+            if wt_continuous:
+                row = ["" for _ in range(10)]
+                row[0] = "AC"
+                row[1] = "query"
+                row[2] = "*IDN?"
+                row[6] = "WAIT_END"
+                strArrayTest.append(row)
+                total_save_file = total_save_file + 1
+                staticqu_file_names = _finalize_recording_file_names(["QU_curve"])
+                dwell_sum = sum(float(item) for item in row_wait_tenths) if row_wait_tenths else float(f_ladder_dwell) * len(u_pct_list)
+                stop_sec = int(round(dwell_sum / 10.0 + 5))
+            else:
+                total_save_file = total_save_file + len(u_pct_list)
+                staticqu_file_names = _finalize_recording_file_names(
+                    split_filenames_from_percents(u_pct_list)
+                )
+                max_tenths = max(row_wait_tenths) if row_wait_tenths else f_ladder_dwell
+                stop_sec = int(round(float(max_tenths) / 10.0 + 5))
             if stop_sec < 10:
                 stop_sec = 10
             stop_str = _seconds_to_stoptime_str(stop_sec)
@@ -15571,16 +15749,23 @@ def thaistaticQUSend():
                     if combo is not None and combo.currentIndex() == 0:
                         combo.setCurrentIndex(1)
             except Exception as e:
-                _append_debug_log(f"[staticQU] update WT continuous FileNameList failed: {e}")
+                _append_debug_log(f"[staticQU] update WT FileNameList failed: {e}")
             pwr_note = (
                 f"，功率 {len([p for p in pair_powers if p is not None])} 档"
                 if any(p is not None for p in pair_powers)
                 else "，功率=开测"
             )
-            ui.textEdit_ReturnMessage.append(
-                f"[静态QU] 连续录 1 文件 QU_curve，电压 {len(u_pct_list)} 点"
-                f"{pwr_note}，每点驻留 {dwell_raw}{dwell_unit}，StopTime {stop_str}"
-            )
+            wait_note = "，各段等待 " + ",".join(row_wait_raw) + dwell_unit
+            if wt_continuous:
+                ui.textEdit_ReturnMessage.append(
+                    f"[静态QU] 连续录 1 文件 QU_curve，电压 {len(u_pct_list)} 点"
+                    f"{pwr_note}{wait_note}，StopTime {stop_str}"
+                )
+            else:
+                ui.textEdit_ReturnMessage.append(
+                    f"[静态QU] 分开录 {len(u_pct_list)} 文件，电压 {len(u_pct_list)} 点"
+                    f"{pwr_note}{wait_note}，StopTime {stop_str}"
+                )
 
     # step3
     if (not use_voltage_ladder) and uiThaiStaticQU.checkBox_S3.isChecked():
@@ -24618,7 +24803,7 @@ def _is_dewetron_project_mode(project_name=None):
                 return False
         except Exception:
             pass
-        return getattr(uiThaiDianYaShanBian, '_mode', None) == 'dewetron'
+        return getattr(uiThaiDianYaShanBian, '_mode', None) in ('dewetron', 'gt75')
     if name == '谐波电流':
         try:
             from setup.main_setup import LazyDialog
@@ -24671,6 +24856,10 @@ def _prepare_dewetron_collector(project_name):
         # 从闪变对话框获取字段选择
         if hasattr(uiThaiDianYaShanBian, 'get_checked_export_fields'):
             fields = uiThaiDianYaShanBian.get_checked_export_fields()
+            if getattr(uiThaiDianYaShanBian, "_mode", None) == "gt75":
+                from utils.flicker_gt75 import ensure_gt75_export_fields
+
+                fields = ensure_gt75_export_fields(fields)
             print(f"[{_prepare_dewetron_collector.__name__}] get_checked_export_fields 返回: {fields}")
         else:
             print(f"[{_prepare_dewetron_collector.__name__}] uiThaiDianYaShanBian 没有 get_checked_export_fields 方法")
@@ -27424,6 +27613,7 @@ def RunProject():
                                 )
                                 section._dew_save_paths = list(paths)
                             csv_path = dewetron_collector.export_to_csv(export_path)
+                            csv_path = _publish_flicker_gt75_csv(csv_path)
                             if csv_path:
                                 try:
                                     from utils.last_dew_export import remember_dew_export
@@ -35017,6 +35207,7 @@ if __name__ == "__main__":
                 except Exception as e:
                     ui.textEdit_ReturnMessage.append(f"[DEWETRON] 刷新字段树失败: {e}")
             _when_ui_ready(uiThaiDianYaShanBian, lambda u: u.radio_dewetron.toggled.connect(_on_dewetron_mode_toggled))
+            _when_ui_ready(uiThaiDianYaShanBian, lambda u: u.radio_gt75.toggled.connect(_on_dewetron_mode_toggled))
             # 谐波电流
             _safe_click(uiThaiXieBoDianLiu, "pushButton_TestAppend", thaixiebodianliuAppend)
 

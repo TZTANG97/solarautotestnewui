@@ -43,6 +43,9 @@ arrayRow1 = ['Style',
     "comboBox_DEW_S2_PER_FLICK_COUNT",
     # 国家标准（追加在末尾，旧 CSV 无此列仍可读）
     "comboBox_SolarStandard",
+    # >75A 分档。追加在末尾，旧 CSV 没有这些列时读取跳过。
+    "textEdit_GT75_LEVELS", "textEdit_GT75_DWELL", "comboBox_GT75_DWELL",
+    "textEdit_GT75_SETTLE", "comboBox_GT75_SETTLE",
     ]
 
 #泰国电压闪变保存设定
@@ -398,6 +401,12 @@ def Save_File_Thaidianyashanbian(dialog_windowTdianyashanbian, uiThaiDianYaShanB
         if not _sid and hasattr(uiThaiDianYaShanBian, "comboBox_SolarStandard"):
             _sid = str(uiThaiDianYaShanBian.comboBox_SolarStandard.currentData() or "")
         arrayRow2.append(_sid or "thai")
+
+        arrayRow2.append(uiThaiDianYaShanBian.textEdit_GT75_LEVELS.toPlainText())
+        arrayRow2.append(uiThaiDianYaShanBian.textEdit_GT75_DWELL.toPlainText())
+        arrayRow2.append(uiThaiDianYaShanBian.comboBox_GT75_DWELL.currentIndex())
+        arrayRow2.append(uiThaiDianYaShanBian.textEdit_GT75_SETTLE.toPlainText())
+        arrayRow2.append(uiThaiDianYaShanBian.comboBox_GT75_SETTLE.currentIndex())
 
         out = open(directory1[0], 'w+', newline='', encoding='utf-8-sig')
         csv_write = csv.writer(out, dialect="excel")
@@ -1071,6 +1080,8 @@ def Open_File_ThaiDianYaShanBian(dialog_windowTdianyashanbian, uiThaiDianYaShanB
                         dew_mode = i[arrayRow1[82]]
                         if dew_mode == 'dewetron':
                             uiThaiDianYaShanBian.radio_dewetron.setChecked(True)
+                        elif dew_mode == 'gt75' and hasattr(uiThaiDianYaShanBian, "radio_gt75"):
+                            uiThaiDianYaShanBian.radio_gt75.setChecked(True)
                         else:
                             uiThaiDianYaShanBian.radio_wt3000.setChecked(True)
                     else:
@@ -1143,12 +1154,33 @@ def Open_File_ThaiDianYaShanBian(dialog_windowTdianyashanbian, uiThaiDianYaShanB
                         uiThaiDianYaShanBian.comboBox_DEW_S2_PER_FLICK_COUNT.setCurrentIndex(int(i[arrayRow1[97]]))
 
                 # 国家标准（新列；旧 CSV 无此字段则保持 Dialog 默认泰国）
-                if strFlag == "0" and len(arrayRow1) > 98:
-                    if arrayRow1[98] in i:
-                        sid = str(i.get(arrayRow1[98], "") or "").strip() or "thai"
-                        if hasattr(uiThaiDianYaShanBian, "set_solar_standard"):
-                            # 控件值已从 CSV 各列还原，只同步下拉与 _solar_standard
-                            uiThaiDianYaShanBian.set_solar_standard(sid, apply_defaults=False)
+                if strFlag == "0" and "comboBox_SolarStandard" in i:
+                    sid = str(i.get("comboBox_SolarStandard", "") or "").strip() or "thai"
+                    if hasattr(uiThaiDianYaShanBian, "set_solar_standard"):
+                        # 控件值已从 CSV 各列还原，只同步下拉与 _solar_standard
+                        uiThaiDianYaShanBian.set_solar_standard(sid, apply_defaults=False)
+
+                def _gt75_cell(col_name):
+                    if col_name not in arrayRow1 or col_name not in i:
+                        return None
+                    return i[arrayRow1.index(col_name)]
+
+                if strFlag == "0" and hasattr(uiThaiDianYaShanBian, "textEdit_GT75_LEVELS"):
+                    val = _gt75_cell("textEdit_GT75_LEVELS")
+                    if val not in (None, ""):
+                        uiThaiDianYaShanBian.textEdit_GT75_LEVELS.setText(val)
+                    val = _gt75_cell("textEdit_GT75_DWELL")
+                    if val not in (None, ""):
+                        uiThaiDianYaShanBian.textEdit_GT75_DWELL.setText(val)
+                    val = _gt75_cell("comboBox_GT75_DWELL")
+                    if val not in (None, ""):
+                        uiThaiDianYaShanBian.comboBox_GT75_DWELL.setCurrentIndex(int(val))
+                    val = _gt75_cell("textEdit_GT75_SETTLE")
+                    if val not in (None, ""):
+                        uiThaiDianYaShanBian.textEdit_GT75_SETTLE.setText(val)
+                    val = _gt75_cell("comboBox_GT75_SETTLE")
+                    if val not in (None, ""):
+                        uiThaiDianYaShanBian.comboBox_GT75_SETTLE.setCurrentIndex(int(val))
 
         QMessageBox.information(None, "实验设定提示信息", "电压闪变文件读取完成", QMessageBox.Ok, QMessageBox.Ok)
 

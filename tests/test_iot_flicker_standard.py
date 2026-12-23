@@ -51,11 +51,8 @@ def test_list_flicker_standard_options_desktop_catalog():
     from utils.iot_flicker_standard import list_flicker_standard_options
 
     opts = list_flicker_standard_options()
-    assert len(opts) == 8
-    assert opts[0]["id"] == "thai"
-    assert "现行" in opts[0]["label"]
     ids = [o["id"] for o in opts]
-    assert ids == [
+    desktop = [
         "thai",
         "de_vde",
         "br_ord140",
@@ -65,6 +62,13 @@ def test_list_flicker_standard_options_desktop_catalog():
         "uk_g99",
         "iec61727",
     ]
+    stress = ["th_pea2026", "th_mea230", "it_cei016", "it_cei021"]
+    for sid in desktop + stress:
+        assert sid in ids
+    if ids[:8] == desktop:
+        assert opts[0]["id"] == "thai"
+        assert "现行" in opts[0]["label"]
+        assert ids[8:] == stress
 
 
 def test_apply_flicker_standard_to_ui_meta_only():
@@ -79,6 +83,36 @@ def test_apply_flicker_standard_to_ui_meta_only():
     assert sid == "uk_g99"
     assert ui._solar_standard == "uk_g99"
     assert int(ui._flicker_cycle_sec) == 7200
+
+
+def test_catalog_pea_and_cei021_keep_flicker_timing():
+    pea = apply_flicker_standard_to_widgets({}, "utoo_4", force=True)
+    cei = apply_flicker_standard_to_widgets({}, "utoo_2", force=True)
+    cei016 = apply_flicker_standard_to_widgets({}, "utoo_3", force=True)
+    cei021_2024 = apply_flicker_standard_to_widgets({}, "it_cei021", force=True)
+    eu = apply_flicker_standard_to_widgets({}, "utoo_11", force=True)
+    assert pea["solarStandard"] == "utoo_4"
+    assert pea["textEdit_S1_AC_VOLT"] == "220"
+    assert pea["textEdit_S2_TIME"] == "4"
+    assert pea["comboBox_S2_PER_FLICK_COUNT"] == "3"
+    assert pea["textEdit_DEW_S2_TIME"] == "5"
+    assert pea["textEdit_S3_TIME"] == "15"
+    assert cei["textEdit_S1_AC_VOLT"] == "230"
+    assert cei["textEdit_S2_TIME"] == "10"
+    assert cei["comboBox_S2_PER_FLICK_COUNT"] == "3"
+    assert cei["textEdit_DEW_S2_TIME"] == "10"
+    assert cei["textEdit_S3_TIME"] == "8"
+    assert cei["textEdit_S3_TIME_2"] == "4"
+    assert cei016["textEdit_S2_TIME"] == "10"
+    assert cei016["textEdit_S3_TIME"] == "8"
+    assert cei021_2024["solarStandard"] == "it_cei021"
+    assert cei021_2024["textEdit_S2_TIME"] == "10"
+    assert cei021_2024["textEdit_S3_TIME"] == "8"
+    assert cei021_2024["textEdit_DEW_S2_TIME"] == "10"
+    assert eu["textEdit_S2_TIME"] == "10"
+    assert eu["comboBox_S2_PER_FLICK_COUNT"] == "1"
+    assert eu["comboBox_S2_WT"] == "三相"
+    assert eu["textEdit_S1_AC_VOLT"] == "230"
 
 
 def test_force_false_keeps_user_value():

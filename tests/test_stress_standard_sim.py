@@ -135,6 +135,45 @@ def test_four_reconnect_standards_send_their_setpoints():
     assert ("230", "50", "120") in mea
 
 
+def test_switch_away_from_pea_restores_dialog_voltage():
+    from utils.iot_harmonic_standard import apply_harmonic_standard_to_ui
+
+    class _Edit:
+        def __init__(self, value):
+            self._value = str(value)
+
+        def text(self):
+            return self._value
+
+        def setText(self, value):
+            self._value = str(value)
+
+    class _Ui:
+        def __init__(self):
+            self.textEdit_S1_AC_VOLT = _Edit("230")
+            self.textEdit_S1_AC_VOLT_2 = _Edit("230")
+            self.textEdit_S1_AC_VOLT_3 = _Edit("230")
+            self.comboBox_SolarStandard = None
+
+    ui = _Ui()
+    apply_harmonic_standard_to_ui(ui, "utoo_4", apply_defaults=True)
+    assert ui.textEdit_S1_AC_VOLT.text() == "220"
+    apply_harmonic_standard_to_ui(ui, "de_vde", apply_defaults=True)
+    assert ui.textEdit_S1_AC_VOLT.text() == "230"
+
+
+def test_catalog_pea_uses_organized_reconnect_stress():
+    filled = apply_reconnect_standard_to_widgets({}, "utoo_4", force=True)
+    assert filled["solarStandard"] == "utoo_4"
+    assert filled["textEdit_S1_AC_VOLT"] == "220"
+    assert filled["textEdit_S3_AC_VOLT"] == "176"
+    harmonic = __import__("utils.iot_stress_defaults", fromlist=["stress_widgets"]).stress_widgets(
+        "harmonic", "utoo_4"
+    )
+    assert harmonic["textEdit_S1_AC_VOLT"] == "220"
+    assert harmonic["textEdit_S1_DC1_PF_2"] == "33"
+
+
 def test_pea_frequency_and_lvrt_lists_follow_the_sheet():
     import json
     from utils.overfreq_ladder_commands import parse_freq_ladder_token

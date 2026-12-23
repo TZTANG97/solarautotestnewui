@@ -298,6 +298,7 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
 
     # 先切型号 / 分析仪模式，再写其它控件
     priority = (
+        "radio_gt75",
         "radio_wt",
         "radio_dewetron",
         "radio_S2_WT3000",
@@ -3697,17 +3698,42 @@ class IotUiHandoffService(QObject):
                     if field_list:
                         real_ui.set_checked_export_fields(field_list)
                         self._log(f"德威创导出字段已写入 {len(field_list)} 项")
-                # 切到德威创模式
+                # 切到德威创模式。闪变 >75A 也走德威创，但不能点普通德威创单选。
+                want_gt75 = (
+                    isinstance(widgets, dict)
+                    and (handler.get("key") or "") == "flicker"
+                    and widgets.get("radio_gt75") in (True, "1", 1, "true", "True")
+                )
                 if isinstance(widgets, dict) and (
-                    widgets.get("radio_dewetron") in (True, "1", 1, "true", "True")
+                    want_gt75
+                    or widgets.get("radio_dewetron") in (True, "1", 1, "true", "True")
                 ):
-                    radio = getattr(real_ui, "radio_dewetron", None)
+                    radio_name = "radio_gt75" if want_gt75 else "radio_dewetron"
+                    radio = getattr(real_ui, radio_name, None)
                     if radio is not None and hasattr(radio, "setChecked"):
                         radio.setChecked(True)
                         try:
                             radio.click()
                         except Exception:
                             pass
+                    if want_gt75:
+                        try:
+                            from utils.flicker_gt75 import ensure_gt75_export_fields, parse_levels
+
+                            checked = []
+                            if hasattr(real_ui, "get_checked_export_fields"):
+                                checked = list(real_ui.get_checked_export_fields() or [])
+                            if hasattr(real_ui, "set_checked_export_fields"):
+                                real_ui.set_checked_export_fields(ensure_gt75_export_fields(checked))
+                            levels_edit = getattr(real_ui, "textEdit_GT75_LEVELS", None)
+                            level_text = ""
+                            if levels_edit is not None and hasattr(levels_edit, "toPlainText"):
+                                level_text = levels_edit.toPlainText()
+                            real_ui._gt75_levels = parse_levels(level_text)
+                            real_ui._gt75_export_index = 0
+                            self._log("闪变已切到 EN 50549 >75A")
+                        except Exception as exc:
+                            self._log(f"闪变 >75A 导出字段同步跳过: {exc}")
                     # IOT 开测勾选 ↔ 桌面试验页同名控件：刷新率/小数位/波形/绝对时间/原始录波/路径
                     try:
                         from utils.dewetron_widget_apply import apply_dewetron_panel_widgets

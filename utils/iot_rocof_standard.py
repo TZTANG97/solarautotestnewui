@@ -202,7 +202,7 @@ def apply_rocof_standard_to_widgets(
         sync_rocof_rows_to_widgets,
     )
 
-    defaults = stress_widgets("rocof", sid) or ROCOF_STANDARD_DEFAULTS.get(sid) or {}
+    defaults = stress_widgets("rocof", stored) or stress_widgets("rocof", sid) or ROCOF_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:

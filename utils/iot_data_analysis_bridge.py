@@ -32,8 +32,10 @@ def _looks_like_analysis_root(cand: Path) -> bool:
     try:
         return cand.is_dir() and (
             (cand / "CEI" / "run_headless.py").is_file()
+            or (cand / "CEI" / "run_headless.exe").is_file()
             or (cand / "CEI" / "src" / "mypkg").is_dir()
             or (cand / "run_headless.py").is_file()
+            or (cand / "run_headless.exe").is_file()
             or (cand / "src" / "mypkg").is_dir()
         )
     except OSError:
@@ -53,6 +55,7 @@ def _analysis_root() -> Optional[Path]:
         here.parents[1] / "bundled_analysis",
         here.parents[1] / "SolarTestDataAnalysisApp",
         here.parents[2] / "SolarTestDataAnalysisApp",
+        Path(sys.executable).resolve().parent / "bundled_analysis",
         Path(sys.executable).resolve().parent.parent / "bundled_analysis",
         Path(sys.executable).resolve().parent.parent / "SolarTestDataAnalysisApp",
         local_app / "SolarAutoTest" / "bundled_analysis",
@@ -62,11 +65,17 @@ def _analysis_root() -> Optional[Path]:
     for cand in list(sibling_guesses) + list(_DEFAULT_ANALYSIS_ROOTS):
         if _looks_like_analysis_root(cand):
             # bundled_analysis 可能直接是 CEI 内容，也可能是含 CEI/ 的分析根
-            if (cand / "CEI" / "run_headless.py").is_file() or (
-                cand / "CEI" / "src" / "mypkg"
-            ).is_dir():
+            if (
+                (cand / "CEI" / "run_headless.py").is_file()
+                or (cand / "CEI" / "run_headless.exe").is_file()
+                or (cand / "CEI" / "src" / "mypkg").is_dir()
+            ):
                 return cand
-            if (cand / "run_headless.py").is_file() or (cand / "src" / "mypkg").is_dir():
+            if (
+                (cand / "run_headless.py").is_file()
+                or (cand / "run_headless.exe").is_file()
+                or (cand / "src" / "mypkg").is_dir()
+            ):
                 return cand
     return None
 
@@ -85,15 +94,33 @@ def _processor_py(root: Path, pack: str, code: str) -> Optional[Path]:
 
 
 def _analysis_python(root: Path) -> Path:
-    # 优先分析项目自己的 .venv；bundled_analysis 无 venv 时用桌面同款解释器
+    """选一个能 import pandas/openpyxl 的解释器。
+
+    安装目录 bundled_analysis 旁边的 SolarAutoTest\\.venv 通常没有这两项，
+    不能因为它存在就拿来跑结案。
+    """
+    candidates: List[Path] = []
     for rel in (
         ".venv/Scripts/python.exe",
         "CEI/.venv/Scripts/python.exe",
-        "../.venv/Scripts/python.exe",
     ):
-        p = (root / rel).resolve()
-        if p.is_file():
-            return p
+        candidates.append((root / rel).resolve())
+    for extra in _DEFAULT_ANALYSIS_ROOTS:
+        candidates.append((extra / ".venv" / "Scripts" / "python.exe").resolve())
+    candidates.append(Path(sys.executable))
+    candidates.append((root / "../.venv/Scripts/python.exe").resolve())
+    seen = set()
+    existing: List[Path] = []
+    for path in candidates:
+        key = str(path).lower()
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        existing.append(path)
+        if _analysis_deps_ok(path):
+            return path
+    if existing:
+        return existing[0]
     return Path(sys.executable)
 
 
@@ -326,7 +353,21 @@ def _csv_data_row_count(path: Path) -> int:
         return -1
 
 
-def _usable_measurement_csvs(input_dir: Path) -> List[tuple]:
+def _min_rows_for_csv(name: str, test_type: str = "") -> int:
+    """闪变功率档往往只有列尾一个 Pst，不能按 3 行门槛丢掉。"""
+    low = str(test_type or "").strip().lower()
+    if low in ("flicker", "voltage_flicker", "电压闪变", "闪变"):
+        try:
+            from utils.iot_analysis_input_adapt import is_percent_csv_name
+
+            if is_percent_csv_name(name):
+                return 1
+        except Exception:
+            pass
+    return _MIN_MEASUREMENT_DATA_ROWS
+
+
+def _usable_measurement_csvs(input_dir: Path, test_type: str = "") -> List[tuple]:
     """目录内数据行数达标的量测 CSV。"""
     out: List[tuple] = []
     try:
@@ -334,21 +375,42 @@ def _usable_measurement_csvs(input_dir: Path) -> List[tuple]:
             if not _is_measurement_csv(p.name):
                 continue
             n = _csv_data_row_count(p)
-            if n >= _MIN_MEASUREMENT_DATA_ROWS:
+            if n >= _min_rows_for_csv(p.name, test_type):
                 out.append((p, n))
     except OSError:
         return []
     return out
 
 
+def _name_matches_prefer(name: str, prefer_keys: Sequence[str], test_type: str = "") -> bool:
+    """文件名是否属于本试验。闪变另外认 0%.csv … 100%.csv。"""
+    low_name = str(name or "").lower()
+    keys = [str(k).lower() for k in (prefer_keys or ()) if str(k).strip()]
+    if keys and any(k in low_name for k in keys):
+        return True
+    low_tt = str(test_type or "").strip().lower()
+    if low_tt in ("flicker", "voltage_flicker", "电压闪变", "闪变"):
+        try:
+            from utils.iot_analysis_input_adapt import is_percent_csv_name
+
+            return is_percent_csv_name(name)
+        except Exception:
+            return False
+    return False
+
+
 def _prefer_keys_for_test(tt: str) -> tuple:
     low = str(tt or "").strip().lower()
     if low in ("harmonic", "harmonics", "谐波", "谐波电流"):
         return ("33%", "66%", "100%", "harmonic", "voltage")
+    if low in ("dccomponent", "zhiliufenliang", "直流分量"):
+        return ("33%", "66%", "100%", "dcinj")
+    if low in ("flicker", "voltage_flicker", "电压闪变", "闪变"):
+        return ("flicker",)
     if low in ("overload", "overloads", "过载"):
         return ("overload", "过载", "542", "5.4.2")
     if low in ("staticqu", "静态qu"):
-        return ("qu_curve", "staticqu", "q(u)")
+        return ("qu_curve", "qu_s", "staticqu", "q(u)")
     if low in ("dynamicqu", "动态qu"):
         return ("qu_dyn_curve", "dynamicqu")
     if low in ("ovuf", "guoqianya_pin", "过欠压", "过欠压_过欠频", "volt_freq"):
@@ -369,18 +431,19 @@ def _stage_clean_analysis_input(
     *,
     prefer_keys: Sequence[str],
     staging_dir: Path,
+    test_type: str = "",
 ) -> Path:
     """把本试验相关 CSV 拷到干净目录，避免 D:\\xiebodianliu_test 里旧谐波文件搅局。"""
     import shutil
 
-    usable = _usable_measurement_csvs(Path(input_dir))
+    usable = _usable_measurement_csvs(Path(input_dir), test_type)
     if not usable:
         return Path(input_dir)
     keys = [str(k).lower() for k in (prefer_keys or ()) if str(k).strip()]
     preferred = [
         p
         for p, _n in usable
-        if keys and any(k in p.name.lower() for k in keys)
+        if keys and _name_matches_prefer(p.name, prefer_keys, test_type)
     ]
     # 有 prefer_keys 时绝不回退到无关 CSV（否则谐波会冒充 QCap）
     if keys and not preferred:
@@ -402,7 +465,8 @@ def _stage_clean_analysis_input(
         except OSError:
             pass
     copied = 0
-    for p in chosen[:12]:
+    copy_limit = 24 if any("flicker" in k for k in keys) else 12
+    for p in chosen[:copy_limit]:
         try:
             shutil.copy2(p, staging_dir / p.name)
             copied += 1
@@ -411,6 +475,53 @@ def _stage_clean_analysis_input(
     if copied <= 0:
         return Path(input_dir)
     return staging_dir
+
+
+def _flicker_image_roots_for_job(
+    repo_root: Path,
+    result: Dict[str, Any],
+    input_dir: Optional[Path] = None,
+) -> List[Path]:
+    roots: List[Path] = []
+    if input_dir is not None:
+        roots.append(Path(input_dir))
+    roots.extend(
+        [
+            Path(repo_root) / "wt_save",
+            Path(repo_root) / "screenshots",
+        ]
+    )
+    try:
+        from utils.wt_save_path import default_wt_save_path, resolve_config_wt_save_path
+
+        roots.append(Path(default_wt_save_path()))
+        roots.append(Path(resolve_config_wt_save_path()))
+    except Exception:
+        pass
+    summary = result.get("result_summary") if isinstance(result.get("result_summary"), dict) else {}
+    raw = summary.get("analysis_input_dir") or summary.get("analysisInputDir")
+    if raw:
+        roots.append(Path(str(raw)))
+    try:
+        from utils.iot_analysis_input_adapt import collect_flicker_images
+
+        if collect_flicker_images(roots):
+            return roots
+    except Exception:
+        pass
+    return []
+
+
+def _pick_flicker_image_dir(repo_root: Path, result: Dict[str, Any]) -> Optional[Path]:
+    for folder in _flicker_image_roots_for_job(repo_root, result):
+        try:
+            from utils.iot_analysis_input_adapt import collect_flicker_images
+
+            if collect_flicker_images([folder]):
+                return folder
+        except Exception:
+            continue
+    return None
 
 
 def _pick_input_dir(repo_root: Path, result: Dict[str, Any]) -> Optional[Path]:
@@ -481,7 +592,8 @@ def _pick_input_dir(repo_root: Path, result: Dict[str, Any]) -> Optional[Path]:
         name_l = p.name.lower()
         if p.is_file() and _is_measurement_csv(p.name):
             csv_parents.append(p.parent)
-            if prefer_keys and any(k.lower() in name_l for k in prefer_keys):
+            tt_pick = str(summary.get("testType") or summary.get("test_type") or "").lower()
+            if prefer_keys and _name_matches_prefer(p.name, prefer_keys, tt_pick):
                 preferred.append(p.parent)
         elif p.is_dir() and _dir_has_csv(p):
             return p
@@ -529,7 +641,12 @@ def _pick_input_dir(repo_root: Path, result: Dict[str, Any]) -> Optional[Path]:
             return
         if not csvs:
             return
-        if keys and any(any(k in p.name.lower() for k in keys) for p in csvs):
+        pick_tt = str(
+            (result.get("result_summary") or {}).get("testType")
+            if isinstance(result.get("result_summary"), dict)
+            else ""
+        ).lower()
+        if keys and any(_name_matches_prefer(p.name, prefer_keys, pick_tt) for p in csvs):
             prefer_hit.append(d)
         else:
             any_hit.append(d)
@@ -705,7 +822,8 @@ def run_analysis_after_job(
         _store_analysis_meta(result, info)
         return info
 
-    if _processor_py(root, target["standard_pack"], target["test_code"]) is None:
+    compiled_headless = (root / "run_headless.exe").is_file() or (root / "CEI" / "run_headless.exe").is_file()
+    if (not compiled_headless) and _processor_py(root, target["standard_pack"], target["test_code"]) is None:
         info["reason"] = (
             f"分析包没有处理器 {target['standard_pack']}/{target['test_code']}，不跑数据处理"
         )
@@ -713,6 +831,8 @@ def run_analysis_after_job(
         return info
 
     input_dir = _pick_input_dir(Path(repo_root), result)
+    if input_dir is None and tt == "flicker":
+        input_dir = _pick_flicker_image_dir(Path(repo_root), result)
     if input_dir is None:
         info["reason"] = "未找到 CSV 输入目录"
         _store_analysis_meta(result, info)
@@ -727,16 +847,21 @@ def run_analysis_after_job(
     if summary_early.get("analysis_csv_prefer_keys"):
         prefer_keys = tuple(summary_early.get("analysis_csv_prefer_keys") or prefer_keys)
 
-    all_usable = _usable_measurement_csvs(Path(input_dir))
+    all_usable = _usable_measurement_csvs(Path(input_dir), tt)
     usable = list(all_usable)
+    flicker_images_ok = False
+    if tt == "flicker" and target.get("standard_pack") == "CEI_Nbis_NanDe":
+        flicker_images_ok = bool(_flicker_image_roots_for_job(Path(repo_root), result, Path(input_dir)))
     if prefer_keys:
         preferred_usable = [
             (p, n)
             for p, n in all_usable
-            if any(k.lower() in p.name.lower() for k in prefer_keys)
+            if _name_matches_prefer(p.name, prefer_keys, tt)
         ]
         if preferred_usable:
             usable = preferred_usable
+        elif flicker_images_ok:
+            usable = []
         else:
             # 禁止回退到同目录谐波/其它试验 CSV（共享 SavePath 常见）
             short_notes = []
@@ -744,7 +869,7 @@ def run_analysis_after_job(
                 for p in sorted(Path(input_dir).glob("*.csv")):
                     if not _is_measurement_csv(p.name):
                         continue
-                    if not any(k.lower() in p.name.lower() for k in prefer_keys):
+                    if not _name_matches_prefer(p.name, prefer_keys, tt):
                         continue
                     n = _csv_data_row_count(p)
                     short_notes.append(f"{p.name}:{n}行")
@@ -766,7 +891,7 @@ def run_analysis_after_job(
             logger.warning("结案分析跳过: %s", info["reason"])
             _store_analysis_meta(result, info)
             return info
-    if not usable:
+    if not usable and not flicker_images_ok:
         # 典型：QCap_BR_*.csv 仅 header+1 行（Soft Panel/SCPI 极短停表）
         short_notes = []
         try:
@@ -931,6 +1056,12 @@ def run_analysis_after_job(
             "5.4.3",
             "5.4.3.2",
             "5.4.3.3",
+            "5.5.2.4.2",
+            "5.5.2.4.3",
+            "5.5.2.5.2",
+            "5.5.2.5.3",
+            "5.6.3",
+            "5.6.4",
             "5.7.2.4",
             "5.8.3.4.1",
             "5.8.3.4.2",
@@ -941,6 +1072,11 @@ def run_analysis_after_job(
         }
         need_un = code in {
             "5.3.3",
+            "5.5.2.4.2",
+            "5.5.2.4.3",
+            "5.5.2.5.3",
+            "5.6.3",
+            "5.6.4",
             "5.7.2.4",
             "5.8.3.3",
             "5.8.3.4.1",
@@ -948,8 +1084,17 @@ def run_analysis_after_job(
             "5.9",
         }
         need_srated = code in {"5.10.3.2", "5.10.3.3"}
-        need_semax = code in {"5.5.1.3", "5.5.2.3.2"}
-        need_q = code in {"5.5.1.3", "5.5.2.3.2"}
+        need_semax = code in {
+            "5.5.1.3",
+            "5.5.2.3.2",
+            "5.5.2.4.2",
+            "5.5.2.4.3",
+            "5.5.2.5.2",
+            "5.5.2.5.3",
+            "5.6.3",
+            "5.6.4",
+        }
+        need_q = code in {"5.5.1.3", "5.5.2.3.2", "5.5.2.4.2", "5.5.2.4.3"}
         if need_pn and not _ensure_param(
             "Pn", 10000, reason=f"EN50549 {code} 缺少 Pn（analysis_Pn）"
         ):
@@ -998,6 +1143,7 @@ def run_analysis_after_job(
     out_dir.mkdir(parents=True, exist_ok=True)
     # subprocess cwd 在分析项目 CEI/ 下，必须用绝对路径，否则报告落到错误目录
     input_dir = Path(input_dir).resolve()
+    source_input_dir = input_dir
     out_dir = out_dir.resolve()
     staging_dir = out_dir / "_input_staging"
     # Soft Panel SavePath 常共用：只拷本试验最新 CSV，再在副本上回填 SIGMA，不改源目录旧文件
@@ -1005,8 +1151,17 @@ def run_analysis_after_job(
         input_dir,
         prefer_keys=prefer_keys,
         staging_dir=staging_dir,
+        test_type=tt,
     )
     input_dir = Path(staged).resolve()
+    # 闪变可能只有截图；谐波/直流要在副本上改名改列，不能动源目录
+    if input_dir != staging_dir.resolve() and tt in (
+        "harmonic",
+        "dccomponent",
+        "flicker",
+    ):
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        input_dir = staging_dir.resolve()
     if input_dir == staging_dir.resolve():
         try:
             from utils.wt_csv_sigma_fill import fill_empty_sigma_freq_columns
@@ -1018,34 +1173,53 @@ def run_analysis_after_job(
                     pass
         except Exception:
             pass
+        try:
+            from utils.iot_analysis_input_adapt import adapt_staged_analysis_input
+
+            image_roots = _flicker_image_roots_for_job(
+                Path(repo_root), result, source_input_dir
+            )
+            adapted = adapt_staged_analysis_input(
+                input_dir,
+                test_type=tt,
+                pack=str(target.get("standard_pack") or ""),
+                image_roots=image_roots,
+            )
+            info["input_adapt"] = adapted
+        except Exception as adapt_exc:
+            logger.warning("结案输入适配失败: %s", adapt_exc)
     info["input_dir"] = str(input_dir)
     info["csv_files"] = [
         str(p) for p in sorted(input_dir.glob("*.csv")) if _is_measurement_csv(p.name)
     ]
 
+    compiled = root / "CEI" / "run_headless.exe"
+    if not compiled.is_file():
+        compiled = root / "run_headless.exe"
     py = _analysis_python(root)
     script = root / "CEI" / "run_headless.py"
     if not script.is_file():
         # 安装包可能把 CEI 内容直接放进 bundled_analysis/
         script = root / "run_headless.py"
-    if not script.is_file():
+    if not compiled.is_file() and not script.is_file():
         info["reason"] = f"缺少无头脚本: {root / 'CEI' / 'run_headless.py'}"
         _store_analysis_meta(result, info)
         return info
-    dep_err = _ensure_analysis_deps(py)
-    if dep_err:
-        info["reason"] = dep_err
-        info["python"] = str(py)
-        logger.warning("结案分析跳过: %s", dep_err)
-        _store_analysis_meta(result, info)
-        return info
-    # cwd 必须是 CEI 目录（含 src/mypkg）
-    cei_cwd = script.parent
+    if not compiled.is_file():
+        dep_err = _ensure_analysis_deps(py)
+        if dep_err:
+            info["reason"] = dep_err
+            info["python"] = str(py)
+            logger.warning("结案分析跳过: %s", dep_err)
+            _store_analysis_meta(result, info)
+            return info
+    # cwd 必须是 CEI 目录（含 src/mypkg 或编译后的分析程序）
+    cei_cwd = compiled.parent if compiled.is_file() else script.parent
 
     result_json = out_dir / "headless_result.json"
+    launcher = [str(compiled)] if compiled.is_file() else [str(py), str(script)]
     cmd = [
-        str(py),
-        str(script),
+        *launcher,
         "--standard",
         target["standard_pack"],
         "--test",

@@ -232,7 +232,7 @@ def apply_reconnect_standard_to_widgets(
     from utils.utoo_standards import profile_for_execution
     sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
-    defaults = stress_widgets("reconnect", sid) or RECONNECT_STANDARD_DEFAULTS.get(sid) or {}
+    defaults = stress_widgets("reconnect", stored) or stress_widgets("reconnect", sid) or RECONNECT_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = stored
     if "RECONNECT_POINT_LIST_JSON" not in defaults:
         out["RECONNECT_POINT_LIST_JSON"] = "[]"

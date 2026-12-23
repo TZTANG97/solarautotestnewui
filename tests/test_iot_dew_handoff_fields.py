@@ -30,6 +30,21 @@ def _apply_dew_export_like_handoff(real_ui: Any, widgets: dict) -> List[str]:
     return logs
 
 
+def _flicker_mode_from_widgets(widgets: dict) -> str:
+    """镜像 handoff：闪变大于 75A 优先于德威创和 WT。"""
+    if widgets.get("radio_gt75") in (True, "1", 1, "true", "True"):
+        return "gt75"
+    if widgets.get("radio_dewetron") in (True, "1", 1, "true", "True"):
+        return "dewetron"
+    return "wt3000"
+
+
+def test_flicker_handoff_prefers_gt75_over_dewetron():
+    assert _flicker_mode_from_widgets({"radio_gt75": True, "radio_dewetron": True}) == "gt75"
+    assert _flicker_mode_from_widgets({"radio_dewetron": True}) == "dewetron"
+    assert _flicker_mode_from_widgets({"radio_wt": True}) == "wt3000"
+
+
 def test_handoff_writes_export_fields_and_toggles_radio():
     checked: List[str] = []
     radio_state = {"on": False}

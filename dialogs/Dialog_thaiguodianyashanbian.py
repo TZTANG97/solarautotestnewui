@@ -121,6 +121,15 @@ class Ui_Dialog_thaiguodianyashanbian(object):
         self._radio_group.addButton(self.radio_dewetron, 1)
         topLayout.addWidget(self.radio_dewetron)
 
+        self.radio_gt75 = QtWidgets.QRadioButton("EN 50549 >75A")
+        self.radio_gt75.setStyleSheet("font-size: 12px; font-weight: bold; color: #1e293b; background: transparent;")
+        self.radio_gt75.setToolTip(
+            "额定电流大于 75 A：按 0%–100% 分档录德威创 I*_fluc_Pst_30/50/70/85。"
+            "不选时仍走原来的 WT3000 / 德威创 IEC 闪变。"
+        )
+        self._radio_group.addButton(self.radio_gt75, 2)
+        topLayout.addWidget(self.radio_gt75)
+
         # 国家标准（默认泰国=现行台架；切换才改工况，不碰 WT/德威创模式）
         stdLabel = QtWidgets.QLabel("国家标准")
         stdLabel.setStyleSheet(
@@ -810,6 +819,63 @@ class Ui_Dialog_thaiguodianyashanbian(object):
         formLayout.addRow("", self.pushButton_DEW_TestApply)
 
         dew_layout.addWidget(dew_group)
+
+        self.groupBox_GT75 = QtWidgets.QGroupBox()
+        self.groupBox_GT75.setTitle("EN 50549 5.7.2.3.3 功率分档")
+        self.groupBox_GT75.setStyleSheet(
+            "QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }"
+        )
+        gt75_form = QtWidgets.QFormLayout(self.groupBox_GT75)
+        gt75_form.setSpacing(10)
+        gt75_form.setContentsMargins(16, 24, 16, 12)
+
+        self.textEdit_GT75_LEVELS = QtWidgets.QTextEdit()
+        self.textEdit_GT75_LEVELS.setObjectName("textEdit_GT75_LEVELS")
+        self.textEdit_GT75_LEVELS.setFixedSize(280, 31)
+        self.textEdit_GT75_LEVELS.setText("0,10,20,30,40,50,60,70,80,90,100")
+        gt75_form.addRow("功率档(%):", self.textEdit_GT75_LEVELS)
+
+        self.textEdit_GT75_DWELL = QtWidgets.QTextEdit()
+        self.textEdit_GT75_DWELL.setObjectName("textEdit_GT75_DWELL")
+        self.textEdit_GT75_DWELL.setFixedSize(100, 31)
+        self.textEdit_GT75_DWELL.setText("10")
+        self.comboBox_GT75_DWELL = QtWidgets.QComboBox()
+        self.comboBox_GT75_DWELL.setObjectName("comboBox_GT75_DWELL")
+        self.comboBox_GT75_DWELL.addItems(["分钟", "秒"])
+        self.comboBox_GT75_DWELL.setFixedWidth(80)
+        dwell_row = QtWidgets.QWidget()
+        dwell_h = QtWidgets.QHBoxLayout(dwell_row)
+        dwell_h.setContentsMargins(0, 0, 0, 0)
+        dwell_h.addWidget(self.textEdit_GT75_DWELL)
+        dwell_h.addWidget(self.comboBox_GT75_DWELL)
+        dwell_h.addStretch()
+        gt75_form.addRow("每档 Pst:", dwell_row)
+
+        self.textEdit_GT75_SETTLE = QtWidgets.QTextEdit()
+        self.textEdit_GT75_SETTLE.setObjectName("textEdit_GT75_SETTLE")
+        self.textEdit_GT75_SETTLE.setFixedSize(100, 31)
+        self.textEdit_GT75_SETTLE.setText("30")
+        self.comboBox_GT75_SETTLE = QtWidgets.QComboBox()
+        self.comboBox_GT75_SETTLE.setObjectName("comboBox_GT75_SETTLE")
+        self.comboBox_GT75_SETTLE.addItems(["秒", "分钟"])
+        self.comboBox_GT75_SETTLE.setFixedWidth(80)
+        settle_row = QtWidgets.QWidget()
+        settle_h = QtWidgets.QHBoxLayout(settle_row)
+        settle_h.setContentsMargins(0, 0, 0, 0)
+        settle_h.addWidget(self.textEdit_GT75_SETTLE)
+        settle_h.addWidget(self.comboBox_GT75_SETTLE)
+        settle_h.addStretch()
+        gt75_form.addRow("换档等待:", settle_row)
+
+        gt75_note = QtWidgets.QLabel(
+            "每档单独录一份 CSV。0% 时关闭直流输出。角度 Pst 取德威创 I1/I2/I3_fluc_Pst_30/50/70/85。"
+        )
+        gt75_note.setWordWrap(True)
+        gt75_note.setStyleSheet("color: #64748b; font-weight: normal;")
+        gt75_form.addRow(gt75_note)
+
+        self.groupBox_GT75.hide()
+        dew_layout.addWidget(self.groupBox_GT75)
         dew_layout.addStretch()
         self._step2Stacked.addWidget(dew_page)
 
@@ -1372,6 +1438,8 @@ class Ui_Dialog_thaiguodianyashanbian(object):
             # WT 模式隐藏数据查看按钮
             if hasattr(self, 'pushButton_DEW_DataViewer'):
                 self.pushButton_DEW_DataViewer.hide()
+            if hasattr(self, "groupBox_GT75"):
+                self.groupBox_GT75.hide()
         elif button == self.radio_dewetron:
             self._mode = 'dewetron'
             self._step2Stacked.setCurrentIndex(1)
@@ -1379,6 +1447,38 @@ class Ui_Dialog_thaiguodianyashanbian(object):
             # 德威创模式显示数据查看按钮
             if hasattr(self, 'pushButton_DEW_DataViewer'):
                 self.pushButton_DEW_DataViewer.show()
+            if hasattr(self, "groupBox_GT75"):
+                self.groupBox_GT75.hide()
+        elif button == getattr(self, "radio_gt75", None):
+            self._mode = 'gt75'
+            self._step2Stacked.setCurrentIndex(1)
+            self._step4Stacked.setCurrentIndex(1)
+            if hasattr(self, 'pushButton_DEW_DataViewer'):
+                self.pushButton_DEW_DataViewer.show()
+            if hasattr(self, "groupBox_GT75"):
+                self.groupBox_GT75.show()
+            self._check_gt75_export_fields()
+
+    def _check_gt75_export_fields(self):
+        """>75A 需要角度 Pst。树还没从设备刷出来时先不改勾选。"""
+        tree = getattr(self, "treeWidget_DEW_ExportFields", None)
+        if tree is None or tree.topLevelItemCount() == 0:
+            return
+        from utils.flicker_gt75 import gt75_export_fields
+
+        wanted = set(gt75_export_fields())
+        self._block_tree_signals = True
+        try:
+            for i in range(tree.topLevelItemCount()):
+                cat = tree.topLevelItem(i)
+                for j in range(cat.childCount()):
+                    sub = cat.child(j)
+                    for k in range(sub.childCount()):
+                        leaf = sub.child(k)
+                        if leaf.text(0).strip() in wanted:
+                            leaf.setCheckState(0, QtCore.Qt.Checked)
+        finally:
+            self._block_tree_signals = False
 
     def _on_export_field_item_changed(self, item, column):
         """字段树复选框变化回调（不做任何联动，勾选啥就是啥）。"""

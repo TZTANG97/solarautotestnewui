@@ -54,6 +54,19 @@ def test_dialog_voltage_list_only(qapp):
     assert ui.textEdit_VoltageLadder_Un.toPlainText() == "230"
     assert ui.textEdit_VoltageLadder_TIME.toPlainText() == "1"
     assert ui.comboBox_VoltageLadder_TIME.currentText() == "分钟"
+    assert hasattr(ui, "textEdit_DwellLadder")
+    dwells = [p for p in ui.textEdit_DwellLadder.toPlainText().split(",") if p]
+    assert len(dwells) == 23
+    assert set(dwells) == {"1"}
+    titles = [lbl.text() for lbl in ui._step_labels]
+    assert titles == ["① AC/DC 电源", "② 功率分析仪", "③ 电压阶梯", "④ 关机设置"]
+    assert ui.stackedWidget.count() == 4
+    assert not any("QU测试" in title or "判定结果" in title for title in titles)
+    ui._switch_step(3)
+    assert ui.stackedWidget.currentIndex() == 3
+    assert ui.checkBox_S4.isChecked() is False
+    assert ui.checkBox_S5.isChecked() is False
+    assert ui.checkBox_S6.isChecked() is False
 
 
 def _prep_send(ui, sw, monkeypatch, tmp_path, u_text):
@@ -301,6 +314,82 @@ def test_send_chinese_comma_and_spaces(qapp, monkeypatch, tmp_path):
     assert waits.count(20) == 3
 
 
+def _set_split_mode(ui):
+    combo = getattr(ui, "comboBox_analyzer_recording_mode", None)
+    assert combo is not None
+    combo.setCurrentIndex(1)
+
+
+def test_send_split_records_one_file_per_voltage(qapp, monkeypatch, tmp_path):
+    import SCPITestWave as sw
+    from dialogs.Dialog_thaistaticQU import Ui_Dialog_thaiStaticQU
+
+    ui = Ui_Dialog_thaiStaticQU()
+    dialog = QDialog()
+    ui.setupUi(dialog)
+    logs = _prep_send(ui, sw, monkeypatch, tmp_path, "100,103,100")
+    _set_split_mode(ui)
+    sw.thaistaticQUSend()
+
+    assert sw.total_save_file == 3
+    wt_cfg = [r for r in sw.strArrayTest if r and r[0] == "Upper_WT_Config"][0][4]
+    names = str(wt_cfg.get("textEdit_FileNameList") or "")
+    assert "QU_S01_U100" in names
+    assert "QU_S02_U103" in names
+    assert "QU_S03_U100" in names
+    assert names.count("QU_S") == 3
+    col6 = _col6_markers(sw)
+    assert "ASYNC_START" not in col6
+    assert "WAIT_END" not in col6
+    split_waits = [int(c) for c in col6 if str(c).lstrip("-").isdigit()]
+    assert split_waits == [10, 10, 10]
+    assert any("分开录 3 文件" in m for m in logs)
+
+
+def test_send_per_row_wait_overrides_default(qapp, monkeypatch, tmp_path):
+    import SCPITestWave as sw
+    from dialogs.Dialog_thaistaticQU import Ui_Dialog_thaiStaticQU
+
+    ui = Ui_Dialog_thaiStaticQU()
+    dialog = QDialog()
+    ui.setupUi(dialog)
+    _prep_send(ui, sw, monkeypatch, tmp_path, "100,110,90")
+    ui.textEdit_VoltageLadder_TIME.setText("1")
+    ui.comboBox_VoltageLadder_TIME.setCurrentText("秒")
+    ui.textEdit_DwellLadder.setText("2,5,3")
+    sw.thaistaticQUSend()
+
+    waits = [
+        int(r[9])
+        for r in sw.strArrayTest
+        if r and r[0] == "AC" and r[1] == "wait" and str(r[9]).lstrip("-").isdigit()
+    ]
+    assert waits[-3:] == [20, 50, 30]
+    # 2+5+3 + 5 = 15s
+    wt_cfg = [r for r in sw.strArrayTest if r and r[0] == "Upper_WT_Config"][0][4]
+    assert wt_cfg.get("textEdit_StopTime") == "00:00:15"
+
+
+def test_send_split_uses_per_row_wait(qapp, monkeypatch, tmp_path):
+    import SCPITestWave as sw
+    from dialogs.Dialog_thaistaticQU import Ui_Dialog_thaiStaticQU
+
+    ui = Ui_Dialog_thaiStaticQU()
+    dialog = QDialog()
+    ui.setupUi(dialog)
+    _prep_send(ui, sw, monkeypatch, tmp_path, "100,110")
+    ui.textEdit_DwellLadder.setText("2,4")
+    _set_split_mode(ui)
+    sw.thaistaticQUSend()
+
+    col6 = [int(c) for c in _col6_markers(sw) if str(c).lstrip("-").isdigit()]
+    assert col6 == [20, 40]
+    assert sw.total_save_file == 2
+    wt_cfg = [r for r in sw.strArrayTest if r and r[0] == "Upper_WT_Config"][0][4]
+    # 最长一段 4s + 5s = 9s，下限 10s
+    assert wt_cfg.get("textEdit_StopTime") == "00:00:10"
+
+
 def test_send_decimal_pct_filename(qapp, monkeypatch, tmp_path):
     """小数 Un%：仍单文件 QU_curve（连续录不按点拆文件名）。"""
     import SCPITestWave as sw
@@ -357,3 +446,5 @@ def test_voltage_ladder_settings_csv_roundtrip(qapp, tmp_path):
         "VoltageLadder" in str(x) for x in arrayRow1
     )
     assert ui.textEdit_VoltageLadder.toPlainText() == "100,110,90"
+    assert hasattr(ui, "textEdit_DwellLadder")
+    assert "textEdit_DwellLadder" in arrayRow1

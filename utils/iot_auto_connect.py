@@ -478,6 +478,7 @@ def job_wants_dewetron(
         _truthy(w.get(k))
         for k in (
             "radio_dewetron",
+            "radio_gt75",
             "radioButton_DEWETRON",
             "radio_S2_DEWETRON",
             "radioButton_S2_DEWETRON",
@@ -487,7 +488,7 @@ def job_wants_dewetron(
     mode = str(
         w.get("_mode") or w.get("analyzerMode") or p.get("analyzerMode") or ""
     ).strip().lower()
-    if mode in ("dewetron", "dew"):
+    if mode in ("dewetron", "dew", "gt75"):
         return True
     # 明示分析仪模式为 WT → 不要德威创（不含 S2 型号页默认勾选）
     if any(

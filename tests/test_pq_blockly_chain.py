@@ -480,6 +480,48 @@ def _assert_flicker_timing(ui, rows, count):
     assert _walk_queue(rows) > 0
 
 
+def test_flicker_gt75_blockly_records_each_power_bin(qapp):
+    from dialogs.Dialog_thaiguodianyashanbian import Ui_Dialog_thaiguodianyashanbian
+
+    widgets = _flicker_widgets(2)
+    widgets.update(
+        {
+            "radio_gt75": True,
+            "radio_wt": False,
+            "radio_dewetron": False,
+            "textEdit_GT75_LEVELS": "0,100",
+            "textEdit_GT75_DWELL": "10",
+            "comboBox_GT75_DWELL": "分钟",
+            "textEdit_GT75_SETTLE": "30",
+            "comboBox_GT75_SETTLE": "秒",
+            "textEdit_S1_DC1_VOLT": "400",
+            "textEdit_S1_DC1_CURR": "10",
+            "textEdit_S1_DC1_Voc": "450",
+            "textEdit_S1_DC1_Isc": "12",
+            "checkBox_S1_DC1": True,
+        }
+    )
+    ui, synced, code = _prepare(
+        Ui_Dialog_thaiguodianyashanbian, "flicker", "solar_flicker", widgets
+    )
+    assert "flicker_gt75" in code or "textEdit_GT75_LEVELS" in code
+    handled, msg, _detail, rows, _store = _dispatch(code, synced, "blockly_interpret")
+    assert handled is True
+    assert msg == "ok_blockly_dispatch", msg
+    dew = [str(row[2]) for row in rows if row[0] == "DEWETRON" and row[1] == "write"]
+    assert dew.count(":ACQUISITION:START") == 2
+    assert dew.count(":ACQUISITION:STOP") == 2
+    assert not any(str(row[2]).startswith("FLICKER:") for row in rows if row[0] == "WT3000")
+    dc = [str(row[2]) for row in rows if str(row[0]).startswith("DC") and row[1] == "write"]
+    assert "OUTP OFF" in dc
+    assert any(cmd != "OUTP OFF" and cmd != "OUTP ON" for cmd in dc)
+    waits = _blockly_waits(rows)
+    assert 300 in waits
+    assert 6000 in waits
+    _assert_shutdown(rows)
+    _ = ui
+
+
 def test_flicker_blockly_matches_dialog_timing(qapp):
     from dialogs.Dialog_thaiguodianyashanbian import Ui_Dialog_thaiguodianyashanbian
 

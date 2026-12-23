@@ -156,7 +156,7 @@ def apply_guopinjiangzai_standard_to_widgets(
     from utils.utoo_standards import profile_for_execution
     sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
-    defaults = stress_widgets("guopinjiangzai", sid) or GUOPINJIANGZAI_STANDARD_DEFAULTS.get(sid) or {}
+    defaults = stress_widgets("guopinjiangzai", stored) or stress_widgets("guopinjiangzai", sid) or GUOPINJIANGZAI_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:

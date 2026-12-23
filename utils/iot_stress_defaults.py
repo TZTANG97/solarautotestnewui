@@ -58,6 +58,47 @@ _ALIASES = {
 }
 
 
+def ensure_freq_ladder_list(widgets: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """已有频率台阶行就保留。空的时候用共用电压和旧频率串展开。"""
+    import re
+
+    out = dict(widgets or {})
+    raw = out.get("FREQ_LADDER_LIST_JSON")
+    if isinstance(raw, list) and any(str((row or {}).get("freq") or "").strip() for row in raw if isinstance(row, dict)):
+        out["FREQ_LADDER_LIST_JSON"] = json.dumps(raw, ensure_ascii=False)
+        return out
+    if isinstance(raw, str) and raw.strip() and raw.strip() != "[]":
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, list) and parsed:
+            return out
+    shared_volt = str(out.get("textEdit_FrequencyLadder_VOLT") or "230").strip() or "230"
+    shared_dwell = str(out.get("textEdit_FrequencyLadder_TIME") or "60").strip() or "60"
+    shared_unit = str(out.get("comboBox_FrequencyLadder_TIME") or "秒").strip() or "秒"
+    rows = []
+    for tok in re.split(r"[,，\s]+", str(out.get("textEdit_FrequencyLadder") or "").strip()):
+        parts = [part.strip() for part in tok.replace("Hz", "").replace("hz", "").split("@")]
+        freq = parts[0] if parts else ""
+        if not freq:
+            continue
+        dwell_s = parts[1] if len(parts) > 1 and parts[1] else None
+        power = parts[2] if len(parts) > 2 and parts[2] else None
+        rows.append(
+            {
+                "enabled": True,
+                "volt": shared_volt,
+                "freq": freq,
+                "dwell": str(dwell_s if dwell_s is not None else shared_dwell),
+                "unit": "秒" if dwell_s is not None else shared_unit,
+                "power": "" if power is None else str(power),
+            }
+        )
+    out["FREQ_LADDER_LIST_JSON"] = json.dumps(rows, ensure_ascii=False)
+    return out
+
+
 def _ac(freq: str = "50", phase: str = "三相") -> Dict[str, Any]:
     return {
         "comboBox_S1_AC_2": phase,
@@ -71,6 +112,170 @@ def _rated_volts(volt: str) -> Dict[str, str]:
         "textEdit_S1_AC_VOLT_2": volt,
         "textEdit_S1_AC_VOLT_3": volt,
     }
+
+
+_HARM_POINT_FIELDS = (
+    ("checkBox_S3", "textEdit_S1_DC1_PF_2"),
+    ("checkBox_S3_2", "textEdit_S1_DC1_PF_3"),
+    ("checkBox_S3_3", "textEdit_S1_DC1_PF_4"),
+    ("checkBox_S3_4", "textEdit_S1_DC1_PF_5"),
+    ("checkBox_S3_5", "textEdit_S1_DC1_PF_6"),
+    ("checkBox_S3_10", "textEdit_S1_DC1_PF_10"),
+    ("checkBox_S3_6", "textEdit_S1_DC1_PF_9"),
+    ("checkBox_S3_7", "textEdit_S1_DC1_PF_7"),
+    ("checkBox_S3_9", "textEdit_S1_DC1_PF_11"),
+    ("checkBox_S3_8", "textEdit_S1_DC1_PF_8"),
+    ("checkBox_S3_11", "textEdit_S1_DC1_PF_12"),
+)
+
+_DC_POINT_FIELDS = (
+    ("checkBox_S3", "textEdit_S3_DC_PF"),
+    ("checkBox_S4", "textEdit_S4_DC_PF"),
+    ("checkBox_S5", "textEdit_S5_DC_PF"),
+    ("checkBox_S6", "textEdit_S6_DC_PF"),
+)
+
+_FIXEDPF_POINT_FIELDS = (
+    ("checkBox_S4", "textEdit_S1_DC1_PF_4"),
+    ("checkBox_S5", "textEdit_S1_DC1_PF_5"),
+    ("checkBox_S6", "textEdit_S1_DC1_PF_6"),
+    ("checkBox_S7", "textEdit_S1_DC1_PF_7"),
+    ("checkBox_S8", "textEdit_S1_DC1_PF_8"),
+)
+
+
+def _points(fields, pcts) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    values = [str(x) for x in pcts]
+    for i, (cb, pf) in enumerate(fields):
+        if i < len(values):
+            out[cb] = True
+            out[pf] = values[i]
+        else:
+            out[cb] = False
+    return out
+
+
+def _base(volt: str, *, phase: str = "三相") -> Dict[str, Any]:
+    out = _ac("50", phase)
+    out.update(_rated_volts(volt))
+    return out
+
+
+def _harmonic_pack(volt: str, pcts, *, dwell: str = "", order: int = 40) -> Dict[str, Any]:
+    out = _base(volt)
+    out.update(_points(_HARM_POINT_FIELDS, pcts))
+    out["checkBox_DEW_HarmonicEnabled"] = True
+    out["spinBox_DEW_MaxHarmonicOrder"] = order
+    out["spinBox_DEW_THDOrder"] = order
+    out["_harmonicThdLimit"] = "5"
+    if dwell:
+        out["textEdit_S3_TIME_2"] = dwell
+    return out
+
+
+def _dc_pack(volt: str, pcts, *, dwell_min: str = "") -> Dict[str, Any]:
+    out = _base(volt)
+    out.update(_points(_DC_POINT_FIELDS, pcts))
+    out["_dccomponentIdcLimitPct"] = "0.5"
+    if dwell_min:
+        out["textEdit_S3_TIME_2"] = dwell_min
+    return out
+
+
+def _flicker_pack(
+    volt: str,
+    *,
+    pst: str = "",
+    plt: str = "",
+    short_min: str = "",
+    long_min: str = "",
+    pst_limit: str = "1.0",
+    plt_limit: str = "0.65",
+) -> Dict[str, Any]:
+    out = _base(volt)
+    out["comboBox_DEW_WeightingType"] = "230V / 50Hz"
+    out["textEdit_DEW_NominalVoltage"] = volt
+    out["checkBox_DEW_FlickerStandard"] = True
+    out["_flickerPstLimit"] = pst_limit
+    out["_flickerPltLimit"] = plt_limit
+    if short_min:
+        out["textEdit_DEW_ShortFlickerTime"] = short_min
+        out["textEdit_S2_TIME"] = short_min
+        out["comboBox_S2_TIME"] = "分钟"
+        out["textEdit_DEW_S2_TIME"] = short_min
+        out["comboBox_DEW_S2_TIME"] = "分钟"
+    if long_min:
+        out["textEdit_DEW_LongFlickerTime"] = long_min
+    if pst:
+        out["_flickerPstLimit"] = pst
+    if plt:
+        out["_flickerPltLimit"] = plt
+    return out
+
+
+def _ladder_pack(volt: str, ladder: str, dwell: str, prefix: str) -> Dict[str, Any]:
+    out = _base(volt)
+    out["textEdit_PowerLadder"] = ladder
+    out["_%sLadder" % prefix] = ladder
+    if dwell:
+        out["textEdit_S3_TIME_2"] = dwell
+        out["_%sDwell" % prefix] = dwell
+    return out
+
+
+def _freq_ladder(volt: str, f_list: str, dwell: str, prefix: str) -> Dict[str, Any]:
+    out = _base(volt)
+    out["checkBox_S3"] = True
+    out["textEdit_FrequencyLadder_VOLT"] = volt
+    out["textEdit_FrequencyLadder"] = f_list
+    out["_%sFList" % prefix] = f_list
+    if dwell:
+        out["textEdit_FrequencyLadder_TIME"] = dwell
+        out["comboBox_FrequencyLadder_TIME"] = "秒"
+        out["_%sDwellSec" % prefix] = dwell
+    return ensure_freq_ladder_list(out)
+
+
+def _cei_lvrt_rows() -> List[tuple]:
+    rows: List[tuple] = []
+    faults = (
+        ("三相", True, True, True),
+        ("两相", True, True, False),
+    )
+    levels = ((0.10, 0.20), (0.25, 0.40), (0.50, 0.85), (0.75, 1.30))
+    ovrt = ((1.15, 60.0), (1.20, 0.50), (1.25, 0.10))
+    for name, l1, l2, l3 in faults:
+        for power in (100, 20):
+            for pu, dwell in levels:
+                rows.append((pu, dwell, "%s %d%% %.2f p.u." % (name, power, pu), l1, l2, l3, power))
+            for pu, dwell in ovrt:
+                rows.append((pu, dwell, "%s %d%% %.2f p.u." % (name, power, pu), l1, l2, l3, power))
+    return rows
+
+
+def _phasejump_pack(volt: str) -> Dict[str, Any]:
+    out = _base(volt)
+    rows = []
+    for deg in (90, 180):
+        rows.append(
+            {
+                "enabled": True,
+                "label": "相角 +%d°" % deg,
+                "t_pre": 1,
+                "t_pre_unit": "秒",
+                "t_dwell": 1,
+                "t_dwell_unit": "秒",
+                "t_post": 2,
+                "t_post_unit": "秒",
+                "phase_deg": deg,
+                "repeats": 1,
+            }
+        )
+    out["TIMING_PROFILE_JSON"] = json.dumps(rows, ensure_ascii=False)
+    out["_phasejumpDeg"] = "90"
+    out["_phasejumpDwell"] = "1"
+    return out
 
 
 def _reconnect(points: List[Optional[tuple]], *, freq: str = "50", phase: str = "三相") -> Dict[str, Any]:
@@ -382,6 +587,7 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             ("230", "50", "600", "频率故障恢复，300秒后才允许并网"),
         ]
     )
+    cei016_reconn.update(_rated_volts("230"))
     cei021_reconn = _reconnect(
         [
             ("230", "50", "360"),
@@ -391,6 +597,7 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             None,
         ]
     )
+    cei021_reconn.update(_rated_volts("230"))
     # 先跳闸再恢复：欠压 176 V 后回到 209 V，过压 264 V 后回到 231 V。孤岛要手动合闸，不写进这五个点。
     pea_reconn = _reconnect(
         [
@@ -401,7 +608,9 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             None,
         ]
     )
+    pea_reconn.update(_rated_volts("220"))
     mea_reconn = _reconnect(_mea_reconnect_points())
+    mea_reconn.update(_rated_volts("230"))
 
     # CEI 0-21：过压 1.15Un/200ms；欠压 0.85Un/1500ms 与 0.15Un/200ms；
     # 过频 51.50 与 50.20；欠频 47.50 与 49.80。时限 100ms 的档每点驻留 0.1 秒。
@@ -436,48 +645,33 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
         freq_repeats=5,
     )
 
-    harm_pcts = ["5", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"]
-    harm_fields = (
-        ("checkBox_S3", "textEdit_S1_DC1_PF_2"),
-        ("checkBox_S3_2", "textEdit_S1_DC1_PF_3"),
-        ("checkBox_S3_3", "textEdit_S1_DC1_PF_4"),
-        ("checkBox_S3_4", "textEdit_S1_DC1_PF_5"),
-        ("checkBox_S3_5", "textEdit_S1_DC1_PF_6"),
-        ("checkBox_S3_10", "textEdit_S1_DC1_PF_10"),
-        ("checkBox_S3_6", "textEdit_S1_DC1_PF_9"),
-        ("checkBox_S3_7", "textEdit_S1_DC1_PF_7"),
-        ("checkBox_S3_9", "textEdit_S1_DC1_PF_11"),
-        ("checkBox_S3_8", "textEdit_S1_DC1_PF_8"),
-        ("checkBox_S3_11", "textEdit_S1_DC1_PF_12"),
-    )
-    harmonic = _ac()
-    harmonic["textEdit_S3_TIME_2"] = "60"
-    harmonic["spinBox_DEW_MaxHarmonicOrder"] = 40
-    harmonic["spinBox_DEW_THDOrder"] = 40
-    harmonic["_harmonicThdLimit"] = "5"
-    for i, (cb, pf) in enumerate(harm_fields):
-        harmonic[cb] = True
-        harmonic[pf] = harm_pcts[i]
+    harmonic = _harmonic_pack("230", ["5", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"], dwell="60")
+    harmonic_pea = _harmonic_pack("220", ["33", "66", "100"])
+    harmonic_mea = _harmonic_pack("230", ["33", "66", "100"], dwell="60")
+    harmonic_021 = _harmonic_pack("230", ["33", "66", "100"])
 
-    qcap = _ac()
-    qcap["textEdit_PowerLadder"] = "0,10,20,30,40,50,60,70,80,90,100"
-    qcap["textEdit_S3_TIME_2"] = "60"
-    qcap["_reactiveqcapLadder"] = qcap["textEdit_PowerLadder"]
-    qcap["_reactiveqcapDwell"] = "60"
+    qcap = _ladder_pack("230", "0,10,20,30,40,50,60,70,80,90,100", "60", "reactiveqcap")
+    qcap_021 = _ladder_pack("230", "100,90,80,70,60,50,40,30,20,10,0", "180", "reactiveqcap")
 
-    active = _ac()
-    active["textEdit_PowerLadder"] = "100,90,80,70,60,50,40,30,20,10"
-    active["textEdit_S3_TIME_2"] = "60"
-    active["_activepLadder"] = active["textEdit_PowerLadder"]
-    active["_activepDwell"] = "60"
+    active = _ladder_pack("220", "100,90,80,70,60,50,40,30,20,10", "60", "activep")
     active["textEdit_DcPowerPct"] = "100"
+    active_016 = _ladder_pack("230", "100,90,80,70,60,50,40,30,20,10", "120", "activep")
+    active_016["textEdit_DcPowerPct"] = "100"
+    active_021 = _ladder_pack("230", "100,90,80,70,60,50,40,30,20,10", "60", "activep")
+    active_021["textEdit_DcPowerPct"] = "100"
 
-    vad = _ac()
+    vad = _base("230")
     vad["textEdit_VoltageLadder_guoya"] = "230-253@300"
     vad["textEdit_VoltageLadder_qianya"] = "230-195.5@300"
     vad["_vadDwell"] = "300"
+    vad["_vadOfHz"] = "51.5"
+    vad["_vadUfHz"] = "47.5"
+    vad_021 = _base("230")
+    vad_021["textEdit_VoltageLadder_guoya"] = "230-253@300"
+    vad_021["textEdit_VoltageLadder_qianya"] = "230-195.5@300"
+    vad_021["_vadDwell"] = "300"
 
-    fadapt = _ac()
+    fadapt = _base("230")
     fadapt.update(
         {
             "textEdit_S3_freq_start_guopin": "50",
@@ -488,6 +682,34 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             "textEdit_S12_test_duration_qianpin": "300",
             "_freqadaptOfEnd": "51.5",
             "_freqadaptUfEnd": "47.5",
+            "_freqadaptDwell": "300",
+        }
+    )
+    fadapt_pea = _base("220")
+    fadapt_pea.update(
+        {
+            "textEdit_S3_freq_start_guopin": "50",
+            "textEdit_S3_freq_end_guopin": "52",
+            "textEdit_S3_test_duration_guopin": "10",
+            "textEdit_S12_freq_start_qianpin": "50",
+            "textEdit_S12_freq_end_qianpin": "47",
+            "textEdit_S12_test_duration_qianpin": "10",
+            "_freqadaptOfEnd": "52",
+            "_freqadaptUfEnd": "47",
+            "_freqadaptDwell": "10",
+        }
+    )
+    fadapt_021 = _base("230")
+    fadapt_021.update(
+        {
+            "textEdit_S3_freq_start_guopin": "50",
+            "textEdit_S3_freq_end_guopin": "51.5",
+            "textEdit_S3_test_duration_guopin": "300",
+            "textEdit_S12_freq_start_qianpin": "50",
+            "textEdit_S12_freq_end_qianpin": "50",
+            "textEdit_S12_test_duration_qianpin": "300",
+            "_freqadaptOfEnd": "51.5",
+            "_freqadaptUfEnd": "50",
             "_freqadaptDwell": "300",
         }
     )
@@ -518,18 +740,170 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             "_qianpinFList": "50@5@100,49.7@120@100,50@5@10,49.1@120@10,50@5@10,48.7@120@10,50@5@10,47.9@120@10,50@5@10,47@10@10",
         }
     )
-    from utils.freq_ladder_list import ensure_freq_ladder_list
-
     guopin = ensure_freq_ladder_list(guopin)
     qianpin = ensure_freq_ladder_list(qianpin)
 
-    lvrt = _ac()
-    lvrt.update(_rated_volts("220"))
+    lvrt = _base("220")
     lvrt["TIMING_PROFILE_JSON"] = _lvrt_rows(_pea_lvrt_matrix())
     lvrt["_lvrtUPu"] = "0.9"
     lvrt["_lvrtDwell"] = "120"
     lvrt["textEdit_lvrt_grid_wait"] = "5"
     lvrt["comboBox_lvrt_grid_wait"] = "秒"
+    lvrt_cei = _base("230")
+    lvrt_cei["TIMING_PROFILE_JSON"] = _lvrt_rows(_cei_lvrt_rows())
+    lvrt_cei["_lvrtUPu"] = "0.1"
+    lvrt_cei["_lvrtDwell"] = "0.2"
+    lvrt_cei["textEdit_lvrt_grid_wait"] = "5"
+    lvrt_cei["comboBox_lvrt_grid_wait"] = "秒"
+
+    flicker_pea = _flicker_pack("220", pst_limit="1.00", plt_limit="0.65")
+    flicker_mea = _flicker_pack("230", short_min="10", long_min="120")
+    flicker_016 = _flicker_pack("230", short_min="10", long_min="120")
+    flicker_021 = _flicker_pack("230")
+
+    dc_pea = _dc_pack("220", ["100", "66", "33"], dwell_min="5")
+    dc_mea = _dc_pack("230", ["100", "66", "33"], dwell_min="5")
+    dc_021 = _dc_pack("230", ["100", "66", "33"])
+
+    reactiveqin = _ladder_pack("220", "10,20,30,40,50,60,70,80,90,100", "60", "reactiveqin")
+    reactiveqin["textEdit_QLadder"] = "-100,100"
+    reactiveqin["_reactiveqinQLadder"] = "-100,100"
+
+    fixedpf = _base("220")
+    fixedpf.update(_points(_FIXEDPF_POINT_FIELDS, ["100", "90", "80", "70", "60"]))
+    fixedpf["_fixedpfLadder"] = "100,90,80,70,60,50,40,30,20,10"
+    fixedpf["_fixedpfPfSet"] = "0.90lag,0.90lead,1.0"
+    fixedpf["_fixedpfMinCos"] = "0.90"
+
+    staticqu_pea = _base("220")
+    staticqu_pea["textEdit_PowerLadder"] = "100,20,66"
+    staticqu_pea["_staticquLadder"] = "100,20,66"
+    pea_qu = "100,104,106,107.5,109,110,100,96,94,92.5,91,90"
+    staticqu_pea["textEdit_VoltageLadder"] = pea_qu
+    staticqu_pea["_staticquVoltLadder"] = pea_qu
+    staticqu_016 = _base("230")
+    staticqu_016["textEdit_PowerLadder"] = "100,30,10,5"
+    staticqu_016["_staticquLadder"] = "100,30,10,5"
+    staticqu_016["textEdit_S3_TIME_2"] = "60"
+    staticqu_016["_staticquDwell"] = "60"
+    qu_016 = "107,109,110,110,100"
+    staticqu_016["textEdit_VoltageLadder"] = qu_016
+    staticqu_016["_staticquVoltLadder"] = qu_016
+    staticqu_016["textEdit_VoltageLadder_TIME"] = "1"
+    staticqu_016["comboBox_VoltageLadder_TIME"] = "分钟"
+    staticqu_021 = _base("230")
+    staticqu_021["textEdit_PowerLadder"] = "100,30,10,5"
+    staticqu_021["_staticquLadder"] = "100,30,10,5"
+    qu_021 = "107,109,110,93,91,90"
+    staticqu_021["textEdit_VoltageLadder"] = qu_021
+    staticqu_021["_staticquVoltLadder"] = qu_021
+
+    testpu = _base("220")
+    testpu["textEdit_PowerLadder"] = "100"
+    testpu["_testpuLadder"] = "100"
+    testpu["textEdit_VoltageLadder"] = "1.0,1.04,1.06,1.075,1.09,1.1"
+    testpu["_testpuVoltLadder"] = testpu["textEdit_VoltageLadder"]
+
+    volt_016 = _base("230")
+    volt_016.update(
+        {
+            "comboBox_S3_TIME": "分钟",
+            "textEdit_S3_TIME": "10",
+            "textEdit_S3_AC_VOLT": "257.6",
+            "textEdit_S3_AC_VOLT_2": "257.6",
+            "textEdit_S3_AC_VOLT_3": "257.6",
+            "comboBox_S4_TIME": "分钟",
+            "textEdit_S4_TIME": "1",
+            "textEdit_S4_AC_VOLT": "248.4",
+            "textEdit_S4_AC_VOLT_2": "248.4",
+            "textEdit_S4_AC_VOLT_3": "248.4",
+            "_voltprotectAvgMin": "10",
+            "_voltprotectOvVolt": "257.6",
+            "_voltprotectNominalV": "230",
+            "_voltprotectBaseVolt": "248.4",
+        }
+    )
+    volt_021 = _base("230")
+    volt_021.update(
+        {
+            "comboBox_S3_TIME": "分钟",
+            "textEdit_S3_TIME": "10",
+            "textEdit_S3_AC_VOLT": "257.6",
+            "textEdit_S3_AC_VOLT_2": "257.6",
+            "textEdit_S3_AC_VOLT_3": "257.6",
+            "comboBox_S4_TIME": "分钟",
+            "textEdit_S4_TIME": "10",
+            "textEdit_S4_AC_VOLT": "230",
+            "textEdit_S4_AC_VOLT_2": "230",
+            "textEdit_S4_AC_VOLT_3": "230",
+            "_voltprotectAvgMin": "10",
+            "_voltprotectOvVolt": "257.6",
+            "_voltprotectNominalV": "230",
+        }
+    )
+
+    guopin_016 = _freq_ladder(
+        "230",
+        "47.51@60@100,50.2@60@100,50.4@60@100,50.6@60@100,51.49@300@100,50.11@60@100,50@900@100",
+        "60",
+        "guopin",
+    )
+    guopin_021 = _freq_ladder(
+        "230",
+        "47.51@60@100,50.15@60@100,50.2@60@100,50.4@60@100,50.6@60@100,51.49@60@100,50.11@60@100,50@60@100",
+        "60",
+        "guopin",
+    )
+    qianpin_016 = _freq_ladder(
+        "230",
+        "51.49@60@50,49.85@60@50,49.6@60@50,49.4@60@50,49.11@60@50,49.89@60@50,50@600@50",
+        "60",
+        "qianpin",
+    )
+    qianpin_021 = _freq_ladder(
+        "230",
+        "50,49.5,49,48.5,48,47.5",
+        "",
+        "qianpin",
+    )
+
+    fixedq_016 = _ladder_pack("230", "50", "180", "fixedq")
+    fixedq_016["textEdit_QLadder"] = "-43.6,0,43.6"
+    fixedq_016["_fixedqQLadder"] = "-43.6,0,43.6"
+    fixedq_021 = _ladder_pack("230", "50", "180", "fixedq")
+    fixedq_021["textEdit_QLadder"] = "-48.43,0,48.43"
+    fixedq_021["_fixedqQLadder"] = "-48.43,0,48.43"
+
+    qacc_016 = _ladder_pack("230", "50,100", "15", "reactiveqacc")
+    qacc_016["textEdit_QLadder"] = "0,-100,100,0"
+    qacc_016["_reactiveqaccQLadder"] = "0,-100,100,0"
+    qacc_021 = _ladder_pack("230", "100,50", "", "reactiveqacc")
+    qacc_021["textEdit_QLadder"] = "0,-100,100,0"
+    qacc_021["_reactiveqaccQLadder"] = "0,-100,100,0"
+
+    cos_016 = _ladder_pack("230", "20,30,40,50,60,70,80,90,100", "60", "staticcosphi")
+    cos_016["textEdit_S3_DC_PF"] = "1.0"
+    cos_016["_staticcosphiPfSet"] = "1.0,0.98,0.96,0.94,0.92,0.90"
+    cos_016["_staticcosphiVolt"] = "239.2,243.8,230"
+    cos_021 = _ladder_pack("230", "20,30,40,50,60,70,80,90,100", "10", "staticcosphi")
+    cos_021["textEdit_S3_DC_PF"] = "1.0"
+    cos_021["_staticcosphiPfSet"] = "1.0,0.98,0.96,0.94,0.92,0.90"
+    cos_021["_staticcosphiVolt"] = "239.2,243.8,227.7"
+
+    rocof_021 = _base("230")
+    rocof_021.update(
+        {
+            "textEdit_S3_freq_start_rocof": "47.55",
+            "textEdit_S3_freq_end_rocof": "51.45",
+            "textEdit_S3_rocof_hz_s_rocof": "2.5",
+            "textEdit_S4_freq_start_rocof": "51.45",
+            "textEdit_S4_freq_end_rocof": "47.55",
+            "textEdit_S4_rocof_hz_s_rocof": "2.5",
+            "_rocofHzS": "2.5",
+            "_rocofOfEnd": "51.45",
+            "_rocofUfEnd": "47.55",
+        }
+    )
 
     return {
         "reconnect": {
@@ -543,14 +917,52 @@ def _build() -> Dict[str, Dict[str, Dict[str, Any]]]:
             "th_pea2026": ovuf_pea,
             "th_mea230": ovuf_mea,
         },
-        "harmonic": {"it_cei016": harmonic},
-        "reactiveqcap": {"it_cei016": qcap},
-        "activep": {"th_pea2026": active},
-        "voltageadaptability": {"it_cei016": vad},
-        "frequencyadaptability": {"it_cei016": fadapt},
-        "guopinjiangzai": {"th_pea2026": guopin},
-        "qianpinshengzai": {"th_pea2026": qianpin},
-        "lvrt": {"th_pea2026": lvrt},
+        "harmonic": {
+            "it_cei016": harmonic,
+            "it_cei021": harmonic_021,
+            "th_pea2026": harmonic_pea,
+            "th_mea230": harmonic_mea,
+        },
+        "reactiveqcap": {"it_cei016": qcap, "it_cei021": qcap_021},
+        "activep": {"th_pea2026": active, "it_cei016": active_016, "it_cei021": active_021},
+        "voltageadaptability": {"it_cei016": vad, "it_cei021": vad_021},
+        "frequencyadaptability": {
+            "it_cei016": fadapt,
+            "it_cei021": fadapt_021,
+            "th_pea2026": fadapt_pea,
+        },
+        "guopinjiangzai": {
+            "th_pea2026": guopin,
+            "it_cei016": guopin_016,
+            "it_cei021": guopin_021,
+        },
+        "qianpinshengzai": {
+            "th_pea2026": qianpin,
+            "it_cei016": qianpin_016,
+            "it_cei021": qianpin_021,
+        },
+        "lvrt": {"th_pea2026": lvrt, "it_cei016": lvrt_cei, "it_cei021": lvrt_cei},
+        "flicker": {
+            "th_pea2026": flicker_pea,
+            "th_mea230": flicker_mea,
+            "it_cei016": flicker_016,
+            "it_cei021": flicker_021,
+        },
+        "dccomponent": {"th_pea2026": dc_pea, "th_mea230": dc_mea, "it_cei021": dc_021},
+        "reactiveqin": {"th_pea2026": reactiveqin},
+        "fixedpf": {"th_pea2026": fixedpf},
+        "staticqu": {
+            "th_pea2026": staticqu_pea,
+            "it_cei016": staticqu_016,
+            "it_cei021": staticqu_021,
+        },
+        "testpu": {"th_pea2026": testpu},
+        "voltprotect10min": {"it_cei016": volt_016, "it_cei021": volt_021},
+        "fixedq": {"it_cei016": fixedq_016, "it_cei021": fixedq_021},
+        "reactiveqacc": {"it_cei016": qacc_016, "it_cei021": qacc_021},
+        "staticcosphi": {"it_cei016": cos_016, "it_cei021": cos_021},
+        "phasejump": {"it_cei016": _phasejump_pack("230"), "it_cei021": _phasejump_pack("230")},
+        "rocof": {"it_cei021": rocof_021},
     }
 
 
@@ -562,15 +974,64 @@ def canonical_stress_id(raw: Optional[str]) -> str:
     return _ALIASES.get(s, s)
 
 
-def stress_widgets(test_type: str, standard_id: Optional[str]) -> Dict[str, Any]:
+def stress_id_for_standard_name(name: Optional[str]) -> str:
+    """标准库名称对到已整理的测试应力档。对不上则返回空串。"""
+    text = str(name or "").strip()
+    low = text.lower().replace(" ", "")
+    if not low:
+        return ""
+    if "cei0-16" in low or "cei0_16" in low:
+        return "it_cei016"
+    if "cei0-21" in low or "cei0_21" in low:
+        return "it_cei021"
+    if low.startswith("pea") or low.startswith("pea:") or "pea-2026" in low or "pea2026" in low:
+        return "th_pea2026"
+    if low.startswith("mea") or low.startswith("mea:"):
+        return "th_mea230"
+    return ""
+
+
+def resolve_stress_id(standard_id: Optional[str], *, label: str = "") -> str:
+    """工况档、应力档、标准库 id 都收成应力档。没有对应应力表时返回空串。"""
     sid = canonical_stress_id(standard_id)
+    if sid in STRESS_STANDARDS:
+        return sid
+    named = stress_id_for_standard_name(label)
+    if named:
+        return named
+    raw = str(standard_id or "").strip()
+    if raw.lower().startswith("utoo_"):
+        try:
+            from utils.utoo_standards import mapping_rows
+
+            want = raw.lower()
+            for row in mapping_rows():
+                try:
+                    raw_id = int(row.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                if "utoo_%s" % raw_id == want:
+                    return stress_id_for_standard_name(str(row.get("standardName") or ""))
+        except Exception:
+            return ""
+        return ""
+    return stress_id_for_standard_name(raw)
+
+
+def stress_widgets(test_type: str, standard_id: Optional[str], *, label: str = "") -> Dict[str, Any]:
+    sid = resolve_stress_id(standard_id, label=label)
     block = STRESS_BY_TEST.get(str(test_type or "").strip().lower()) or {}
     raw = block.get(sid)
-    return dict(raw) if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    out = dict(raw)
+    if str(test_type or "").strip().lower() in ("guopinjiangzai", "qianpinshengzai"):
+        out = ensure_freq_ladder_list(out)
+    return out
 
 
-def has_stress(test_type: str, standard_id: Optional[str]) -> bool:
-    return bool(stress_widgets(test_type, standard_id))
+def has_stress(test_type: str, standard_id: Optional[str], *, label: str = "") -> bool:
+    return bool(stress_widgets(test_type, standard_id, label=label))
 
 
 def stress_options(test_type: str) -> List[Dict[str, str]]:

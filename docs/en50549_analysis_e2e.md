@@ -12,6 +12,13 @@
 | qianpinshengzai / guoqianpin_immun | 5.4.3.3 | Pn |
 | reactiveqcap | 5.5.1.3 | SeMax / Qmax / Qmin |
 | reactiveqacc / fixedq | 5.5.2.3.2 | SeMax / Qmax / Qmin |
+| staticqu | 5.5.2.4.2 | Pn / Un / SeMax / Qmax / Qmin |
+| dynamicqu | 5.5.2.4.3 | Pn / Un / SeMax / Qmax / Qmin |
+| staticcosphi | 5.5.2.5.2 | Pn / SeMax |
+| dynamiccosphi | 5.5.2.5.3 | Pn / Un / SeMax |
+| testpu | 5.6.3 | Pn / Un / SeMax |
+| harmonic | 5.7.2.2 | — |
+| rapidvolt | 5.7.2.3.5 | — |
 | flicker | 5.7.2.3.3 | — |
 | dccomponent | 5.7.2.4 | Pn / Un |
 | ovuf | 5.8.3.2 | — |
@@ -24,8 +31,8 @@
 说明：
 
 - IOT「ROCOF保护」对应 **5.8.3.4.1**（设定值精度与动作时间），不是抗扰度 **5.3.1**（暂无独立 testType）。
-- **5.7.2** 三相不平衡、**5.10.3.3** 有功调度动态、**5.5.2.4.2** Q(U) 稳态：分析侧已有或待交付处理器，但 IOT 尚无对应开测类型，暂未挂映射。
-- 未挂处理器的试验（如 `harmonic`、`overload`、`fixedpf`）在 `en50549` 下**跳过分析**，不会误落到南德默认码。
+- **5.7.2** 三相不平衡、**5.10.3.3** 有功调度动态、**5.5.1.6** 电压范围无功能力：分析侧已有处理器，IOT 尚无对应开测类型，暂未挂映射。
+- 未挂处理器的试验（如 `overload`、`fixedpf`）在 `en50549` 下**跳过分析**，不会误落到南德默认码。
 
 德系 `de_vde` 仍走 `CEI_Nbis_BeiDe`（0-21 / A.x）。
 

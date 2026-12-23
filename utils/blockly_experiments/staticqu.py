@@ -361,18 +361,24 @@ def qu_step_rows(
     else:
         freq = _pick(writes, ctx, "textEdit_VoltageLadder_FR", boot_freq)
     boots = _hits(found, "BootTime")
+    unit = _pick_unit(writes, ctx, "textEdit_VoltageLadder_TIME", "comboBox_VoltageLadder_TIME", "s")
     if boots:
-        tenths = wait_to_tenths(boots[-1][1], _unit(boots[-1][2], "s"))
+        default_wait = boots[-1][1]
+        unit = _unit(boots[-1][2], unit)
     else:
-        tenths = wait_to_tenths(
-            _pick(writes, ctx, "textEdit_VoltageLadder_TIME", "0"),
-            _pick_unit(writes, ctx, "textEdit_VoltageLadder_TIME", "comboBox_VoltageLadder_TIME", "s"),
-        )
+        default_wait = _pick(writes, ctx, "textEdit_VoltageLadder_TIME", "0")
+    from utils.staticqu_recording import pair_row_waits
+
+    dwell_hits = _hits(found, "textEdit_DwellLadder")
+    dwell_raw = dwell_hits[-1][1] if dwell_hits else _pick(writes, ctx, "textEdit_DwellLadder", "")
+    row_waits = pair_row_waits(dwell_raw, len(percents), default_wait)
+    row_tenths = [wait_to_tenths(item, unit) or wait_to_tenths(default_wait, unit) for item in row_waits]
     chroma = _chroma(ctx)
     channels = [item for item in dc_channels(actions) if s1_dc_on(ctx, item[1])]
     s2 = _truthy(ctx.get("checkBox_S2"), True) if "checkBox_S2" in ctx else True
     wt_on, continuous = _record_flags(ctx)
     use_async = async_always or (wt_on and continuous)
+    split_collect = (not async_always) and wt_on and (not continuous) and project == "静态QU"
     rows: List[List[Any]] = []
     errors: List[str] = []
     prev: Any = object()
@@ -396,7 +402,14 @@ def qu_step_rows(
         append_ac_point(rows, phase, v1, v2, v3, freq, chroma)
         if use_async and index == 0:
             rows.append(row_wt_async_marker("ASYNC_START"))
-        rows.append(bench_wait(tenths))
+        tenths = row_tenths[index] if index < len(row_tenths) else wait_to_tenths(default_wait, unit)
+        if split_collect:
+            collect = _empty()
+            collect[0], collect[1], collect[2] = "AC", "query", "*IDN?"
+            collect[6] = str(int(tenths))
+            rows.append(collect)
+        else:
+            rows.append(bench_wait(tenths))
         if s2:
             targets = {1: v1} if phase == "单相" else {1: v1, 2: v2, 3: v3}
             rows.append(make_volt_check_row(project, power, pct, phase, freq, targets))
@@ -441,4 +454,4 @@ def plan_rows(
     store: Any = None,
     context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[List[Any]], List[str], List[str]]:
-    return plan_qu_rows(actions, store, context, project="静态QU", async_always=True)
+    return plan_qu_rows(actions, store, context, project="静态QU", async_always=False)

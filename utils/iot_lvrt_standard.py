@@ -140,7 +140,7 @@ def apply_lvrt_standard_to_widgets(
     from utils.utoo_standards import profile_for_execution
     sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
-    defaults = stress_widgets("lvrt", sid) or LVRT_STANDARD_DEFAULTS.get(sid) or {}
+    defaults = stress_widgets("lvrt", stored) or stress_widgets("lvrt", sid) or LVRT_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:

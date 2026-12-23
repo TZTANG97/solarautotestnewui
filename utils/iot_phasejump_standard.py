@@ -124,7 +124,7 @@ def apply_phasejump_standard_to_widgets(
     from utils.utoo_standards import profile_for_execution
     sid = profile_for_execution(stored)
     from utils.iot_stress_defaults import stress_widgets
-    defaults = stress_widgets("phasejump", sid) or PHASEJUMP_STANDARD_DEFAULTS.get(sid) or {}
+    defaults = stress_widgets("phasejump", stored) or stress_widgets("phasejump", sid) or PHASEJUMP_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:

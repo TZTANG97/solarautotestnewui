@@ -8,6 +8,8 @@ from typing import Dict, Optional, Tuple
 STANDARD_PACK: Dict[str, str] = {
     # 泰国 PEA/MEA → 南德包（PEA TDS 总体 Word）
     "thai": "CEI_Nbis_NanDe",
+    "th_pea2026": "CEI_Nbis_NanDe",
+    "th_mea230": "CEI_Nbis_NanDe",
     "br_ord140": "BRAZIL_140",
     # 德系 VDE：暂走北德 0-21 / A.x（真 VDE 目录后续再挂）
     "de_vde": "CEI_Nbis_BeiDe",
@@ -15,6 +17,8 @@ STANDARD_PACK: Dict[str, str] = {
     "en50549": "CEI_Nbis_BeiDe_50549",
     # 意大利 CEI 0-16 → 北德包（图喆/麦田式 TEST REPORT）
     "it_cei": "CEI_Nbis_BeiDe",
+    "it_cei016": "CEI_Nbis_BeiDe",
+    "it_cei021": "CEI_Nbis_BeiDe",
     "as_nzs": "CEI_Nbis_NanDe",
     "uk_g99": "CEI_Nbis_NanDe",
     "iec61727": "CEI_Nbis_NanDe",
@@ -76,13 +80,19 @@ TEST_CODE_BY_PACK: Dict[Tuple[str, str], str] = {
     ("reactiveqacc", "CEI_Nbis_BeiDe_50549"): "5.5.2.3.2",
     ("fixedq", "CEI_Nbis_BeiDe_50549"): "5.5.2.3.2",
     ("flicker", "CEI_Nbis_BeiDe_50549"): "5.7.2.3.3",
+    ("harmonic", "CEI_Nbis_BeiDe_50549"): "5.7.2.2",
+    ("rapidvolt", "CEI_Nbis_BeiDe_50549"): "5.7.2.3.5",
     ("dccomponent", "CEI_Nbis_BeiDe_50549"): "5.7.2.4",
     ("ovuf", "CEI_Nbis_BeiDe_50549"): "5.8.3.2",
     ("voltprotect10min", "CEI_Nbis_BeiDe_50549"): "5.8.3.3",
     ("reconnect", "CEI_Nbis_BeiDe_50549"): "5.9",
     ("activep", "CEI_Nbis_BeiDe_50549"): "5.10.3.2",
+    ("staticqu", "CEI_Nbis_BeiDe_50549"): "5.5.2.4.2",
+    ("dynamicqu", "CEI_Nbis_BeiDe_50549"): "5.5.2.4.3",
+    ("staticcosphi", "CEI_Nbis_BeiDe_50549"): "5.5.2.5.2",
+    ("dynamiccosphi", "CEI_Nbis_BeiDe_50549"): "5.5.2.5.3",
+    ("testpu", "CEI_Nbis_BeiDe_50549"): "5.6.3",
     # 静态 Q(U)：北德/德凯有 6.8；南德 NanDe 暂无处理器（resolve 会 None）
-    # EN50549 的 5.5.2.4.2（Q(U) 稳态）处理器尚未交付，暂不挂 staticqu
     ("staticqu", "CEI_Nbis_BeiDe"): "6.8",
     ("staticqu", "CEI_Nbis_DeKai"): "6.8",
 }
@@ -98,6 +108,24 @@ TEST_CODE_BY_STANDARD: Dict[Tuple[str, str], str] = {
     ("reactiveqin", "it_cei"): "6.1",
     ("rocof", "it_cei"): "A.4.3.4",
     ("overload", "it_cei"): "A.4.9",
+    ("harmonic", "it_cei016"): "3.1",
+    ("flicker", "it_cei016"): "3.3",
+    ("dccomponent", "it_cei016"): "8.1",
+    ("fixedpf", "it_cei016"): "6.7",
+    ("reconnect", "it_cei016"): "5",
+    ("ovuf", "it_cei016"): "4",
+    ("reactiveqin", "it_cei016"): "6.1",
+    ("rocof", "it_cei016"): "A.4.3.4",
+    ("overload", "it_cei016"): "A.4.9",
+    ("harmonic", "it_cei021"): "3.1",
+    ("flicker", "it_cei021"): "3.3",
+    ("dccomponent", "it_cei021"): "8.1",
+    ("fixedpf", "it_cei021"): "6.7",
+    ("reconnect", "it_cei021"): "5",
+    ("ovuf", "it_cei021"): "4",
+    ("reactiveqin", "it_cei021"): "6.1",
+    ("rocof", "it_cei021"): "A.4.3.4",
+    ("overload", "it_cei021"): "A.4.9",
 }
 
 DEFAULT_TEST_CODE: Dict[str, str] = {
@@ -158,6 +186,11 @@ PHASE1_AUTO_TESTS = frozenset(
         "reactiveqcap",
         "reactiveqacc",
         "staticqu",
+        "dynamicqu",
+        "staticcosphi",
+        "dynamiccosphi",
+        "testpu",
+        "rapidvolt",
     }
 )
 # 巴西 / 南德 PEA TDS / 北德 CEI 0-16 / EN 50549
@@ -237,6 +270,14 @@ TEST_TYPE_ALIASES: Dict[str, str] = {
     "reactive_qacc": "reactiveqacc",
     "静态qu": "staticqu",
     "动态qu": "dynamicqu",
+    "快速电压变化": "rapidvolt",
+    "rapid_volt": "rapidvolt",
+    "静态cos": "staticcosphi",
+    "静态cos(φ)": "staticcosphi",
+    "动态cos": "dynamiccosphi",
+    "动态cos(φ)": "dynamiccosphi",
+    "test_pu": "testpu",
+    "电压有功": "testpu",
     "转换效率": "conversioneff",
     "转换效率测试": "conversioneff",
     "conversionefficiency": "conversioneff",

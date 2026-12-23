@@ -78,7 +78,15 @@ def _wt_row(command: str, col8: Any = None, col9: Any = None) -> List[Any]:
     return row
 
 
+def _gt75_mode(ctx: Dict[str, Any]) -> bool:
+    if _on(ctx, "radio_gt75", False):
+        return True
+    return str(ctx.get("_mode") or "").strip().lower() == "gt75"
+
+
 def _wt_mode(ctx: Dict[str, Any]) -> bool:
+    if _gt75_mode(ctx):
+        return False
     if _on(ctx, "radio_dewetron", False):
         return False
     return str(ctx.get("_mode") or "").strip().lower() != "dewetron"
@@ -284,6 +292,87 @@ def _wt_group(ctx: Dict[str, Any], volt: str, freq: str) -> List[List[Any]]:
     return rows
 
 
+def _gt75_seconds(ctx: Dict[str, Any], amount_key: str, unit_key: str, default_s: float) -> float:
+    raw = ctx.get(amount_key)
+    try:
+        value = float(str(raw).strip()) if raw not in (None, "") else float(default_s)
+    except (TypeError, ValueError):
+        value = float(default_s)
+    unit = str(ctx.get(unit_key) or "").strip()
+    if unit in ("分钟", "min", "m"):
+        return value * 60.0
+    if unit in ("毫秒", "ms"):
+        return value / 1000.0
+    return value
+
+
+def _gt75_dc_rows(
+    ctx: Dict[str, Any], store: Any, level: int, errors: List[str]
+) -> List[List[Any]]:
+    """0% 关直流。其它档按该功率百分比写 IV，再打开输出。"""
+    from utils.blockly_bench_rows import append_dc_setup, iv_commands_for
+
+    rows: List[List[Any]] = []
+    for channel in (1, 2, 3, 4):
+        if not _on(ctx, "checkBox_S1_DC%d" % channel, channel == 1):
+            continue
+        if level <= 0:
+            rows.append(_dc_out(channel, "OFF"))
+            continue
+        commands, err, column = iv_commands_for(
+            store,
+            "DC%d" % channel,
+            {
+                "vmp": ctx.get("textEdit_S1_DC%d_VOLT" % channel),
+                "imp": ctx.get("textEdit_S1_DC%d_CURR" % channel),
+                "voc": ctx.get("textEdit_S1_DC%d_Voc" % channel),
+                "isc": ctx.get("textEdit_S1_DC%d_Isc" % channel),
+                "pf": str(level),
+            },
+        )
+        if err or not commands:
+            errors.append(err or "DC%d 在 %d%% 曲线未写入" % (channel, level))
+            continue
+        append_dc_setup(rows, equ_id="DC%d" % channel, commands=commands, output_on=True, column=column)
+    return rows
+
+
+def _dew_acq(command: str) -> List[Any]:
+    row = ["" for _ in range(10)]
+    row[0], row[1], row[2] = "DEWETRON", "write", command
+    return row
+
+
+def _append_gt75_rows(
+    ctx: Dict[str, Any], store: Any, errors: List[str]
+) -> List[List[Any]]:
+    from utils.flicker_gt75 import parse_levels, plan_gt75_steps, seconds_to_ticks
+
+    levels = parse_levels(str(ctx.get("textEdit_GT75_LEVELS") or ""))
+    if not levels:
+        errors.append("EN 50549 >75A 功率档为空，请填写 0–100 的百分数")
+        return []
+    dwell_s = _gt75_seconds(ctx, "textEdit_GT75_DWELL", "comboBox_GT75_DWELL", 600)
+    settle_s = _gt75_seconds(ctx, "textEdit_GT75_SETTLE", "comboBox_GT75_SETTLE", 30)
+    if dwell_s < 60:
+        errors.append("EN 50549 >75A 每档 Pst 至少 60 秒")
+        return []
+    extra: List[List[Any]] = []
+    for step in plan_gt75_steps(levels, dwell_s=dwell_s, settle_s=settle_s):
+        kind = step.get("kind")
+        if kind == "power":
+            extra.extend(_gt75_dc_rows(ctx, store, int(step.get("level") or 0), errors))
+        elif kind == "wait":
+            tenths = seconds_to_ticks(float(step.get("seconds") or 0))
+            if tenths:
+                extra.append(_blockly_wait(tenths))
+        elif kind == "dew_start":
+            extra.append(_dew_acq(":ACQUISITION:START"))
+        elif kind == "dew_stop":
+            extra.append(_dew_acq(":ACQUISITION:STOP"))
+    return extra
+
+
 def _before_ac_off(rows: Sequence[Sequence[Any]]) -> Tuple[List[Any], List[Any]]:
     for index, row in enumerate(rows):
         if row and row[0] == "AC" and row[1] == "write" and str(row[2]).strip() == "OUTP OFF":
@@ -312,6 +401,9 @@ def plan_rows(
         boot = _clock_tenths(boots, 0, ctx, "textEdit_S1_TIME", "comboBox_S1_TIME", "分钟")
         if boot:
             extra.append(_blockly_wait(boot))
+    if _gt75_mode(ctx):
+        extra.extend(_append_gt75_rows(ctx, store, errors))
+        return head + extra + tail, skipped, errors
     if _on(ctx, "checkBox_S2", True) and _wt_mode(ctx):
         extra.extend(_wt_group(ctx, volt, freq))
     if _on(ctx, "checkBox_S3", True) and _pulses_per_group(ctx):

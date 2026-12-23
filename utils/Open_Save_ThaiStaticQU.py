@@ -77,7 +77,8 @@ arrayRow1 = ['Style',
     "checkBox_S2_WT1806E", "checkBox_S2_WT5000",
     "textEdit_VoltageLadder", "textEdit_PowerLadder",
     "textEdit_VoltageLadder_Un", "textEdit_VoltageLadder_FR",
-    "textEdit_VoltageLadder_TIME", "comboBox_VoltageLadder_TIME"]
+    "textEdit_VoltageLadder_TIME", "comboBox_VoltageLadder_TIME",
+    "textEdit_DwellLadder"]
 
 # 静态QU保存设定
 def Save_File_ThaiStaticQU(kwargs):
@@ -451,6 +452,8 @@ def Save_File_ThaiStaticQU(kwargs):
         arrayRow2.append(vl_t.toPlainText() if vl_t is not None else "10")
         vl_tu = getattr(uithaistaticQU, "comboBox_VoltageLadder_TIME", None)
         arrayRow2.append(vl_tu.currentIndex() if vl_tu is not None else 1)
+        vl_dwell = getattr(uithaistaticQU, "textEdit_DwellLadder", None)
+        arrayRow2.append(vl_dwell.toPlainText() if vl_dwell is not None else "")
 
         _append_dewetron_tail(arrayRow2, uithaistaticQU)
 
@@ -1291,6 +1294,10 @@ def Open_File_ThaiStaticQU(kwargs):
                             )
                         except (TypeError, ValueError):
                             pass
+                    if "textEdit_DwellLadder" in config_dict and hasattr(uithaistaticQU, "textEdit_DwellLadder"):
+                        dwell_text = str(config_dict.get("textEdit_DwellLadder") or "").strip()
+                        if dwell_text:
+                            uithaistaticQU.textEdit_DwellLadder.setText(dwell_text)
 
                     _restore_dewetron_tail(result_list[0], result_list[1], uithaistaticQU)
                 else:

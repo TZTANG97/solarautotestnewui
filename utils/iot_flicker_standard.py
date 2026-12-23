@@ -12,10 +12,48 @@ _FLICKER_DEW_230_50 = {
     "comboBox_DEW_WeightingType": "230V / 50Hz",
     "textEdit_DEW_NominalVoltage": "230",
 }
+_FLICKER_AC_230_50_1P = {
+    "textEdit_S1_AC_VOLT": "230",
+    "textEdit_S1_AC_VOLT_2": "230",
+    "textEdit_S1_AC_VOLT_3": "230",
+    "textEdit_S1_AC_FR": "50",
+    "comboBox_S1_AC_2": "单相",
+}
+_FLICKER_AC_230_50_3P = {
+    "textEdit_S1_AC_VOLT": "230",
+    "textEdit_S1_AC_VOLT_2": "230",
+    "textEdit_S1_AC_VOLT_3": "230",
+    "textEdit_S1_AC_FR": "50",
+    "comboBox_S1_AC_2": "三相",
+}
+_FLICKER_AC_220_60_3P = {
+    "textEdit_S1_AC_VOLT": "220",
+    "textEdit_S1_AC_VOLT_2": "220",
+    "textEdit_S1_AC_VOLT_3": "220",
+    "textEdit_S1_AC_FR": "60",
+    "comboBox_S1_AC_2": "三相",
+}
+_FLICKER_STRESS_PROFILE = {
+    "th_pea2026": "thai",
+    "th_mea230": "thai",
+    "it_cei016": "it_cei",
+    "it_cei021": "it_cei",
+}
+
+
+def _flicker_profile_id(standard_id: str) -> str:
+    stored = str(standard_id or "").strip()
+    mapped = _FLICKER_STRESS_PROFILE.get(stored)
+    if mapped:
+        return mapped
+    from utils.utoo_standards import profile_for_execution
+    sid = profile_for_execution(stored)
+    return _FLICKER_STRESS_PROFILE.get(sid, sid)
 
 FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "thai": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_1P,
         "checkBox_DEW_FlickerStandard": True,
         "textEdit_S2_TIME": "4",
         "comboBox_S2_TIME": "分钟",
@@ -33,6 +71,7 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "en50549": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_3P,
         "checkBox_DEW_FlickerStandard": True,
         "textEdit_S2_TIME": "10",
         "comboBox_S2_TIME": "分钟",
@@ -52,8 +91,8 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "de_vde": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_3P,
         "checkBox_DEW_FlickerStandard": True,
-        "textEdit_S1_AC_FR": "50",
         "textEdit_S2_TIME": "12",
         "comboBox_S2_TIME": "分钟",
         "comboBox_S2_PER_FLICK_COUNT": "1",
@@ -73,8 +112,8 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "br_ord140": {
         "comboBox_DEW_WeightingType": "230V / 60Hz",
         "textEdit_DEW_NominalVoltage": "220",
+        **_FLICKER_AC_220_60_3P,
         "checkBox_DEW_FlickerStandard": True,
-        "textEdit_S1_AC_FR": "60",
         "textEdit_S2_TIME": "10",
         "comboBox_S2_TIME": "分钟",
         "comboBox_S2_PER_FLICK_COUNT": "1",
@@ -93,8 +132,8 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "iec61727": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_1P,
         "checkBox_DEW_FlickerStandard": True,
-        "textEdit_S1_AC_FR": "50",
         "textEdit_S2_TIME": "10",
         "comboBox_S2_TIME": "分钟",
         "comboBox_S2_PER_FLICK_COUNT": "2",
@@ -113,8 +152,8 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "as_nzs": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_1P,
         "checkBox_DEW_FlickerStandard": True,
-        "textEdit_S1_AC_FR": "50",
         "textEdit_S2_TIME": "10",
         "comboBox_S2_TIME": "分钟",
         "comboBox_S2_PER_FLICK_COUNT": "1",
@@ -133,8 +172,8 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "it_cei": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_1P,
         "checkBox_DEW_FlickerStandard": True,
-        "textEdit_S1_AC_FR": "50",
         "textEdit_S2_TIME": "10",
         "comboBox_S2_TIME": "分钟",
         "comboBox_S2_PER_FLICK_COUNT": "3",
@@ -153,8 +192,8 @@ FLICKER_STANDARD_DEFAULTS: Dict[str, Dict[str, Any]] = {
     },
     "uk_g99": {
         **_FLICKER_DEW_230_50,
+        **_FLICKER_AC_230_50_1P,
         "checkBox_DEW_FlickerStandard": True,
-        "textEdit_S1_AC_FR": "50",
         "textEdit_S2_TIME": "10",
         "comboBox_S2_TIME": "分钟",
         "comboBox_S2_PER_FLICK_COUNT": "1",
@@ -214,8 +253,7 @@ def flicker_cycle_seconds(standard_id: str, widgets: Optional[Dict[str, Any]] = 
         except (TypeError, ValueError):
             pass
     sid = normalize_flicker_standard_id(standard_id) or "thai"
-    from utils.utoo_standards import profile_for_execution
-    sid = profile_for_execution(sid)
+    sid = _flicker_profile_id(sid)
     d = FLICKER_STANDARD_DEFAULTS.get(sid) or {}
     try:
         return max(60, int(float(d.get("_flickerCycleSec") or 600)))
@@ -232,10 +270,13 @@ def apply_flicker_standard_to_widgets(
     """把标准默认合并进 widgets；force 时覆盖同名键（空/_ 元数据除外的标准键）。"""
     out = dict(widgets or {})
     stored = normalize_flicker_standard_id(standard_id) or "thai"
-    from utils.utoo_standards import profile_for_execution
-    sid = profile_for_execution(stored)
+    sid = _flicker_profile_id(stored)
     from utils.iot_stress_defaults import stress_widgets
-    defaults = stress_widgets("flicker", sid) or FLICKER_STANDARD_DEFAULTS.get(sid) or {}
+    # 应力表只覆盖电压、限值这类增量；闪变时长、次数、步骤3 仍用该标准自己的工况。
+    defaults = dict(FLICKER_STANDARD_DEFAULTS.get(sid) or {})
+    stress = stress_widgets("flicker", stored) or stress_widgets("flicker", sid)
+    if stress:
+        defaults.update(stress)
     out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:

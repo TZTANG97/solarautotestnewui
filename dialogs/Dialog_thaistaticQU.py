@@ -116,7 +116,7 @@ class Ui_Dialog_thaiStaticQU(object):
         topLayout.addStretch()
 
         self._step_labels = []
-        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 电压阶梯", "④ QU测试2", "⑤ QU测试3", "⑥ QU测试4", "⑦ 判定结果", "⑧ 关机设置"]
+        step_titles = ["① AC/DC 电源", "② 功率分析仪", "③ 电压阶梯", "④ 关机设置"]
         for i, title in enumerate(step_titles):
             lbl = QtWidgets.QLabel(title)
             lbl.setObjectName(f"step_indicator_{i}")
@@ -143,17 +143,18 @@ class Ui_Dialog_thaiStaticQU(object):
         self._build_step1()
         self._build_step2()
         self._build_step3()
-        self._build_step4()
-        self._build_step5()
-        self._build_step6()
-        self._build_step7()
         self._build_step8()
+        # 旧等步长页不再显示。存档和开测命令仍会读写这些控件。
+        self._keep_legacy_equal_step_widgets()
 
         # 默认显示第一页
         self._switch_step(0)
 
         # DC 联动
         self._connect_dc_linkage()
+
+        # 录波方式：一条线连续录 / 分开录（切模式自动填文件名）
+        self._wire_recording_mode()
 
         # ── 隐藏提交按钮（保留 objectName 供兼容） ──
         self.pushButton_Send = QtWidgets.QPushButton()
@@ -163,6 +164,32 @@ class Ui_Dialog_thaiStaticQU(object):
         self.retranslateUi(Dialog_thaiStaticQU)
         QtCore.QMetaObject.connectSlotsByName(Dialog_thaiStaticQU)
 
+
+    def _sync_ladder_default_dwell(self, *_args):
+        """默认等待改了，把表里仍是旧默认的行一起改掉。"""
+        ladder = getattr(self, "_vp_ladder", None)
+        if ladder is None:
+            return
+        new_default = (self.textEdit_VoltageLadder_TIME.toPlainText() or "").strip() or "1"
+        old = getattr(self, "_ladder_dwell_default", "1")
+        self._ladder_dwell_default = new_default
+        ladder.set_default_dwell(new_default, refill_matching=old)
+
+    def _wire_recording_mode(self):
+        """连续录填 QU_curve；分开录按电压表一行一个文件名。"""
+        from utils.staticqu_recording import split_filenames
+        from utils.wt_recording_mode import wire_recording_mode_autofill
+
+        wire_recording_mode_autofill(self, split_names_fn=lambda: split_filenames(self))
+        fill = getattr(self, "_recording_autofill_fill", None)
+        if fill is None:
+            return
+        ladder = getattr(self, "textEdit_VoltageLadder", None)
+        if ladder is not None and hasattr(ladder, "textChanged"):
+            ladder.textChanged.connect(lambda: fill())
+        combo = getattr(self, "comboBox_analyzer_recording_mode", None)
+        if combo is not None:
+            combo.currentIndexChanged.connect(lambda *_: fill())
 
     def set_solar_standard(self, standard_id, *, apply_defaults=False):
         try:
@@ -238,6 +265,9 @@ class Ui_Dialog_thaiStaticQU(object):
         self.get_checked_fields = self.get_checked_export_fields
         self.refresh_checked_fields = self.refresh_export_field_tree
         self.set_checked_fields = self.set_checked_export_fields
+        self.comboBox_analyzer_recording_mode = getattr(
+            self.analyzerModeSection, "comboBox_analyzer_recording_mode", None
+        )
         layout.addWidget(self.analyzerModeSection)
 
 
@@ -562,7 +592,7 @@ class Ui_Dialog_thaiStaticQU(object):
             "112,110,108,107,106,105,103,100,"
             "97,94,93,90,87,85"
         )
-        ladder_grp = QtWidgets.QGroupBox("Q(U) 电压↔功率（同行一张表 / 连续录 1 条 QU_curve）")
+        ladder_grp = QtWidgets.QGroupBox("Q(U) 电压↔功率（同行一张表，可按段填写等待）")
         ladder_grp.setStyleSheet(
             "QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; "
             "padding-top: 8px; font-weight: bold; }"
@@ -583,12 +613,12 @@ class Ui_Dialog_thaiStaticQU(object):
         self.textEdit_VoltageLadder_FR.setFixedSize(88, 30)
         self.textEdit_VoltageLadder_FR.setText("50")
         ladder_layout.addWidget(self.textEdit_VoltageLadder_FR, 0, 3)
-        ladder_layout.addWidget(QtWidgets.QLabel("每点驻留："), 0, 4)
+        ladder_layout.addWidget(QtWidgets.QLabel("默认等待："), 0, 4)
         self.textEdit_VoltageLadder_TIME = QtWidgets.QTextEdit()
         self.textEdit_VoltageLadder_TIME.setObjectName("textEdit_VoltageLadder_TIME")
         self.textEdit_VoltageLadder_TIME.setFixedSize(88, 30)
         self.textEdit_VoltageLadder_TIME.setText("1")
-        self.textEdit_VoltageLadder_TIME.setToolTip("每个电压点保持时间；WT 全程连续录，不停表")
+        self.textEdit_VoltageLadder_TIME.setToolTip("表里该行等待留空时用这个值；改这里会同步仍是旧默认的行")
         ladder_layout.addWidget(self.textEdit_VoltageLadder_TIME, 0, 5)
         self.comboBox_VoltageLadder_TIME = QtWidgets.QComboBox()
         self.comboBox_VoltageLadder_TIME.setObjectName("comboBox_VoltageLadder_TIME")
@@ -601,6 +631,8 @@ class Ui_Dialog_thaiStaticQU(object):
 
         self._vp_ladder = VoltagePowerLadderEdit(
             default_power="100",
+            default_dwell="1",
+            with_dwell=True,
             visible_rows=16,
         )
         self._vp_ladder.set_default_power("100")
@@ -608,14 +640,22 @@ class Ui_Dialog_thaiStaticQU(object):
         self.textEdit_VoltageLadder.setObjectName("textEdit_VoltageLadder")
         self.textEdit_PowerLadder = self._vp_ladder.power
         self.textEdit_PowerLadder.setObjectName("textEdit_PowerLadder")
+        self.textEdit_DwellLadder = self._vp_ladder.dwell
+        self.textEdit_DwellLadder.setObjectName("textEdit_DwellLadder")
         self.textEdit_VoltageLadder.setPlaceholderText(
             "先升再降取滞环，如 100…115…85"
         )
         self.textEdit_VoltageLadder.setText(_DEFAULT_U_LIST)
+        self._ladder_dwell_default = "1"
+        self.textEdit_VoltageLadder_TIME.textChanged.connect(self._sync_ladder_default_dwell)
+        self.comboBox_VoltageLadder_TIME.currentTextChanged.connect(
+            lambda *_: self._sync_ladder_default_dwell()
+        )
         ladder_layout.addWidget(self._vp_ladder, 1, 0, 1, 7)
         tip = QtWidgets.QLabel(
-            "电压与功率同一行。功率默认 100%（开测功率）。拖拽下方分隔条可拉高表格。"
-            "勿再开「等步长」旧模式，二者互斥。WT 连续录 1 条 QU_curve。"
+            "电压、功率、等待同一行。功率默认 100%（开测功率）。等待可按段改，留空用上方默认等待。"
+            "拖拽下方分隔条可拉高表格。"
+            "连续录仍是 1 条 QU_curve；分开录按电压表一行一个文件。"
         )
         tip.setStyleSheet("color: #64748b; font-weight: normal; font-size: 12px;")
         tip.setWordWrap(True)
@@ -672,148 +712,47 @@ class Ui_Dialog_thaiStaticQU(object):
 
         self.stackedWidget.addWidget(page)
 
-    # ══════════════════════════════════════════════
-    # Step 4: QU 趋势2
-    # ══════════════════════════════════════════════
-    def _build_step4(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self._build_qu_trend_page(
-            layout, "groupBox_6", "QU 趋势2 设置",
-            "checkBox_S4", "step4", False,
-            "label_21", "交流电源",
-            "label_134", "V", "textEdit_S4_AC_VOLT", "230",
-            "label_24", "交流电压趋势",
-            "comboBox_S4_AC_Trend", ["上升", "下降"],
-            "label_39", "电压变动区间",
-            "textEdit_S4_AC_Range_S", "0.9",
-            "label_2", "~",
-            "textEdit_S4_AC_Range_E", "0.99",
-            "label_62", "电压变动幅度",
-            "textEdit_S4_AC_Step", "0.01",
-            "label_63", "电压变动点数",
-            "textEdit_S4_AC_Range_Point", "10",
-            "label_38", "频率",
-            "textEdit_S4_AC_FR", "50",
-            "label_35", "Hz",
-            "label_25", "数据采集",
-            "textEdit_S4_TIME", "2",
-            "comboBox_S4_TIME", ["分钟", "秒", "毫秒"],
+    def _keep_legacy_equal_step_widgets(self):
+        """旧设定文件仍按 S4~S6 存取。这些控件留着，界面上不再出现。"""
+        specs = (
+            (4, "上升", "0.9", "0.99", "10"),
+            (5, "上升", "1", "1.09", "10"),
+            (6, "下降", "1.1", "1", "11"),
         )
-
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 5: QU 趋势3
-    # ══════════════════════════════════════════════
-    def _build_step5(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self._build_qu_trend_page(
-            layout, "groupBox_7", "QU 趋势3 设置",
-            "checkBox_S5", "step5", False,
-            "label_27", "交流电源",
-            "label_135", "V", "textEdit_S5_AC_VOLT", "230",
-            "label_26", "交流电压趋势",
-            "comboBox_S5_AC_Trend", ["上升", "下降"],
-            "label_42", "电压变动区间",
-            "textEdit_S5_AC_Range_S", "1",
-            "label_6", "~",
-            "textEdit_S5_AC_Range_E", "1.09",
-            "label_64", "电压变动幅度",
-            "textEdit_S5_AC_Step", "0.01",
-            "label_65", "电压变动点数",
-            "textEdit_S5_AC_Range_Point", "10",
-            "label_41", "频率",
-            "textEdit_S5_AC_FR", "50",
-            "label_40", "Hz",
-            "label_28", "数据采集",
-            "textEdit_S5_TIME", "2",
-            "comboBox_S5_TIME", ["分钟", "秒", "毫秒"],
-        )
-
-        self.stackedWidget.addWidget(page)
+        for step, trend, start, end, points in specs:
+            cb = QtWidgets.QCheckBox("step%s" % step)
+            cb.setObjectName("checkBox_S%s" % step)
+            cb.setChecked(False)
+            cb.setVisible(False)
+            setattr(self, "checkBox_S%s" % step, cb)
+            for name, default in (
+                ("textEdit_S%s_AC_VOLT" % step, "230"),
+                ("textEdit_S%s_AC_Range_S" % step, start),
+                ("textEdit_S%s_AC_Range_E" % step, end),
+                ("textEdit_S%s_AC_Step" % step, "0.01"),
+                ("textEdit_S%s_AC_Range_Point" % step, points),
+                ("textEdit_S%s_AC_FR" % step, "50"),
+                ("textEdit_S%s_TIME" % step, "2"),
+            ):
+                te = QtWidgets.QTextEdit()
+                te.setObjectName(name)
+                te.setPlainText(default)
+                te.setVisible(False)
+                setattr(self, name, te)
+            combo_trend = QtWidgets.QComboBox()
+            combo_trend.setObjectName("comboBox_S%s_AC_Trend" % step)
+            combo_trend.addItems([trend, "下降" if trend == "上升" else "上升"])
+            combo_trend.setVisible(False)
+            setattr(self, "comboBox_S%s_AC_Trend" % step, combo_trend)
+            combo_time = QtWidgets.QComboBox()
+            combo_time.setObjectName("comboBox_S%s_TIME" % step)
+            combo_time.addItems(["分钟", "秒", "毫秒"])
+            combo_time.setCurrentText("分钟")
+            combo_time.setVisible(False)
+            setattr(self, "comboBox_S%s_TIME" % step, combo_time)
 
     # ══════════════════════════════════════════════
-    # Step 6: QU 趋势4
-    # ══════════════════════════════════════════════
-    def _build_step6(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self._build_qu_trend_page(
-            layout, "groupBox_8", "QU 趋势4 设置",
-            "checkBox_S6", "step6", False,
-            "label_30", "交流电源",
-            "label_136", "V", "textEdit_S6_AC_VOLT", "230",
-            "label_29", "交流电压趋势",
-            "comboBox_S6_AC_Trend", ["下降", "上升"],
-            "label_45", "电压变动区间",
-            "textEdit_S6_AC_Range_S", "1.1",
-            "label_7", "~",
-            "textEdit_S6_AC_Range_E", "1",
-            "label_66", "电压变动幅度",
-            "textEdit_S6_AC_Step", "0.01",
-            "label_67", "电压变动点数",
-            "textEdit_S6_AC_Range_Point", "11",
-            "label_44", "频率",
-            "textEdit_S6_AC_FR", "50",
-            "label_43", "Hz",
-            "label_31", "数据采集",
-            "textEdit_S6_TIME", "2",
-            "comboBox_S6_TIME", ["分钟", "秒", "毫秒"],
-        )
-
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 7: QU 趋势5
-    # ══════════════════════════════════════════════
-    def _build_step7(self):
-        page = QtWidgets.QWidget()
-        page.setStyleSheet("background-color: white;")
-        layout = QtWidgets.QVBoxLayout(page)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        self._build_qu_trend_page(
-            layout, "groupBox_9", "QU 趋势5 设置",
-            "checkBox_S7", "step7", False,
-            "label_46", "交流电源",
-            "label_137", "V", "textEdit_S7_AC_VOLT", "230",
-            "label_47", "交流电压趋势",
-            "comboBox_S7_AC_Trend", ["上升", "下降"],
-            "label_48", "电压变动区间",
-            "textEdit_S7_AC_Range_S", "1",
-            "label_9", "~",
-            "textEdit_S7_AC_Range_E", "1.05",
-            "label_49", "电压变动幅度",
-            "textEdit_S7_AC_Step", "0.01",
-            "label_50", "电压变动点数",
-            "textEdit_S7_AC_Range_Point", "10",
-            "label_68", "频率",
-            "textEdit_S7_AC_FR", "50",
-            "label_69", "Hz",
-            "label_70", "数据采集",
-            "textEdit_S7_TIME", "2",
-            "comboBox_S7_TIME", ["分钟", "秒", "毫秒"],
-        )
-
-        self.stackedWidget.addWidget(page)
-
-    # ══════════════════════════════════════════════
-    # Step 8: 关机设置
+    # Step 4: 关机设置
     # ══════════════════════════════════════════════
     def _build_step8(self):
         page = QtWidgets.QWidget()
@@ -906,173 +845,10 @@ class Ui_Dialog_thaiStaticQU(object):
         layout.addStretch()
         self.stackedWidget.addWidget(page)
 
-    # ══════════════════════════════════════════════
-    # QU 趋势页面构建辅助方法
-    # ══════════════════════════════════════════════
-    def _build_qu_trend_page(self, layout, gb_name, gb_title,
-                              cb_name, cb_text, cb_checked,
-                              ac_label_name, ac_label_text,
-                              volt_unit_name, volt_unit_text, volt_edit_name, volt_default,
-                              trend_label_name, trend_label_text,
-                              trend_combo_name, trend_combo_items,
-                              range_label_name, range_label_text,
-                              range_s_name, range_s_default,
-                              tilde_name, tilde_text,
-                              range_e_name, range_e_default,
-                              step_label_name, step_label_text,
-                              step_edit_name, step_default,
-                              point_label_name, point_label_text,
-                              point_edit_name, point_default,
-                              fr_label_name, fr_label_text,
-                              fr_edit_name, fr_default,
-                              hz_label_name, hz_label_text,
-                             采_label_name, 采_label_text,
-                              time_edit_name, time_default,
-                              time_combo_name, time_combo_items):
-        """Build a QU trend settings page (steps 3-7)."""
-        groupBox = QtWidgets.QGroupBox()
-        groupBox.setObjectName(gb_name)
-        groupBox.setTitle(gb_title)
-        groupBox.setStyleSheet("QGroupBox { border: 1px solid #e2e8f0; border-radius: 6px; padding-top: 8px; font-weight: bold; }")
-        gLayout = QtWidgets.QGridLayout(groupBox)
-        gLayout.setSpacing(10)
-        gLayout.setContentsMargins(16, 24, 16, 12)
-
-        # Row 0: checkbox + 交流电源 + V + voltage + 交流电压趋势 + trend combo
-        cb = QtWidgets.QCheckBox(cb_text)
-        cb.setChecked(cb_checked)
-        cb.setObjectName(cb_name)
-        gLayout.addWidget(cb, 0, 0)
-        setattr(self, cb_name, cb)
-
-        lbl_ac = QtWidgets.QLabel(ac_label_text)
-        lbl_ac.setObjectName(ac_label_name)
-        gLayout.addWidget(lbl_ac, 0, 1)
-        setattr(self, ac_label_name, lbl_ac)
-
-        lbl_v = QtWidgets.QLabel(volt_unit_text)
-        lbl_v.setObjectName(volt_unit_name)
-        gLayout.addWidget(lbl_v, 0, 2)
-        setattr(self, volt_unit_name, lbl_v)
-
-        te_volt = QtWidgets.QTextEdit()
-        te_volt.setObjectName(volt_edit_name)
-        te_volt.setFixedSize(80, 31)
-        te_volt.setText(volt_default)
-        gLayout.addWidget(te_volt, 0, 3)
-        setattr(self, volt_edit_name, te_volt)
-
-        lbl_trend = QtWidgets.QLabel(trend_label_text)
-        lbl_trend.setObjectName(trend_label_name)
-        gLayout.addWidget(lbl_trend, 0, 4)
-        setattr(self, trend_label_name, lbl_trend)
-
-        combo_trend = QtWidgets.QComboBox()
-        combo_trend.setObjectName(trend_combo_name)
-        combo_trend.addItems(trend_combo_items)
-        combo_trend.setFixedWidth(100)
-        gLayout.addWidget(combo_trend, 0, 5)
-        setattr(self, trend_combo_name, combo_trend)
-
-        # Row 1: 电压变动区间 + range_s ~ range_e + 电压变动幅度 + step + 电压变动点数 + point
-        lbl_range = QtWidgets.QLabel(range_label_text)
-        lbl_range.setObjectName(range_label_name)
-        gLayout.addWidget(lbl_range, 1, 0, 1, 2)
-        setattr(self, range_label_name, lbl_range)
-
-        te_rs = QtWidgets.QTextEdit()
-        te_rs.setObjectName(range_s_name)
-        te_rs.setFixedSize(80, 31)
-        te_rs.setText(range_s_default)
-        gLayout.addWidget(te_rs, 1, 2)
-        setattr(self, range_s_name, te_rs)
-
-        lbl_tilde = QtWidgets.QLabel(tilde_text)
-        lbl_tilde.setObjectName(tilde_name)
-        font_tilde = QtGui.QFont()
-        font_tilde.setFamily("Arial")
-        font_tilde.setPointSize(18)
-        font_tilde.setBold(True)
-        lbl_tilde.setFont(font_tilde)
-        lbl_tilde.setAlignment(QtCore.Qt.AlignCenter)
-        gLayout.addWidget(lbl_tilde, 1, 3)
-        setattr(self, tilde_name, lbl_tilde)
-
-        te_re = QtWidgets.QTextEdit()
-        te_re.setObjectName(range_e_name)
-        te_re.setFixedSize(80, 31)
-        te_re.setText(range_e_default)
-        gLayout.addWidget(te_re, 1, 4)
-        setattr(self, range_e_name, te_re)
-
-        lbl_step = QtWidgets.QLabel(step_label_text)
-        lbl_step.setObjectName(step_label_name)
-        gLayout.addWidget(lbl_step, 1, 5, 1, 2)
-        setattr(self, step_label_name, lbl_step)
-
-        te_step = QtWidgets.QTextEdit()
-        te_step.setObjectName(step_edit_name)
-        te_step.setFixedSize(80, 31)
-        te_step.setText(step_default)
-        gLayout.addWidget(te_step, 1, 7)
-        setattr(self, step_edit_name, te_step)
-
-        lbl_point = QtWidgets.QLabel(point_label_text)
-        lbl_point.setObjectName(point_label_name)
-        gLayout.addWidget(lbl_point, 1, 8)
-        setattr(self, point_label_name, lbl_point)
-
-        te_point = QtWidgets.QTextEdit()
-        te_point.setObjectName(point_edit_name)
-        te_point.setFixedSize(80, 31)
-        te_point.setText(point_default)
-        gLayout.addWidget(te_point, 1, 9)
-        setattr(self, point_edit_name, te_point)
-
-        # Row 2: 频率 + FR + Hz + 数据采集 + TIME + TIME_combo
-        lbl_fr = QtWidgets.QLabel(fr_label_text)
-        lbl_fr.setObjectName(fr_label_name)
-        gLayout.addWidget(lbl_fr, 2, 0)
-        setattr(self, fr_label_name, lbl_fr)
-
-        te_fr = QtWidgets.QTextEdit()
-        te_fr.setObjectName(fr_edit_name)
-        te_fr.setFixedSize(80, 31)
-        te_fr.setText(fr_default)
-        gLayout.addWidget(te_fr, 2, 1)
-        setattr(self, fr_edit_name, te_fr)
-
-        lbl_hz = QtWidgets.QLabel(hz_label_text)
-        lbl_hz.setObjectName(hz_label_name)
-        gLayout.addWidget(lbl_hz, 2, 2)
-        setattr(self, hz_label_name, lbl_hz)
-
-        lbl_采 = QtWidgets.QLabel(采_label_text)
-        lbl_采.setObjectName(采_label_name)
-        gLayout.addWidget(lbl_采, 2, 3)
-        setattr(self, 采_label_name, lbl_采)
-
-        te_time = QtWidgets.QTextEdit()
-        te_time.setObjectName(time_edit_name)
-        te_time.setFixedSize(80, 31)
-        te_time.setText(time_default)
-        gLayout.addWidget(te_time, 2, 4)
-        setattr(self, time_edit_name, te_time)
-
-        combo_time = QtWidgets.QComboBox()
-        combo_time.setObjectName(time_combo_name)
-        combo_time.addItems(time_combo_items)
-        combo_time.setFixedWidth(120)
-        gLayout.addWidget(combo_time, 2, 5)
-        setattr(self, time_combo_name, combo_time)
-
-        layout.addWidget(groupBox)
-        layout.addStretch()
-
     def _connect_dc_linkage(self):
         """关机步骤 DC：仅随 step_last 启用，不再强制依赖 step1 勾选。
 
-        原载/通用直流源常在①不勾 DC（避免 STC），但仍需在⑧关输出。
+        原载/通用直流源常在①不勾 DC（避免 STC），但仍需在④关输出。
         """
         end_dcs = [self.checkBox_S_End_DC1, self.checkBox_S_End_DC2,
                    self.checkBox_S_End_DC3, self.checkBox_S_End_DC4]

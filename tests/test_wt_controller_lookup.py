@@ -63,6 +63,7 @@ def test_job_wants_dewetron_respects_wt_mode():
 
     assert job_wants_dewetron(widgets={'radio_wt': True}, instruments=[{'slot': 'dew'}, {'slot': 'wt'}]) is False
     assert job_wants_dewetron(widgets={'radio_dewetron': True}) is True
+    assert job_wants_dewetron(widgets={'radio_gt75': True, 'radio_wt': False}) is True
     assert job_wants_dewetron(instruments=[{'slot': 'wt'}]) is False
     assert job_wants_dewetron(instruments=[{'slot': 'dew'}]) is True
     assert job_wants_dewetron() is False

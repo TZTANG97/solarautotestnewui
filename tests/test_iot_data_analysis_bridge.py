@@ -97,8 +97,27 @@ def test_map_en50549_core_codes():
     assert resolve_analysis_target(test_type="activep", solar_standard="en50549")[
         "test_code"
     ] == "5.10.3.2"
-    # 50549 包无谐波处理器：不得回落到 NanDe 默认码
-    assert resolve_analysis_target(test_type="harmonic", solar_standard="en50549") is None
+    assert resolve_analysis_target(test_type="harmonic", solar_standard="en50549")[
+        "test_code"
+    ] == "5.7.2.2"
+    assert resolve_analysis_target(test_type="staticqu", solar_standard="en50549")[
+        "test_code"
+    ] == "5.5.2.4.2"
+    assert resolve_analysis_target(test_type="dynamicqu", solar_standard="en50549")[
+        "test_code"
+    ] == "5.5.2.4.3"
+    assert resolve_analysis_target(test_type="rapidvolt", solar_standard="en50549")[
+        "test_code"
+    ] == "5.7.2.3.5"
+    assert resolve_analysis_target(test_type="staticcosphi", solar_standard="en50549")[
+        "test_code"
+    ] == "5.5.2.5.2"
+    assert resolve_analysis_target(test_type="dynamiccosphi", solar_standard="en50549")[
+        "test_code"
+    ] == "5.5.2.5.3"
+    assert resolve_analysis_target(test_type="testpu", solar_standard="en50549")[
+        "test_code"
+    ] == "5.6.3"
     assert resolve_analysis_target(test_type="overload", solar_standard="en50549") is None
     # 三相不平衡暂无 IOT testType
     assert resolve_analysis_target(test_type="unbalance", solar_standard="en50549") is None

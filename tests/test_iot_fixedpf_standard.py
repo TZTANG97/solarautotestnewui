@@ -11,7 +11,8 @@ def test_resolve_and_options():
     assert resolve_fixedpf_standard_id(widgets={"solarStandard": "en50549"}) == "en50549"
     assert resolve_fixedpf_standard_id(widgets={}) == "thai"
     ids = {o["id"] for o in list_fixedpf_standard_options()}
-    assert ids == set(FIXEDPF_STANDARD_DEFAULTS)
+    assert set(FIXEDPF_STANDARD_DEFAULTS) <= ids
+    assert "th_pea2026" in ids
 
 
 def test_defaults_pairwise_distinct():

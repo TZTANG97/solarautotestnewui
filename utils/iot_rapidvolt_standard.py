@@ -195,7 +195,7 @@ def apply_rapidvolt_standard_to_widgets(
         sync_rapidvolt_rows_to_widgets,
     )
 
-    defaults = stress_widgets("rapidvolt", sid) or RAPIDVOLT_STANDARD_DEFAULTS.get(sid) or {}
+    defaults = stress_widgets("rapidvolt", stored) or stress_widgets("rapidvolt", sid) or RAPIDVOLT_STANDARD_DEFAULTS.get(sid) or {}
     out["solarStandard"] = stored
     for k, v in defaults.items():
         if force:
