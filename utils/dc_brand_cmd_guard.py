@@ -147,7 +147,11 @@ def resolve_dc_iv_with_bridge(
         wrapped = iv_cmds
     else:
         joined = " ".join(iv_cmds)
-        if any(k in joined for k in ("MODE", "SELect", "SAS:MODE", "SOL ", "SOL:")):
+        # SOL:USER 只是爱科曲线参数，不算已经带上 SOL 0 / SOL 1。
+        already_prefixed = any(
+            str(mode or "").strip() and str(mode).strip() in iv_cmds for mode in mode_cmds
+        )
+        if already_prefixed or any(k in joined for k in ("MODE", "SELect", "SAS:MODE")):
             wrapped = iv_cmds
         else:
             wrapped = []

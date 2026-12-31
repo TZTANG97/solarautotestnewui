@@ -15,6 +15,7 @@ from __future__ import annotations
 import configparser
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -208,3 +209,55 @@ def scaling_commands(style: str = "", config: Optional[Mapping] = None) -> List[
         if ct is not None:
             commands.append(f":INPUT:SCALING:CT:ELEMENT{element} {ct}")
     return commands
+
+
+_ELEMENT_VALUE = re.compile(
+    r"ELEMENT\s*(\d+)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)",
+    re.IGNORECASE,
+)
+_ELEMENT_STATE = re.compile(
+    r"ELEMENT\s*(\d+)\s+(ON|OFF|1|0)\b",
+    re.IGNORECASE,
+)
+
+
+def parse_scaling_values(raw: str) -> Dict[int, str]:
+    """解析 :INPUT:SCALING:VT? / CT? 的回包，键是元素号。"""
+    found: Dict[int, str] = {}
+    for match in _ELEMENT_VALUE.finditer(str(raw or "")):
+        formatted = format_scale_factor(match.group(2))
+        if formatted is None:
+            continue
+        found[int(match.group(1))] = formatted
+    return found
+
+
+def parse_scaling_state(raw: str) -> Dict[int, bool]:
+    """解析 :INPUT:SCALING:STATE?。手册里 1/ON 为开，0/OFF 为关。"""
+    found: Dict[int, bool] = {}
+    for match in _ELEMENT_STATE.finditer(str(raw or "")):
+        token = match.group(2).upper()
+        found[int(match.group(1))] = token in ("ON", "1")
+    return found
+
+
+def parse_one_scale(raw: str) -> Optional[str]:
+    """解析单路 :INPUT:SCALING:VT:ELEMENTn? 回包。"""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    grouped = parse_scaling_values(text)
+    if grouped:
+        return grouped[sorted(grouped)[0]]
+    return format_scale_factor(text.split()[-1])
+
+
+def scales_to_fields(vt: Mapping[int, str], ct: Mapping[int, str]) -> Dict[str, str]:
+    """把仪器读回的元素系数收成界面对象名。"""
+    out: Dict[str, str] = {}
+    for element in SCALE_ELEMENTS:
+        if element in vt:
+            out[scale_object_name("vt", element)] = vt[element]
+        if element in ct:
+            out[scale_object_name("ct", element)] = ct[element]
+    return out

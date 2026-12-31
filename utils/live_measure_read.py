@@ -171,6 +171,69 @@ def tag_meter_sample(sample: Mapping[str, float], label: str) -> Dict[str, float
     return out
 
 
+_WT_FUNC_ALIAS = {
+    "URMS": "U",
+    "IRMS": "I",
+    "UK": "U",
+    "IK": "I",
+    "PK": "P",
+    "SK": "S",
+    "QK": "Q",
+    "LAMBDAK": "LAMBDA",
+    "PF": "LAMBDA",
+    "WH": "WP",
+    "WHP": "WP+",
+    "WHM": "WP-",
+}
+
+
+def _split_meter_name(name: str) -> Tuple[str, str]:
+    text = str(name or "").strip()
+    if "|" in text:
+        body, tag = text.rsplit("|", 1)
+        tag = tag.strip()
+        if tag.startswith("功率计"):
+            return body.strip(), tag
+    return text, ""
+
+
+def canonical_wt_item(name: str) -> str:
+    """把 WT3000 的 U,1,TOTAL 和 1800 的 URMS,1 收成同一个键。"""
+    body, _tag = _split_meter_name(name)
+    parts = [part.strip().upper() for part in body.split(",") if part.strip()]
+    if not parts:
+        return ""
+    parts[0] = _WT_FUNC_ALIAS.get(parts[0], parts[0])
+    if len(parts) >= 3 and parts[-1] == "TOTAL":
+        parts = parts[:-1]
+    if len(parts) >= 2 and parts[1].startswith("SIGM"):
+        parts[1] = "SIGMA"
+    return ",".join(parts)
+
+
+def wanted_wt_keys(config: Mapping) -> set:
+    """本页勾选在各型号上会发出的项，收成可比对的键。"""
+    keys = set()
+    for model in ("3000", "1800", "1806", "5000"):
+        for item in items_for_wt_checks(config, model):
+            key = canonical_wt_item(item)
+            if key:
+                keys.add(key)
+    return keys
+
+
+def filter_wt_sample(sample: Mapping[str, float], config: Mapping) -> Dict[str, float]:
+    """试验录波会带回全部采集项。数据测量只留下本页勾选的量。"""
+    wanted = wanted_wt_keys(config)
+    if not wanted:
+        return {}
+    out: Dict[str, float] = {}
+    for name, value in dict(sample or {}).items():
+        if canonical_wt_item(name) in wanted:
+            out[str(name)] = float(value)
+    return out
+
+
 def connected_wt_meters() -> List[Tuple[str, object]]:
     """已连接的功率计。试验正在这台上录波时，即使连接标志闪一下也算上。"""
     from devices.wt_data_collector import gathering_collector

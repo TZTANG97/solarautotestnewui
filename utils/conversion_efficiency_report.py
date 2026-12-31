@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""转换效率结束后写出多工作表能效报告。
+"""转换效率结束后按样表写出能效计算。
 
-样表是 能效加权结果 / 静态效率 / 转换效率 / 原始计算 / 原始。
-一次试验有多个电压档和功率点，每个点位 CSV 单独进一张原始表。
-汇总页只写公式：转换效率用积分电量末减初，静态效率取各直流通道 MPPT 效率的最小值。
-加权系数沿用 CGC 的 5/10/20/30/50/75/100%，25% 只出现在点位表里，不进加权。
+样表是 能效加权结果 /  静态效率 / 转换效率 / 原始计算 / 原始。
+报告直接复制这张样表，表名、样式和公式都不改。
+只填样表里本来就是手填的格子：电压、各点转换效率和静态效率，以及原始录波。
+加权系数沿用 CGC 的 5/10/20/30/50/75/100%。25% 会测，但样表没有这一列。
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -31,6 +31,15 @@ from utils.wt_pair_efficiency import (
 )
 
 REPORT_NAME = "能效计算.xlsx"
+TEMPLATE_NAME = "能效计算.xlsx"
+_SHEET_STATIC = " 静态效率"
+_SHEET_CONV = "转换效率"
+_SHEET_RAW = "原始"
+_RAW_START_ROW = 2
+_RAW_MPPT_ROW = 1801
+_RAW_END_ROW = 1900
+_BAND_ROWS = {"Vmax": 4, "V70": 5, "V50": 6, "V30": 7, "Vmin": 8}
+_PCT_COLS = {5.0: 4, 10.0: 5, 20.0: 6, 30.0: 7, 50.0: 8, 75.0: 9, 100.0: 10}
 BANDS = tuple(CONV_VOLTAGE_BANDS)
 GRID_PCTS = (5.0, 10.0, 20.0, 30.0, 50.0, 75.0, 100.0)
 EXTRA_PCTS = (25.0,)
@@ -207,11 +216,20 @@ def _wiring_from_mapping(raw: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
                 out.append(number)
         return out
 
+    one_meter = bool(data.get("one_meter"))
+    m1_dc = _nums("m1_dc")
+    m1_ac = _nums("m1_ac")
+    if not m1_ac:
+        # 一台功率计上，没标交流的元件不能再按 1、2、3 全算进交流。
+        if one_meter and m1_dc:
+            m1_ac = [number for number in (1, 2, 3) if number not in m1_dc]
+        else:
+            m1_ac = [1, 2, 3]
     return {
-        "one_meter": bool(data.get("one_meter")),
-        "m1_ac": _nums("m1_ac") or [1, 2, 3],
-        "m1_dc": _nums("m1_dc"),
-        "m2_dc": _nums("m2_dc") or [1, 2, 3, 4, 5, 6],
+        "one_meter": one_meter,
+        "m1_ac": m1_ac,
+        "m1_dc": m1_dc,
+        "m2_dc": _nums("m2_dc") or ([] if one_meter else [1, 2, 3, 4, 5, 6]),
     }
 
 
@@ -236,7 +254,10 @@ def wiring_from_widgets(widgets: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     if not m2_dc and not one_meter:
         m2_dc = [1, 2, 3, 4, 5, 6]
     if not m1_ac:
-        m1_ac = [1, 2, 3]
+        if (one_meter or m1_dc) and m1_dc:
+            m1_ac = [number for number in (1, 2, 3) if number not in m1_dc]
+        else:
+            m1_ac = [1, 2, 3]
     return {
         "one_meter": one_meter or bool(m1_dc),
         "m1_ac": m1_ac,
@@ -256,11 +277,23 @@ def wiring_from_ui(ui) -> Dict[str, Any]:
     meters = list(spec.get("meters") or [])
     first = meters[0] if meters else {}
     second = meters[1] if len(meters) > 1 else {}
+    one_meter = bool(uses_one_meter(ui))
+    m1_dc = list(first.get("dc_elements") or [])
+    m1_ac = list(first.get("ac_elements") or [])
+    if not m1_ac:
+        if one_meter and m1_dc:
+            m1_ac = [number for number in (1, 2, 3) if number not in m1_dc]
+        else:
+            m1_ac = [1, 2, 3]
+    if one_meter:
+        m2_dc = []
+    else:
+        m2_dc = list(second.get("dc_elements") or [1, 2, 3, 4, 5, 6])
     return {
-        "one_meter": bool(uses_one_meter(ui)),
-        "m1_ac": list(first.get("ac_elements") or [1, 2, 3]),
-        "m1_dc": list(first.get("dc_elements") or []),
-        "m2_dc": list(second.get("dc_elements") or first.get("dc_elements") or [1, 2, 3, 4, 5, 6]),
+        "one_meter": one_meter,
+        "m1_ac": m1_ac,
+        "m1_dc": m1_dc,
+        "m2_dc": m2_dc,
     }
 
 
@@ -351,7 +384,9 @@ def normalize_recording(
         viewer_rows.append(cells)
 
     if wire["one_meter"] and wire["m1_dc"]:
-        for cells in viewer_rows:
+        # 样表的功率计 1 只留元件 1、2、3。WT3000 的直流可以接在元件 4，要写到直流列。
+        for row_index, cells in enumerate(viewer_rows):
+            src_row = rows[row_index]
             for element in wire["m1_dc"]:
                 if element > 6:
                     continue
@@ -360,13 +395,21 @@ def normalize_recording(
                     ("P", _DC_P_COLS),
                     ("WP", _DC_WP_COLS),
                 ):
-                    src_name = "WT1:%s-%d" % (stem, element)
-                    src = _RAW_HEADER.index(src_name)
                     dest = dest_map[str(element)] - 1
-                    if cells[dest] in ("", None) and cells[src] not in ("", None):
-                        cells[dest] = cells[src]
+                    if cells[dest] not in ("", None):
+                        continue
+                    src_name = "WT1:%s-%d" % (stem, element)
+                    value = None
+                    if src_name in _RAW_HEADER:
+                        value = cells[_RAW_HEADER.index(src_name)]
+                    if value in ("", None):
+                        value = _finite(_cell(src_row, slots.get(src_name)))
+                    if value not in ("", None):
+                        cells[dest] = value
 
-    _fill_sigma(viewer_rows)
+    ac_for_sigma = list(wire.get("m1_ac") or []) if wire.get("one_meter") else None
+    # 样表的原始计算读 WT1:WP-SIGMA。一台功率计时合计里含直流，改成只加交流元件。
+    _fill_sigma(viewer_rows, ac_for_sigma, overwrite=bool(ac_for_sigma))
     if _needs_power_rebuild(viewer_rows):
         _rebuild_power_from_wp(viewer_rows)
         reconstructed_p = True
@@ -385,24 +428,32 @@ def normalize_recording(
         "last_row": last_row,
         "dc_channels": dc_channels,
         "ac_channels": ac_channels,
+        "one_meter": bool(wire.get("one_meter")),
         "reconstructed_p": reconstructed_p,
         "hours": _hours_of(viewer_rows, first_row, last_row),
         "aligned_last": last_row,
     }
 
 
-def _fill_sigma(rows: List[List[Any]]) -> None:
+def _fill_sigma(
+    rows: List[List[Any]],
+    ac_elements: Optional[Sequence[int]] = None,
+    overwrite: bool = False,
+) -> None:
     sigma = _AC_WP_COLS["SIGMA"] - 1
-    parts = [_AC_WP_COLS[str(n)] - 1 for n in (1, 2, 3)]
+    numbers = [int(n) for n in (ac_elements or (1, 2, 3)) if str(n) in _AC_WP_COLS]
+    if not numbers:
+        numbers = [1, 2, 3]
+    parts = [_AC_WP_COLS[str(n)] - 1 for n in numbers]
     p_sigma = _RAW_HEADER.index("WT1:P-SIGMA")
-    p_parts = [_RAW_HEADER.index("WT1:P-%d" % n) for n in (1, 2, 3)]
+    p_parts = [_RAW_HEADER.index("WT1:P-%d" % n) for n in numbers]
     for cells in rows:
-        if _finite(cells[sigma]) is None:
+        if overwrite or _finite(cells[sigma]) is None:
             values = [_finite(cells[index]) for index in parts]
             if any(value is not None for value in values):
                 cells[sigma] = sum(value or 0.0 for value in values)
-        if _finite(cells[p_sigma]) is None:
-            values = [_finite(cells[index]) for index in parts]
+        if overwrite or _finite(cells[p_sigma]) is None:
+            values = [_finite(cells[index]) for index in p_parts]
             if any(value is not None for value in values):
                 cells[p_sigma] = sum(value or 0.0 for value in values)
 
@@ -631,12 +682,31 @@ def _percentile_inc(values: Sequence[float], pct: float) -> Optional[float]:
     return data[low] * (1.0 - weight) + data[high] * weight
 
 
+def _ac_energy(recording: Mapping[str, Any], rows, first: int, last: int) -> Optional[float]:
+    """两台时功率计 1 的合计就是交流。一台时合计里还有直流，只加标成交流的元件。"""
+    if recording.get("one_meter"):
+        total = 0.0
+        seen = False
+        for number in recording.get("ac_channels") or []:
+            column = _AC_WP_COLS.get(str(number))
+            if column is None:
+                continue
+            series = _series(rows, column, first, last)
+            if len(series) >= 2:
+                total += series[-1] - series[0]
+                seen = True
+        return total if seen else None
+    ac_series = _series(rows, _AC_WP_COLS["SIGMA"], first, last)
+    if len(ac_series) >= 2:
+        return ac_series[-1] - ac_series[0]
+    return None
+
+
 def point_metrics(recording: Mapping[str, Any]) -> Dict[str, Any]:
     rows = recording["rows"]
     first = int(recording["first_row"])
     last = int(recording["last_row"])
-    ac_series = _series(rows, _AC_WP_COLS["SIGMA"], first, last)
-    ac_energy = (ac_series[-1] - ac_series[0]) if len(ac_series) >= 2 else None
+    ac_energy = _ac_energy(recording, rows, first, last)
     dc_energy = 0.0
     dc_seen = 0
     hours = recording.get("hours") or (3.0 / 60.0)
@@ -1032,6 +1102,109 @@ def _write_index_sheet(wb: Workbook, points: Sequence[Mapping[str, Any]], folder
     ws.column_dimensions["D"].width = 18
 
 
+def conversion_template_path() -> Path:
+    here = Path(__file__).resolve()
+    candidates = [here.parents[1] / "config_files" / TEMPLATE_NAME]
+    try:
+        from utils.app_paths import _repo_or_install_root
+
+        candidates.insert(0, Path(_repo_or_install_root()) / "config_files" / TEMPLATE_NAME)
+    except Exception:
+        pass
+    seen = set()
+    for path in candidates:
+        key = str(path).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if path.is_file():
+            return path
+    raise FileNotFoundError("找不到能效计算模板: config_files/%s" % TEMPLATE_NAME)
+
+
+def _round_eff(value: Any) -> Optional[float]:
+    number = _finite(value)
+    if number is None:
+        return None
+    return round(number, 3)
+
+
+def _fill_grid_values(
+    ws: Worksheet,
+    points: Sequence[Mapping[str, Any]],
+    metric_key: str,
+) -> None:
+    by_point = {(item["band"], float(item["pct"])): item for item in points}
+    for band, row in _BAND_ROWS.items():
+        for pct, col in _PCT_COLS.items():
+            cell = ws.cell(row, col)
+            item = by_point.get((band, pct))
+            metrics = (item or {}).get("metrics") or {}
+            cell.value = _round_eff(metrics.get(metric_key))
+
+
+def _recording_value(recording: Mapping[str, Any], excel_row: int, header: str) -> Any:
+    names = list(recording.get("header") or [])
+    if header not in names:
+        return None
+    rows = recording.get("rows") or []
+    index = excel_row - 2
+    if index < 0 or index >= len(rows):
+        return None
+    value = rows[index][names.index(header)]
+    if value in ("", None):
+        return None
+    return value
+
+
+def _write_raw_row(ws: Worksheet, excel_row: int, headers: Sequence[Any], recording: Mapping[str, Any], source_row: int) -> None:
+    for col, header in enumerate(headers, start=1):
+        name = str(header or "")
+        if name == _VIEWER_DASH:
+            ws.cell(excel_row, col).value = _VIEWER_DASH
+            continue
+        value = _recording_value(recording, source_row, name)
+        number = _finite(value)
+        ws.cell(excel_row, col).value = number if number is not None else value
+
+
+def _copy_raw_row(ws: Worksheet, source_row: int, dest_row: int, width: int) -> None:
+    if source_row == dest_row:
+        return
+    for col in range(1, width + 1):
+        ws.cell(dest_row, col).value = ws.cell(source_row, col).value
+
+
+def _fill_raw_sheet(ws: Worksheet, point: Mapping[str, Any]) -> None:
+    recording = point["recording"]
+    headers = [ws.cell(1, col).value for col in range(1, ws.max_column + 1)]
+    width = len(headers)
+    clear_to = max(int(ws.max_row or _RAW_END_ROW), _RAW_END_ROW)
+    for row in range(_RAW_START_ROW, clear_to + 1):
+        for col in range(1, width + 1):
+            ws.cell(row, col).value = None
+    rows = list(recording.get("rows") or [])
+    for offset, _cells in enumerate(rows):
+        _write_raw_row(ws, _RAW_START_ROW + offset, headers, recording, _RAW_START_ROW + offset)
+    first = int(point.get("first_row") or recording.get("first_row") or _RAW_START_ROW)
+    last = int(point.get("last_row") or recording.get("last_row") or (len(rows) + 1))
+    last_written = _RAW_START_ROW + len(rows) - 1 if rows else _RAW_START_ROW
+    if first < _RAW_START_ROW:
+        first = _RAW_START_ROW
+    if first > last_written:
+        first = last_written
+    if last < first:
+        last = first
+    if last > last_written:
+        last = last_written
+    # 样表公式固定读第 2、1801、1900 行。录波不够长时，只把起止样点放到这些行，公式原文不动。
+    if first != _RAW_START_ROW:
+        _copy_raw_row(ws, first, _RAW_START_ROW, width)
+    if last_written < _RAW_MPPT_ROW:
+        _copy_raw_row(ws, last, _RAW_MPPT_ROW, width)
+    _copy_raw_row(ws, last, _RAW_END_ROW, width)
+
+
 def build_workbook(
     points: Sequence[Mapping[str, Any]],
     *,
@@ -1039,21 +1212,18 @@ def build_workbook(
     umax: Optional[float] = None,
     umin: Optional[float] = None,
 ) -> Workbook:
-    wb = Workbook()
-    default = wb.active
-    wb.remove(default)
-    _write_weighted_sheet(wb)
-    loaded = []
-    for item in points:
-        loaded.append(item)
-    last_calc = 1 + len(loaded)
-    _write_grid_sheet(wb, "静态效率", "M", last_calc, loaded, umax, umin, 1)
-    _write_grid_sheet(wb, "转换效率", "L", last_calc, loaded, umax, umin, 2)
-    _write_calc_sheet(wb, loaded)
-    _write_index_sheet(wb, loaded, folder)
-    for item in loaded:
-        _write_raw_sheet(wb, item["sheet"], item["recording"])
-    # 静态效率中间档公式引用 B8/B9，对应 Vmin 与 ΔU。Vnom 若存在排在后面，不改这两行。
+    template = conversion_template_path()
+    wb = load_workbook(template)
+    static = wb[_SHEET_STATIC]
+    conv = wb[_SHEET_CONV]
+    if umax is not None:
+        static["B4"].value = float(umax)
+    if umin is not None:
+        static["B8"].value = float(umin)
+    _fill_grid_values(static, points, "static")
+    _fill_grid_values(conv, points, "conversion")
+    if points:
+        _fill_raw_sheet(wb[_SHEET_RAW], points[-1])
     return wb
 
 

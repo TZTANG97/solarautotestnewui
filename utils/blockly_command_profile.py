@@ -24,6 +24,8 @@ _STRUCTURAL = frozenset(
         "eqid",
         "write",
         "query",
+        "if",
+        "while",
     }
 )
 _LEVEL_RE = re.compile(r"^[$*]{3}\^")
@@ -411,6 +413,41 @@ def _not_instrument_key(key: str, equ_id: str = "") -> bool:
     return False
 
 
+def _condition_action(
+    equ_id: str,
+    params: List[str],
+    store: Optional[CommandProfileStore],
+) -> Dict[str, Any]:
+    """if / while 后面是读取词、比较符和值。对上配置档后按读回比较。"""
+    key = params[0] if params else ""
+    if not key:
+        return {
+            "op": "unmapped",
+            "equId": equ_id,
+            "key": "",
+            "args": [],
+            "role": "missing",
+        }
+    row = store.lookup(equ_id, key) if store is not None else None
+    if not row:
+        return {
+            "op": "unmapped",
+            "equId": equ_id,
+            "key": key,
+            "args": params[1:],
+            "role": "not_instrument" if _not_instrument_key(key, equ_id) else "missing",
+        }
+    command = fill_template(_text(row.get("comContent")), [])
+    return {
+        "op": "compare",
+        "equId": equ_id,
+        "key": key,
+        "cmp": params[1] if len(params) > 1 else "",
+        "value": params[2] if len(params) > 2 else "",
+        "command": command,
+    }
+
+
 def _parse_meas(stmt: str) -> Dict[str, Any]:
     """MEAS^{箱}.{项},{比较符},{值} → compare。结构词不留在操作里。"""
     body = stmt.split("^", 1)[1] if "^" in stmt else ""
@@ -502,7 +539,7 @@ def _fields_keeping_list_commas(stmt: str) -> List[str]:
         if not field:
             continue
         head = field.split("^", 1)[0].lower()
-        if joined and head not in ("eqid", "write", "query", "waittime", "meas"):
+        if joined and head not in ("eqid", "write", "query", "waittime", "meas", "if", "while"):
             joined[-1] = joined[-1] + "," + field
             continue
         joined.append(field)
@@ -555,6 +592,9 @@ def resolve_script(code: str, store: Optional[CommandProfileStore] = None) -> Li
             else:
                 key = head
                 params = parts[1:]
+            if key.lower() in ("if", "while"):
+                actions.append(_condition_action(equ_id, parts[1:], target))
+                continue
             if key.lower() == "waittime":
                 actions.append(
                     {

@@ -81,6 +81,9 @@ def test_add_from_menu_creates_dc5_page(monkeypatch, tmp_path):
     refs = ui._dc_brand_refs[5]
     assert refs["crumb"] is not None
     assert refs["bs"]["sp_pmpp"] is not None
+    assert refs["bs"].get("btn_send_all") is not None
+    assert refs["bs"].get("btn_save_limits") is not None
+    assert "ovp" in (refs["bs"].get("limit_edits") or {})
     assert refs["itech"]["textEdit_Vmp"] is not None
     setting = getattr(ui, "uiDC5Setting", None)
     assert setting is not None

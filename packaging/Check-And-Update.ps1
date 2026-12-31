@@ -691,7 +691,10 @@ function Test-ShouldPreserveInstallPath([string]$RelPath) {
     $preserve = @(
         'config/solar_agent.json',
         'config/solar_machine_id',
+        'config/dc_software_limits.json',
         'config_files/paths.ini',
+        'config_files/utoo_pv_standards.json',
+        'config_files/local_prefs.json',
         'runtime_root.txt',
         'status.json'
     )
@@ -857,6 +860,12 @@ function Invoke-IncrementalUpdate {
         } else {
             Warn "uv.lock changed but uv.exe missing; launch may sync on next start"
         }
+    }
+
+    if (Test-Path (Join-Path $InstallDir "SolarAutoTest.exe")) {
+        Get-ChildItem -LiteralPath $InstallDir -Recurse -File -Include *.py, *.pyc, *.pyo -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\.venv\\|\\python\\|\\uv-cache\\' } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
     Set-UpdateProgress 100 ("增量升级完成 " + $needMb + " MB / " + $need.Count + " 个文件")
@@ -1066,7 +1075,7 @@ New-Item -ItemType Directory -Path $work -Force | Out-Null
 try {
     $usedIncremental = $false
     $canIncremental = (
-        (Test-Path (Join-Path $InstallDir "SCPITestWave.py")) -and
+        ((Test-Path (Join-Path $InstallDir "SolarAutoTest.exe")) -or (Test-Path (Join-Path $InstallDir "SCPITestWave.py"))) -and
         (
             ([string]$manifest.files_url) -or
             ([string]$manifest.files_name) -or

@@ -46,15 +46,16 @@ New-Item -ItemType Directory -Force -Path $localRoot | Out-Null
 
 $uv = Join-Path $root "tools\uv.exe"
 $helpers = Join-Path $root "Install-PathHelpers.ps1"
+$compiled = Join-Path $root "SolarAutoTest.exe"
 $entry = Join-Path $root "SCPITestWave.py"
 $py = Join-Path $env:UV_PROJECT_ENVIRONMENT "Scripts\python.exe"
-if (-not (Test-Path -LiteralPath $entry)) {
-    Write-Ops "SCPITestWave.py missing"
+if (-not (Test-Path -LiteralPath $compiled) -and -not (Test-Path -LiteralPath $entry)) {
+    Write-Ops "SolarAutoTest.exe and SCPITestWave.py missing"
     exit 1
 }
 
 # 更新脚本里已经同步过环境。这里再同步一次，窗口已经关掉，用户会觉得卡住。
-if (-not (Test-Path -LiteralPath $py)) {
+if (-not (Test-Path -LiteralPath $compiled) -and -not (Test-Path -LiteralPath $py)) {
     Write-Ops "python missing, sync runtime"
     if ((Test-Path -LiteralPath $uv) -and (Test-Path -LiteralPath $helpers)) {
         try {
@@ -164,22 +165,31 @@ $opened = $false
 try {
     $splash = Show-OpeningSplash "正在打开软件，请稍候..."
     $exe = $null
-    $argList = @($entry)
-    $pyw = Join-Path $env:UV_PROJECT_ENVIRONMENT "Scripts\pythonw.exe"
-    if (Test-Path -LiteralPath $pyw) {
-        $exe = $pyw
-    } elseif (Test-Path -LiteralPath $py) {
-        $exe = $py
-    } elseif (Test-Path -LiteralPath $uv) {
-        $exe = $uv
-        $argList = @("run", "--frozen", "--offline", "python", "SCPITestWave.py")
+    $argList = @()
+    if (Test-Path -LiteralPath $compiled) {
+        $exe = $compiled
+    } else {
+        $argList = @($entry)
+        $pyw = Join-Path $env:UV_PROJECT_ENVIRONMENT "Scripts\pythonw.exe"
+        if (Test-Path -LiteralPath $pyw) {
+            $exe = $pyw
+        } elseif (Test-Path -LiteralPath $py) {
+            $exe = $py
+        } elseif (Test-Path -LiteralPath $uv) {
+            $exe = $uv
+            $argList = @("run", "--frozen", "--offline", "python", "SCPITestWave.py")
+        }
     }
     if (-not $exe) {
         Write-Ops "no python interpreter"
         throw "没有找到 Python，无法打开软件"
     }
     # pythonw 没有黑窗口。主程序入口已把空的 stdout 接到空设备，避免第一行 print 把进程打退出。
-    $proc = Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $root -PassThru
+    if ($argList -and $argList.Count -gt 0) {
+        $proc = Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $root -PassThru
+    } else {
+        $proc = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
+    }
     Write-Ops ("started python pid=" + $proc.Id)
     $deadline = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $deadline) {

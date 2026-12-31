@@ -41,8 +41,21 @@ DEFAULT_WT_ITEMS = (
 
 # 正在录波的采集器，按功率计控制器区分。实时页只读这里的最新行。
 _gathering_by_ctrl: Dict[int, "WtScpiCollector"] = {}
-# 试验配测量项和数据查看配测量项共用这把锁，避免两套 NUMERIC 写到一起。
+# 会话占用标记仍用这把锁。两台功率计各有自己的连接，配测量项不能共用一把锁。
 prepare_lock = threading.RLock()
+_prepare_locks: Dict[int, threading.RLock] = {}
+_prepare_locks_guard = threading.Lock()
+
+
+def controller_prepare_lock(ctrl) -> threading.RLock:
+    """同一台功率计上的试验配置和数据查看共用一把锁。另一台可以同时配。"""
+    key = id(ctrl) if ctrl is not None else 0
+    with _prepare_locks_guard:
+        lock = _prepare_locks.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _prepare_locks[key] = lock
+        return lock
 
 
 def gathering_collector(ctrl):
@@ -119,7 +132,14 @@ class WtScpiCollector:
         keep_save_path: bool = False,
     ) -> Tuple[bool, List[str], List[str]]:
         """Configure RATE + NUMERIC items. Returns (ok, items, warnings)."""
-        with prepare_lock:
+        # 先看试验占用，再拿这台自己的锁。数据查看拿会话锁之后才会走到这里。
+        if keep_save_path:
+            from utils.wt_scpi_session import recording_hold
+
+            if recording_hold():
+                self._last_error = "试验进行中，不能改测量项"
+                return False, [], [self._last_error]
+        with controller_prepare_lock(self._ctrl):
             return self._prepare_locked(
                 items,
                 rate_text,
@@ -141,12 +161,6 @@ class WtScpiCollector:
         if self.is_gather.is_set():
             self._last_error = "试验正在录波，不能改测量项"
             return False, [], [self._last_error]
-        if keep_save_path:
-            from utils.wt_scpi_session import recording_hold
-
-            if recording_hold():
-                self._last_error = "试验进行中，不能改测量项"
-                return False, [], [self._last_error]
         self._warnings = []
         self._last_error = ""
         # 数据查看只改测量项来读数，不能清掉试验已经定好的 CSV 路径。

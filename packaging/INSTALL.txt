@@ -13,7 +13,7 @@ Install steps (first time)
 2. Double-click install.bat
 3. Choose install / data / runtime directories when prompted
    (Enter=default; type a path; or B=browse). Prefer D:/E: if available.
-4. Wait for copy + uv sync + verify
+4. Wait for copy + verify. The release starts SolarAutoTest.exe and does not ship .py source.
 5. Edit <InstallDir>\config_files\config.ini  [update] section
    (see Aliyun / LAN channel below)
 6. Use desktop shortcut "SolarAutoTest"
@@ -33,6 +33,9 @@ Uses EMKU shared bucket (qgongye / Shanghai), separate folder:
 A) Publish a new version (BUILD PC)
 -----------------------------------
   packaging\build_release.bat -PublishEmkuOss
+
+  Compile cache is reused on the next build. Force a full rebuild with:
+  packaging\build_release.bat -CleanCompile
 
   Or only upload an already-built zip:
   packaging\Publish-To-EmkuOss.bat

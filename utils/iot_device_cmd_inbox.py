@@ -81,6 +81,7 @@ def execute_device_cmd(
     dew_build: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
     switch_flicker: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
     apply_setpoints: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]] = None,
+    save_dc_limits: Optional[Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]] = None,
     discover_lan: Optional[Callable[[], Dict[str, Any]]] = None,
     log: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
@@ -134,6 +135,21 @@ def execute_device_cmd(
                     pass
             _log(f"[仪器控制] disconnect {slot}: 已请求关输出（无专用断开回调）")
             return {"ok": True, "message": f"{slot} 已请求断开/关输出"}
+
+        if action == "save_dc_limits":
+            if not save_dc_limits:
+                return {
+                    "ok": False,
+                    "message": "桌面未注册软件上限保存回调（请升级 SolarAutoTest）",
+                }
+            summary = save_dc_limits(dict(instrument or {}), dict(widgets))
+            ok = bool((summary or {}).get("ok", False))
+            msg = str(
+                (summary or {}).get("message")
+                or ("软件上限已保存" if ok else "软件上限保存失败")
+            )
+            _log(f"[仪器控制] save_dc_limits {slot}: {msg}")
+            return {"ok": ok, "message": msg, "detail": summary or {}}
 
         if action == "apply_setpoints":
             if not apply_setpoints:

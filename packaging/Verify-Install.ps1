@@ -26,13 +26,15 @@ if (-not (Test-Path $InstallDir)) {
     exit 1
 }
 
+$compiled = Test-Path (Join-Path $InstallDir "SolarAutoTest.exe")
 $required = @(
-    "SCPITestWave.py",
-    "pyproject.toml",
-    "uv.lock",
-    "Start-SolarAutoTest.bat",
-    "tools\uv.exe"
+    "Start-SolarAutoTest.bat"
 )
+if ($compiled) {
+    $required = @("SolarAutoTest.exe", "bundled_analysis\run_headless.exe") + $required
+} else {
+    $required = @("SCPITestWave.py", "pyproject.toml", "uv.lock", "tools\uv.exe") + $required
+}
 foreach ($rel in $required) {
     $p = Join-Path $InstallDir $rel
     if (Test-Path $p) { Pass $rel } else { Fail ("Missing " + $rel) }
@@ -55,7 +57,10 @@ $env:UV_CACHE_DIR = Join-Path $runtime "uv-cache"
 
 Push-Location $InstallDir
 try {
-    if (Test-Path $uv) {
+    if ($compiled) {
+        $leaks = @(Get-ChildItem -LiteralPath $InstallDir -Recurse -File -Include *.py, *.pyc, *.pyo -ErrorAction SilentlyContinue)
+        if ($leaks.Count -eq 0) { Pass "No Python source in compiled install" } else { Fail ("Python source still present: " + $leaks.Count) }
+    } elseif (Test-Path $uv) {
         Info "Import check (PyQt5 / numpy / pyvisa) ..."
         & $uv run --frozen --offline python -c "import sys; print('python', sys.version); import PyQt5; import numpy; import pyvisa; import psutil; print('IMPORT_OK')"
         if ($LASTEXITCODE -eq 0) {

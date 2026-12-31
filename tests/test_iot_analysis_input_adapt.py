@@ -126,6 +126,28 @@ def test_stress_profile_ids_map_to_packs():
     ] == "CEI_Nbis_NanDe"
 
 
+def test_mea_flicker_stages_png_without_extra_tif(tmp_path: Path):
+    src_dir = tmp_path / "wt_save"
+    src_dir.mkdir()
+    png = src_dir / "wt_screen_element3.png"
+    png.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+        b"\x00\x00\x00\x03\x00\x01\x00\x05\xfe\xd4\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    info = adapt_staged_analysis_input(
+        staging,
+        test_type="flicker",
+        pack="CEI_Nbis_NanDe_MEA",
+        image_roots=[src_dir],
+    )
+    assert info["adapted"] is True
+    names = sorted(p.name for p in staging.iterdir() if p.is_file())
+    assert names == ["wt_screen_element3.png"]
+
+
 def test_analysis_python_has_pandas():
     root = _analysis_root()
     assert root is not None

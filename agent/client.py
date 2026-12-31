@@ -50,6 +50,8 @@ class IotSolarClient:
         probe_request_id: str = "",
         control_result: Optional[dict] = None,
         control_request_id: str = "",
+        fs_result: Optional[dict] = None,
+        fs_request_id: str = "",
         local_resources: Optional[list] = None,
         run_snapshot: Optional[dict] = None,
         error_logs: Optional[list] = None,
@@ -73,6 +75,10 @@ class IotSolarClient:
             body["controlResult"] = dict(control_result)
             if control_request_id:
                 body["controlRequestId"] = str(control_request_id)
+        if fs_result is not None:
+            body["fsResult"] = dict(fs_result)
+            if fs_request_id:
+                body["fsRequestId"] = str(fs_request_id)
         if local_resources is not None:
             body["localResources"] = list(local_resources)
         if run_snapshot is not None:
@@ -292,12 +298,28 @@ class IotSolarClient:
         *,
         replace: bool = False,
     ) -> Dict[str, Any]:
-        """回填 U/I/P 采点（模拟工况或结案后补曲线）。"""
+        """回填 U/I/P 采点（模拟工况或结案后补曲线）。已有实时点时服务端不会整段清空。"""
         return self._request(
             "POST",
             f"/api/solar-autotest/agent/jobs/{int(job_id)}/curve-points",
             {"points": points or [], "replace": bool(replace)},
         )
+
+    def append_curve_points(self, job_id: int, points: list) -> Dict[str, Any]:
+        """按序号追加尚未确认的实时采点，返回连续确认序号。"""
+        return self._request(
+            "POST",
+            f"/api/solar-autotest/agent/jobs/{int(job_id)}/curve-points",
+            {"points": points or [], "replace": False, "appendOnly": True},
+        )
+
+    def curve_ack(self, job_id: int) -> Dict[str, Any]:
+        res = self._request(
+            "GET",
+            f"/api/solar-autotest/agent/jobs/{int(job_id)}/curve-ack",
+        )
+        data = res.get("data") if isinstance(res, dict) else None
+        return data if isinstance(data, dict) else {}
 
     def upload_report(self, job_id: int, file_path: str, filename: Optional[str] = None) -> Dict[str, Any]:
         """multipart 上传报告文件到 IOT。"""

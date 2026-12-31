@@ -118,8 +118,11 @@ def apply_widgets(ui, values: Dict[str, Any]) -> None:
     )
 
     chosen = []
+    panel = getattr(ui, "staticMpptPanel", None)
     for name, value in values.items():
         widget = getattr(ui, name, None)
+        if widget is None and panel is not None:
+            widget = getattr(panel, name, None)
         if widget is None or not _scalar(value):
             continue
         if isinstance(

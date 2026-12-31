@@ -31,7 +31,7 @@ from PyQt5.QtWidgets import (QApplication, QDialog, QFileDialog, QMainWindow,
                              QMessageBox, QDoubleSpinBox, QStackedWidget,
                              QGridLayout, QComboBox, QLabel, QPushButton,
                              QWidget, QHBoxLayout, QVBoxLayout, QScrollArea,
-                             QTextEdit)
+                             QTextEdit, QCheckBox, QLineEdit)
 from dialogs.Dialog_AC_Setting import Ui_Dialog_AC_Setting
 from dialogs.Dialog_DC1_Setting import Ui_Dialog_DC1_Setting
 from dialogs.Dialog_DC2_Setting import Ui_Dialog_DC2_Setting
@@ -188,6 +188,9 @@ class _DeviceIoBridge(QtCore.QObject):
 def _append_return_message_ui(msg):
     """主线程写入操作日志。"""
     try:
+        from infra.logging_setup import cap_log_widget
+
+        cap_log_widget(ui.textEdit_ReturnMessage)
         ui.textEdit_ReturnMessage.append(str(msg or ""))
     except Exception:
         pass
@@ -666,7 +669,12 @@ def _run_parallel_dc_batch(groups) -> str:
                     logger.error("%s %s: %s" % (label, error or "写失败", _format_dc_cmd_for_log(command)))
                 except Exception:
                     pass
-            continue
+            try:
+                _append_return_message("%s 命令未确认，试验已中止" % label)
+            except Exception:
+                pass
+            strTestStatusFlag = "结束"
+            return "end"
         try:
             _note_live_supply_command("直流电源%d" % channel, command)
         except Exception:
@@ -1450,6 +1458,8 @@ dc4_controller = None
 # 蓝点 STC 参数缓存：用户点击「发送曲线」时写入，测试追加时 DCGetIVValueFunction 读取
 # key = DC 通道 0 基索引（0=DC1 … 3=DC4），value = {"pmpp","umpp","ff"}
 bluesight_stc_params = {}
+# 软件内超限时的具体原因，供实验生成命令失败提示使用
+_dc_software_limit_reason = ""
 # 蓝点 OUTP OFF 后机台缓降电压；关 AC 前额外等待（0.1s 计数，50=5s）
 BLUESIGHT_DC_OFF_SETTLE_01S = SAFE_BLUESIGHT_DC_OFF_SETTLE_01S
 DEFAULT_INTER_COMMAND_WAIT_01S = SAFE_DEFAULT_INTER_COMMAND_WAIT_01S
@@ -1738,6 +1748,17 @@ def _dc_status_extra(device_name="直流电源1"):
                     snap["curr_max"] = lim
         except (TypeError, ValueError, IndexError):
             pass
+        try:
+            from utils.dc_software_limits import status_measures
+
+            sw = status_measures(slot)
+            if sw:
+                measures = dict(snap.get("measures") or {}) if isinstance(snap.get("measures"), dict) else {}
+                measures.update(sw)
+                snap["measures"] = measures
+                snap.update(sw)
+        except Exception:
+            pass
         return snap
     except Exception:
         return {"measures": {}}
@@ -1853,6 +1874,12 @@ def _sync_array_dc_curr_from_device(dc_index: int) -> None:
 
         lim = read_dc_output_limits(ctrl, brand)
         if not isinstance(lim, dict) or lim.get("_unread"):
+            try:
+                from utils.dc_software_limits import apply_curr_ceiling_to_array
+
+                apply_curr_ceiling_to_array(ArrayfDCCurrValue)
+            except Exception:
+                pass
             return
         cm = lim.get("curr_max")
         if cm is None:
@@ -1878,6 +1905,12 @@ def _sync_array_dc_curr_from_device(dc_index: int) -> None:
 
         ensure_slot(ArrayfDCCurrValue, int(dc_index), 15.75)
         ArrayfDCCurrValue[int(dc_index)] = val
+        try:
+            from utils.dc_software_limits import apply_curr_ceiling_to_array
+
+            apply_curr_ceiling_to_array(ArrayfDCCurrValue)
+        except Exception:
+            pass
         try:
             from utils.app_context import get_app_context
 
@@ -3464,6 +3497,17 @@ def ConnectEQUWT2():
         ui.textEdit_ReturnMessage.append("[WT2] 已连接。元件接交流还是直流，到转换效率第②步选。")
     except Exception:
         pass
+    try:
+        from components.wt_scale_group import fill_connected_scales
+
+        scale_note = fill_connected_scales(ui)
+        if scale_note:
+            ui.textEdit_ReturnMessage.append("[WT2] " + scale_note)
+    except Exception as scale_exc:
+        try:
+            ui.textEdit_ReturnMessage.append(f"[WT2] 读回比例系数失败: {scale_exc}")
+        except Exception:
+            pass
 
 def ShowWT3000Setting():
     global WT3000_setting_window, uiWT3000Setting
@@ -3596,6 +3640,18 @@ def _reapply_dc1_setpoints_to_device(reason="恢复设定", show_errors=False):
                         f"[DC1 Bluesight] {reason}: MODE SAS FAIL"
                     )
                     return False
+                from utils.dc_software_limits import first_fail_reason
+
+                lim_reason = first_fail_reason(
+                    0,
+                    pmpp_kw=_dc1_bs_ref["sp_pmpp"].value(),
+                    umpp_v=_dc1_bs_ref["sp_umpp"].value(),
+                    ff=_dc1_bs_ref["sp_ff"].value(),
+                )
+                if lim_reason:
+                    _dc1_bs_ref["log_edit"].append(f"[DC1 Bluesight] {reason}: {lim_reason}")
+                    ui.textEdit_ReturnMessage.append(f"[DC1 Bluesight] {reason}: {lim_reason}")
+                    return False
                 stc = BluesightCurveSTC(
                     pmpp_stc_kw=_dc1_bs_ref["sp_pmpp"].value(),
                     umpp_stc_v=_dc1_bs_ref["sp_umpp"].value(),
@@ -3620,6 +3676,20 @@ def _reapply_dc1_setpoints_to_device(reason="恢复设定", show_errors=False):
                     return False
                 idx_o = _dc1_bs_ref["combo_outmode"].currentIndex()
                 spins = _dc1_bs_ref["params_stack"].widget(idx_o).findChildren(QDoubleSpinBox)
+                from utils.dc_software_limits import first_fail_reason
+
+                lim_kwargs = {}
+                if idx_o == 0 and spins:
+                    lim_kwargs["volt"] = spins[0].value()
+                elif idx_o == 1 and spins:
+                    lim_kwargs["curr"] = spins[0].value()
+                elif idx_o == 2 and spins:
+                    lim_kwargs["pow_kw"] = spins[0].value()
+                lim_reason = first_fail_reason(0, **lim_kwargs) if lim_kwargs else ""
+                if lim_reason:
+                    _dc1_bs_ref["log_edit"].append(f"[DC1 Bluesight] {reason}: {lim_reason}")
+                    ui.textEdit_ReturnMessage.append(f"[DC1 Bluesight] {reason}: {lim_reason}")
+                    return False
                 if idx_o == 0:
                     ok, msg = tr.write_original_load_params(
                         0, voltage_v=spins[0].value(), r_internal_ohm=spins[1].value()
@@ -3997,6 +4067,18 @@ def _write_bluesight_page_address(channel, addr: str) -> None:
         ip_edit.setText(host)
     if port_edit is not None and port:
         port_edit.setText(port)
+
+
+def _dc_page_address(channel) -> str:
+    """这一路设备页上正在显示的地址。蓝点看独立 IP 框，致茂等看接口下拉。"""
+    kind = str(_dc_kind(channel) or _dc_brand_raw(int(channel) - 1) or "").strip().lower()
+    if kind == "bluesight":
+        return _bluesight_page_address(channel)
+    combo = getattr(ui, "comboBox_DC%d" % int(channel), None)
+    try:
+        return _normalize_equ_resource_text(combo.currentText() if combo is not None else "")
+    except Exception:
+        return ""
 
 
 def _bluesight_page_address(channel) -> str:
@@ -4919,11 +5001,19 @@ def ConnectEQUWT3000():
         _toggle_connection_button("pushButton_ConnectEQUWT3000", True)
         ui.pushButton_ConnectEQUWT3000.setText("取消连接")
         _save_device_status("WT3000", True, saved_addr)
-        # 连接成功不自动下发/保存变比；须在比例系数区点「下发并保存」
+        # 连接成功只读回仪器当前 VT/CT，不自动改仪器系数
+        try:
+            from components.wt_scale_group import fill_connected_scales
+
+            scale_note = fill_connected_scales(ui)
+        except Exception as scale_exc:
+            scale_note = f"读回比例系数失败: {scale_exc}"
         try:
             ui.textEdit_ReturnMessage.append(
                 "[WT3000] 已连接。若要改 VT/CT，请到「比例系数」点「下发并保存」。"
             )
+            if scale_note:
+                ui.textEdit_ReturnMessage.append("[WT3000] " + scale_note)
         except Exception:
             pass
         # 按实际连上的口记忆，避免误填 502 却写成 wt.port=502
@@ -9394,6 +9484,8 @@ def thaidianyashanbianSend():
 
     if dc_error_messages:
         # 显示所有错误信息
+        if _dc_software_limit_reason:
+            dc_error_messages = [_dc_software_limit_reason]
         all_errors = "\n".join([f"{i+1}. {msg}" for i, msg in enumerate(dc_error_messages)])
         QMessageBox.information(None, "错误提示信息", all_errors, QMessageBox.Ok, QMessageBox.Ok)
     else:
@@ -11611,6 +11703,8 @@ def thaixiebodianliuSend():
 
     if dc_error_messages:
         # 显示所有错误信息
+        if _dc_software_limit_reason:
+            dc_error_messages = [_dc_software_limit_reason]
         all_errors = "\n".join([f"{i+1}. {msg}" for i, msg in enumerate(dc_error_messages)])
         ui.textEdit_ReturnMessage.append(f"[谐波电流] 生成命令中止:\n{all_errors}")
         QMessageBox.information(None, "错误提示信息", all_errors, QMessageBox.Ok, QMessageBox.Ok)
@@ -22560,7 +22654,14 @@ def thaiconversioneffSend():
             per_dc_factor=per_dc_factor,
         )
         if not plan["ok"]:
-            msg = plan.get("error") or "；".join(plan.get("dc_errors") or []) or "转换效率计划失败"
+            errs = []
+            for item in plan.get("dc_errors") or []:
+                text = str(item or "").strip()
+                if text and text not in errs:
+                    errs.append(text)
+            msg = plan.get("error") or "；".join(errs) or "转换效率计划失败"
+            if "厂家" in msg:
+                msg = msg + "。请先在设备管理连接这一路直流源，等厂家识别完成后再追加。"
             QMessageBox.information(None, "错误提示信息", msg, QMessageBox.Ok, QMessageBox.Ok)
             return
 
@@ -22578,11 +22679,13 @@ def thaiconversioneffSend():
         for channel in (1, 2, 3, 4):
             if not any(row and row[0] == "DC%d" % channel for row in (plan.get("commands") or [])):
                 continue
-            page = _bluesight_page_address(channel)
+            brand = _dc_brand_raw(channel - 1) or _dc_kind(channel) or "未识别"
+            page = _dc_page_address(channel)
             ctrl = _dc_controller_for(channel)
             sock = str(getattr(ctrl, "resource", "") or "") if ctrl is not None else ""
             targets.append(
-                "DC%d 设备页 %s，当前连接 %s" % (channel, page or "未填", sock or "未连接")
+                "DC%d %s 设备页 %s，当前连接 %s"
+                % (channel, brand, page or "未填", sock or "未连接")
             )
         if startup or targets:
             ui.textEdit_ReturnMessage.append(
@@ -26741,13 +26844,22 @@ def RunProject():
                 f"[run_loop] parse command#{i+1}/{len(strArrayTest)}, now_save_file={now_save_file}, "
                 f"WT_auto_messure_status={WT_auto_messure_status}, test_status={test_status}"
             )
-            # 积木比较。写、读、等待仍走下面各仪器原来的分支。
+            # 积木行。写命令仍走下面各仪器原来的分支，流程跳转改下标。
             if strArrayTest[i][0] == "BLOCKLY":
                 from utils.blockly_dispatch import execute_blockly_row
 
-                if execute_blockly_row(strArrayTest[i]) == "end":
+                outcome = execute_blockly_row(strArrayTest[i])
+                if outcome == "end":
                     strTestStatusFlag = "结束"
                     break
+                if isinstance(outcome, int):
+                    nxt = i + outcome
+                    if nxt < 0 or nxt > len(strArrayTest):
+                        _append_return_message("[积木] 流程跳转超出队列，试验已中止")
+                        strTestStatusFlag = "结束"
+                        break
+                    i = nxt
+                    continue
                 i += 1
                 continue
             # ---------------- AC 分支 ----------------
@@ -26788,15 +26900,11 @@ def RunProject():
                         print(e)
                         logger.error(f"解析第{i+1}条命令失败: {e}")
                         _show_connect_message(f"自动化执行失败（第{i+1}条）：{e}", ui)
-                        # VOLT/FREQ 失败不得假成功继续：过频回 50Hz 若未生效，
-                        # 并网等待只会空耗，欠频也无法并网（爱科仍停在 51.7）。
-                        _cmd_u = str(command or "").strip().upper()
-                        if _cmd_u.startswith(("FREQ ", "FREQUENCY ", "VOLT ", "VOLTAGE ")):
-                            _append_return_message(
-                                f"[AC] 设定失败已中止，避免带错误频率/电压继续：{command}"
-                            )
-                            strTestStatusFlag = "结束"
-                            break
+                        _append_return_message(
+                            f"[AC] 命令未确认，试验已中止：{command}"
+                        )
+                        strTestStatusFlag = "结束"
+                        break
                     else:
                         # 标记命令为已执行
                         if dewetron_collector is not None and dewetron_collector.current_run():
@@ -27414,6 +27522,14 @@ def RunProject():
                             logger.error("%s %s" % (_dc_label, e))
                         except Exception:
                             pass
+                        try:
+                            _append_return_message(
+                                "%s 命令未确认，试验已中止：%s" % (_dc_label, e)
+                            )
+                        except Exception:
+                            pass
+                        strTestStatusFlag = "结束"
+                        break
                     else:
                         if not _hook_output_on_health_check(_dc_label, strArrayTest[i][2]):
                             break
@@ -27862,13 +27978,12 @@ def RunProject():
                                         ok_img, msg_img, _img_local_path = False, str(img_exc), ""
                                 else:
                                     try:
-                                        from utils.wt_save_path import ensure_wt_save_dir
-                                        from utils.wt_screen_image import save_wt_screen
-
-                                        _img_local_path = os.path.join(
-                                            ensure_wt_save_dir(),
-                                            f"wt_screen_{time.strftime('%Y%m%d_%H%M%S')}.png",
+                                        from utils.wt_screen_image import (
+                                            next_wt_screen_path,
+                                            save_wt_screen,
                                         )
+
+                                        _img_local_path = next_wt_screen_path()
                                         ok_img, msg_img = save_wt_screen(
                                             wt3000_controller, _img_local_path
                                         )
@@ -27899,7 +28014,7 @@ def RunProject():
                                     else:
                                         schedule_recent_images_upload(
                                             since_ts=time.time() - 120.0,
-                                            max_files=2,
+                                            max_files=3,
                                         )
                                 except Exception as _up_exc:
                                     _append_debug_log(f"[WT截图] IOT 上传调度失败: {_up_exc}")
@@ -28063,17 +28178,23 @@ def RunProject():
         _reset_current_project_count()
         _sync_start_end_buttons()
 
-    # 维持自循环调度：即便本轮没触发，也会持续监听下一次"开始测试"
-    threadRunProjecttimer = threading.Timer(0.001, RunProject)
-    threadRunProjecttimer.start()
+    # 自循环由 RunProjectTime 的固定线程负责，这里不再新建 Timer。
 
 def RunProjectTime():
-    global threadRunProjecttimer
     global strTestFlag
 
     strTestFlag = "0"
-    threadRunProjecttimer = threading.Timer(0.001, RunProject)
-    threadRunProjecttimer.start()
+
+    def _on_error(exc):
+        try:
+            logger.exception("RunProject: %s", exc)
+        except Exception:
+            pass
+
+    from utils.repeat_loop import run_forever
+
+    # 空闲时约 50ms 看一次开始标志；试验进行中 RunProject 会一直跑到本轮结束。
+    run_forever(RunProject, 0.05, on_error=_on_error)
 
 def RunWT3000QueryProject():
     global threadRunWT3000QueryProjecttimer,strStartTestWT3000QueryFlag
@@ -28109,16 +28230,14 @@ def RunWT3000QueryProject():
 
             strTestWT3000QueryFlag == "1"
 
-    threadRunWT3000QueryProjecttimer = threading.Timer(fWT3000QueryTime*0.03, RunWT3000QueryProject)
-    threadRunWT3000QueryProjecttimer.start()
-
 def RunWT3000QueryProjectTime():
-    global threadRunWT3000QueryProjecttimer
     global strTestWT3000QueryFlag,fWT3000QueryTime
     fWT3000QueryTime = 0.1
     strTestWT3000QueryFlag = "0"
-    threadRunWT3000QueryProjecttimer = threading.Timer(0.001, RunWT3000QueryProject)
-    threadRunWT3000QueryProjecttimer.start()
+    from utils.repeat_loop import run_forever
+
+    interval = max(0.05, float(fWT3000QueryTime) * 0.03)
+    run_forever(RunWT3000QueryProject, interval)
 
 #日期转换函数
 def now_to_datenow(format_string="%Y-%m-%d %H:%M:%S"):
@@ -28424,17 +28543,16 @@ def FunctionThreadCollectInfomationHanleTimer():
             # 参考一下是否删除档案
             strFlagOfCollectAllTestLog = "Stop"
         strFlagCollectTestInfomation = "1"
-    global ThreadCollectTestInfomationtimer
-    ThreadCollectTestInfomationtimer = threading.Timer(fSaveTestLogTime*0.8, FunctionThreadCollectInfomationHanleTimer)
-    ThreadCollectTestInfomationtimer.start()
 
 #数据采集的线程函数
 def ThreadCollectTestInfomation():
-    global ThreadCollectTestInfomationtimer, strFlagOfCollectAllTestLog,fSaveTestLogTime,strFlagCollectTestInfomation
+    global strFlagOfCollectAllTestLog,fSaveTestLogTime,strFlagCollectTestInfomation
     strFlagCollectTestInfomation = "1"
     strFlagOfCollectAllTestLog = "Stop"
-    ThreadCollectTestInfomationtimer = threading.Timer(fSaveTestLogTime*0.8, FunctionThreadCollectInfomationHanleTimer)
-    ThreadCollectTestInfomationtimer.start()
+    from utils.repeat_loop import run_forever
+
+    interval = max(0.05, float(fSaveTestLogTime) * 0.8)
+    run_forever(FunctionThreadCollectInfomationHanleTimer, interval)
 
 # DC电源开机连接发送命令
 def ThreadSendDCCommandInfomationTimer():
@@ -28866,16 +28984,13 @@ def ThreadSendDCCommandInfomationTimer():
         except Exception as _dc_lim_exc:
             print(f"[DC上限] Soft Panel 后刷新失败: {_dc_lim_exc}", flush=True)
 
-    global ThreadSendDCCommandInfomationtimer
-    ThreadSendDCCommandInfomationtimer = threading.Timer(1, ThreadSendDCCommandInfomationTimer)
-    ThreadSendDCCommandInfomationtimer.start()
-
 # DC电源开机连接发送命令
 def ThreadSendDCCommandInfomation():
-    global ThreadSendDCCommandInfomationtimer,strFlagSendDCCommandInfomation
+    global strFlagSendDCCommandInfomation
     strFlagSendDCCommandInfomation = "0"
-    ThreadSendDCCommandInfomationtimer = threading.Timer(1, ThreadSendDCCommandInfomationTimer)
-    ThreadSendDCCommandInfomationtimer.start()
+    from utils.repeat_loop import run_forever
+
+    run_forever(ThreadSendDCCommandInfomationTimer, 1.0)
 
 def thaichongliancheckBox1():
     global uithaichonglian
@@ -28886,8 +29001,115 @@ def thaichongliancheckBox1():
         #uithaichonglian.comboBox_S1_AC.enabled(False)
         print("234")
 
+def _fill_dc_slot_limit_ui(slot):
+    """按直流槽位把已保存的软件上限填回对应蓝点页。"""
+    from utils.dc_software_limits import slot_key
+
+    key = slot_key(slot or "dc1")
+    if key == "dc1":
+        _fill_bluesight_limit_ui(globals().get("_dc1_bs_ref"), "dc1")
+        return
+    try:
+        channel = int(key.replace("dc", ""))
+    except ValueError:
+        return
+    refs = getattr(ui, "_dc_brand_refs", None) or {}
+    panel = (refs.get(channel) or {}).get("bs")
+    if not panel:
+        return
+    try:
+        from components.dc_brand_pages import fill_bluesight_limit_panel
+
+        fill_bluesight_limit_panel(panel, key)
+    except Exception:
+        pass
+
+
+def _fill_bluesight_limit_ui(ref=None, slot="dc1"):
+    """把已保存的软件上限填回蓝点页。"""
+    ref = ref if isinstance(ref, dict) else globals().get("_dc1_bs_ref")
+    if not isinstance(ref, dict):
+        return
+    edits = ref.get("limit_edits") or {}
+    try:
+        from utils.dc_software_limits import load_slot
+
+        cfg = load_slot(slot or "dc1")
+    except Exception:
+        return
+    for key, edit in edits.items():
+        if edit is None or not hasattr(edit, "setText"):
+            continue
+        val = cfg.get(key)
+        edit.setText("" if val is None else str(val))
+    chk_remote = ref.get("chk_remote_comp")
+    chk_auto = ref.get("chk_fault_auto_reset")
+    if chk_remote is not None and hasattr(chk_remote, "setChecked"):
+        chk_remote.setChecked(bool(cfg.get("remote_comp")))
+    if chk_auto is not None and hasattr(chk_auto, "setChecked"):
+        chk_auto.setChecked(bool(cfg.get("fault_auto_reset", True)))
+
+
+def _save_bluesight_limits_from_ui(ref=None, cfg=None):
+    """保存软件上限，不连接、不写直流源。"""
+    from utils.dc_software_limits import (
+        apply_curr_ceiling_to_array,
+        normalize_slot,
+        save_slot,
+    )
+
+    ref = ref if isinstance(ref, dict) else globals().get("_dc1_bs_ref")
+    if cfg is None:
+        if not isinstance(ref, dict):
+            raise ValueError("蓝点上限页未就绪")
+        raw = {}
+        for key, edit in (ref.get("limit_edits") or {}).items():
+            raw[key] = edit.text().strip() if edit is not None and hasattr(edit, "text") else ""
+        chk_remote = ref.get("chk_remote_comp")
+        chk_auto = ref.get("chk_fault_auto_reset")
+        raw["remote_comp"] = bool(chk_remote.isChecked()) if chk_remote is not None else False
+        raw["fault_auto_reset"] = bool(chk_auto.isChecked()) if chk_auto is not None else True
+        cfg = raw
+    saved = save_slot("dc1", normalize_slot(cfg))
+    try:
+        apply_curr_ceiling_to_array(globals().get("ArrayfDCCurrValue"))
+    except Exception:
+        pass
+    _fill_bluesight_limit_ui(ref)
+    return saved
+
+
+def _dc_software_limit_block(dc_number, **kwargs):
+    """实验设定超出软件内上限时记下原因并返回 True。"""
+    global _dc_software_limit_reason, ArrayfDCCurrValue
+    try:
+        from utils.dc_software_limits import (
+            apply_curr_ceiling_to_array,
+            first_fail_reason,
+            set_last_fail_reason,
+        )
+
+        apply_curr_ceiling_to_array(ArrayfDCCurrValue)
+        reason = first_fail_reason(dc_number, **kwargs)
+    except Exception:
+        return False
+    if not reason:
+        return False
+    _dc_software_limit_reason = reason
+    try:
+        set_last_fail_reason(reason)
+    except Exception:
+        pass
+    try:
+        _append_debug_log("[DC软件上限] " + reason)
+    except Exception:
+        pass
+    return True
+
+
 def DCGetIVValueFunction(strVmp,strImp,strVoc,strIsc,strPF,DCNumber):
-    global ArrayfDCCurrValue, per_dc_factor, command_list_DC, bluesight_stc_params
+    global ArrayfDCCurrValue, per_dc_factor, command_list_DC, bluesight_stc_params, _dc_software_limit_reason
+    _dc_software_limit_reason = ""
     # 兼容功率百分比输入格式：
     # - "80" / "80%" / "80 %"
     # - "0.8"（按 80% 处理）
@@ -28960,6 +29182,15 @@ def DCGetIVValueFunction(strVmp,strImp,strVoc,strIsc,strPF,DCNumber):
 
             if ArrayfDCCurrValue[int(DCNumber)] <= fDCIsc:
                 return "2"
+            if _dc_software_limit_block(
+                DCNumber,
+                vmp=fDCVmp,
+                voc=fDCVoc,
+                imp=fDCImp / fPf if fPf else fDCImp,
+                isc=fDCIsc / fPf if fPf else fDCIsc,
+                pf=fPf * 100.0,
+            ):
+                return "2"
 
             bad = _validate_iv_points(fDCVmp, fDCImp, fDCVoc, fDCIsc)
             if bad:
@@ -29001,6 +29232,16 @@ def DCGetIVValueFunction(strVmp,strImp,strVoc,strIsc,strPF,DCNumber):
             fPf = 0.01 * fPf
             fDCIsc = fDCIsc * fPf
             fDCImp = fDCImp * fPf
+
+            if _dc_software_limit_block(
+                DCNumber,
+                vmp=fDCVmp,
+                voc=fDCVoc,
+                imp=fDCImp / fPf if fPf else fDCImp,
+                isc=fDCIsc / fPf if fPf else fDCIsc,
+                pf=fPf * 100.0,
+            ):
+                return "2"
 
             bad = _validate_iv_points(fDCVmp, fDCImp, fDCVoc, fDCIsc)
             if bad:
@@ -29049,6 +29290,15 @@ def DCGetIVValueFunction(strVmp,strImp,strVoc,strIsc,strPF,DCNumber):
                     return "2"
             except Exception:
                 pass
+            if _dc_software_limit_block(
+                DCNumber,
+                vmp=fDCVmp,
+                voc=fDCVoc,
+                imp=fDCImp / fPf if fPf else fDCImp,
+                isc=fDCIsc / fPf if fPf else fDCIsc,
+                pf=fPf * 100.0,
+            ):
+                return "2"
             bad = _validate_iv_points(fDCVmp, fDCImp, fDCVoc, fDCIsc)
             if bad:
                 return bad
@@ -29081,7 +29331,7 @@ def DCGetIVValueFunction(strVmp,strImp,strVoc,strIsc,strPF,DCNumber):
         params = bluesight_stc_params.get(idx) or bluesight_stc_params.get(idx + 1) or {}
         pmpp = params.get("pmpp", 0)
         umpp = params.get("umpp", 0)
-        ff = params.get("ff", 0.8)
+        ff = params.get("ff", 0.85)
         if ff_hint is not None and 0.25 <= ff_hint <= 0.95:
             ff = ff_hint
         if pmpp <= 0 or umpp <= 0:
@@ -29103,6 +29353,16 @@ def DCGetIVValueFunction(strVmp,strImp,strVoc,strIsc,strPF,DCNumber):
         pmpp_out = pmpp * scale
         if pmpp_out <= 0:
             return "1"
+        iv_kwargs = {"pmpp_kw": pmpp_out, "umpp_v": umpp, "ff": ff, "pf": fPf}
+        try:
+            iv_kwargs["vmp"] = float(strVmp)
+            iv_kwargs["voc"] = float(strVoc)
+            iv_kwargs["imp"] = float(strImp)
+            iv_kwargs["isc"] = float(strIsc)
+        except (TypeError, ValueError):
+            pass
+        if _dc_software_limit_block(DCNumber, **iv_kwargs):
+            return "2"
         return [f"BLUESIGHT:STC {pmpp_out} {umpp} {ff}"]
 
     # 兜底：理论上不会走到这里
@@ -30757,9 +31017,22 @@ def messure_testing():
         messsure_deatil_cofig = '0'
         test_status = '0'
     finally:
-        # 自循环定时器：0.5 秒后再次检查（**必须**执行，不能因 return/异常而漏掉）
-        messure_test = threading.Timer(0.5, messure_testing)
-        messure_test.start()
+        # 自循环由 messure_testing_loop 的固定线程负责。
+        pass
+
+
+def messure_testing_loop():
+    """测量调度固定线程：每 0.5 秒检查一次，异常后继续跑。"""
+    from utils.repeat_loop import run_forever
+
+    def _on_error(exc):
+        try:
+            _append_debug_log(f"[messure_testing][error] unexpected: {exc}")
+            logger.exception("messure_testing")
+        except Exception:
+            pass
+
+    run_forever(messure_testing, 0.5, on_error=_on_error)
 
 def _merge_wt_round_csv_if_needed(round_label):
     """静态Cos等项目：把本轮 WT CSV 追加进单一合并文件，并删除分轮文件。"""
@@ -32173,6 +32446,19 @@ def _schedule_startup_auto_connect(*, visa_rm=None) -> None:
     from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
     try:
+        from utils.startup_connect_pref import startup_auto_connect_enabled
+
+        if not startup_auto_connect_enabled():
+            try:
+                ui.textEdit_ReturnMessage.append("[启动] 本机已关闭打开软件时的自动连接")
+            except Exception:
+                pass
+            print("[DEBUG_STARTUP]    startup auto-connect disabled by local prefs", flush=True)
+            return
+    except Exception as exc:
+        print(f"[DEBUG_STARTUP]    startup auto-connect pref read fail: {exc}", flush=True)
+
+    try:
         ui.textEdit_ReturnMessage.append("[启动] 后台准备自动连接（界面可继续操作）…")
     except Exception:
         pass
@@ -32815,7 +33101,7 @@ if __name__ == "__main__":
             threadSendDCStartCommandFunction.start()
 
             # WT Auto Gui
-            thread_messure_testing = threading.Thread(target=messure_testing, daemon=True)
+            thread_messure_testing = threading.Thread(target=messure_testing_loop, daemon=True)
             thread_messure_testing.start()
 
             print("[DEBUG_STARTUP]    三个 daemon 线程已启动", flush=True)
@@ -32888,6 +33174,12 @@ if __name__ == "__main__":
             main_window = QMainWindow()
             ui = Ui_Dialog()
             ui.setupUi(main_window)
+            try:
+                from infra.logging_setup import cap_log_widget
+
+                cap_log_widget(ui.textEdit_ReturnMessage)
+            except Exception:
+                pass
             print("[DEBUG_STARTUP]    setupUi 完成", flush=True)
             try:
                 from utils.window_fit import fit_window_to_screen
@@ -33751,7 +34043,7 @@ if __name__ == "__main__":
                 sp_ff.setDecimals(2)
                 sp_ff.setRange(0.25, 0.95)
                 sp_ff.setSingleStep(0.01)
-                sp_ff.setValue(0.8)
+                sp_ff.setValue(0.85)
                 sp_ff.setLocale(QLocale.c())
                 sp_ff.setStyleSheet(_INPUT_QSS)
                 sf_lay.addWidget(QLabel("填充因子:"), 1, 0)
@@ -33760,6 +34052,10 @@ if __name__ == "__main__":
                 btn_send_curve = QPushButton("下发曲线参数（已连接可反复下发）")
                 apply_button_style(btn_send_curve, ButtonStyle.INFO)
                 sf_lay.addWidget(btn_send_curve, 1, 2, 1, 2)
+                btn_send_all = QPushButton("同一套参数下发到全部已连接蓝电")
+                btn_send_all.setObjectName("pushButton_bluesight_DC1_send_all")
+                apply_button_style(btn_send_all, ButtonStyle.PRIMARY)
+                sf_lay.addWidget(btn_send_all, 2, 0, 1, 4)
 
                 # -- 原始负载页面 --
                 orig_widget = QWidget()
@@ -33824,6 +34120,50 @@ if __name__ == "__main__":
                 stacked_params.setCurrentIndex(1)  # 默认显示原始负载
                 timeline.addStep("参数设置", stacked_params, stretch=True)
 
+                # ── Step 3b: 保护与输出上下限（仅软件生效，不写仪器）──
+                limit_widget = QWidget()
+                limit_widget.setStyleSheet("background: transparent;")
+                limit_lay = QGridLayout(limit_widget)
+                limit_lay.setContentsMargins(0, 0, 0, 0)
+                limit_lay.setSpacing(6)
+                limit_hint = QLabel("只约束本软件下发的设定，不改直流源内部保护。有效上限取保护值与上限值中更紧的一项。")
+                limit_hint.setWordWrap(True)
+                limit_lay.addWidget(limit_hint, 0, 0, 1, 4)
+                limit_edits = {}
+                limit_fields = (
+                    ("ovp", "输出过压保护(V)"),
+                    ("ocp", "过流保护(A)"),
+                    ("load_ocp", "负载过流保护(A)"),
+                    ("source_opp_kw", "电源功率保护(kW)"),
+                    ("load_opp_kw", "负载功率保护(kW)"),
+                    ("overload_comp_v", "过载补偿电压(V)"),
+                    ("overload_detect_v", "过载电压检测(V)"),
+                    ("volt_upper", "电压上限(V)"),
+                    ("volt_lower", "电压下限(V)"),
+                    ("curr_upper", "电流上限(A)"),
+                    ("curr_lower", "电流下限(A)"),
+                    ("pow_upper_kw", "功率上限(kW)"),
+                    ("pow_lower_kw", "功率下限(kW)"),
+                )
+                for i, (key, title) in enumerate(limit_fields):
+                    row_i = 1 + i // 2
+                    col = (i % 2) * 2
+                    edit = QLineEdit()
+                    edit.setPlaceholderText("未设则不检查该项")
+                    edit.setStyleSheet(_INPUT_QSS)
+                    limit_edits[key] = edit
+                    limit_lay.addWidget(QLabel(title), row_i, col)
+                    limit_lay.addWidget(edit, row_i, col + 1)
+                chk_remote = QCheckBox("远端补偿")
+                chk_auto = QCheckBox("故障自动复位")
+                chk_auto.setChecked(True)
+                limit_lay.addWidget(chk_remote, 8, 0)
+                limit_lay.addWidget(chk_auto, 8, 1)
+                btn_save_limits = QPushButton("保存软件上限")
+                apply_button_style(btn_save_limits, ButtonStyle.PRIMARY)
+                limit_lay.addWidget(btn_save_limits, 8, 2, 1, 2)
+                timeline.addStep("保护与输出上限", limit_widget)
+
                 # ── Step 4: 输出控制 ──
                 btn_on = QPushButton("打开输出")
                 apply_button_style(btn_on, ButtonStyle.SUCCESS)
@@ -33861,6 +34201,7 @@ if __name__ == "__main__":
                     "sp_umpp": sp_umpp,
                     "sp_ff": sp_ff,
                     "btn_send_curve": btn_send_curve,
+                    "btn_send_all": btn_send_all,
                     "orig_widget": orig_widget,
                     "combo_outmode": combo_outmode,
                     "btn_apply_outmode": btn_apply_outmode,
@@ -33868,6 +34209,10 @@ if __name__ == "__main__":
                     "btn_on": btn_on,
                     "btn_off": btn_off,
                     "log_edit": log_edit,
+                    "limit_edits": limit_edits,
+                    "chk_remote_comp": chk_remote,
+                    "chk_fault_auto_reset": chk_auto,
+                    "btn_save_limits": btn_save_limits,
                 }
 
             def _build_itech_dc1_content():
@@ -34144,6 +34489,47 @@ if __name__ == "__main__":
                         ui.textEdit_ReturnMessage.append(f"[DC1 Bluesight] 模式下发异常: {ex}")
                         QMessageBox.critical(_dc1_page, "错误", str(ex))
 
+                def _bs_save_limits():
+                    try:
+                        saved = _save_bluesight_limits_from_ui(_bs_dc1)
+                        from utils.dc_software_limits import effective_ceilings
+
+                        ceils = effective_ceilings(saved)
+                        tip = "软件上限已保存（不写直流源）。"
+                        bits = []
+                        if ceils.get("volt_max") is not None:
+                            bits.append("电压≤%s V" % ceils["volt_max"])
+                        if ceils.get("curr_max") is not None:
+                            bits.append("电流≤%s A" % ceils["curr_max"])
+                        if ceils.get("pow_max_kw") is not None:
+                            bits.append("功率≤%s kW" % ceils["pow_max_kw"])
+                        if bits:
+                            tip += " 当前有效：" + "，".join(bits)
+                        _bs_dc1["log_edit"].append("[DC1 Bluesight] " + tip)
+                        ui.textEdit_ReturnMessage.append("[DC1 Bluesight] " + tip)
+                        QMessageBox.information(_dc1_page, "软件上限", tip)
+                    except Exception as ex:
+                        QMessageBox.warning(_dc1_page, "软件上限", str(ex))
+
+                def _bs_send_all():
+                    from components.dc_brand_pages import broadcast_bluesight_curve
+
+                    refs = getattr(ui, "_dc_brand_refs", None)
+                    if not isinstance(refs, dict):
+                        refs = {}
+                        ui._dc_brand_refs = refs
+                    refs[1] = {"bs": _bs_dc1}
+                    broadcast_bluesight_curve(
+                        ui,
+                        1,
+                        {
+                            "controller": _dc_controller_for,
+                            "save_stc": lambda ch, params: bluesight_stc_params.__setitem__(
+                                int(ch) - 1, dict(params)
+                            ),
+                        },
+                    )
+
                 def _bs_send_curve():
                     client = getattr(dc1_controller, "client", None) if dc1_controller else None
                     if client is None:
@@ -34160,6 +34546,14 @@ if __name__ == "__main__":
                         pmpp_val = _bs_dc1["sp_pmpp"].value()
                         umpp_val = _bs_dc1["sp_umpp"].value()
                         ff_val = _bs_dc1["sp_ff"].value()
+                        from utils.dc_software_limits import first_fail_reason
+
+                        lim_reason = first_fail_reason(
+                            0, pmpp_kw=pmpp_val, umpp_v=umpp_val, ff=ff_val
+                        )
+                        if lim_reason:
+                            QMessageBox.warning(_dc1_page, "软件上限", lim_reason)
+                            return
                         stc = BluesightCurveSTC(
                             pmpp_stc_kw=pmpp_val,
                             umpp_stc_v=umpp_val,
@@ -34200,6 +34594,19 @@ if __name__ == "__main__":
                         idx_o = _bs_dc1["combo_outmode"].currentIndex()
                         mode_names = ["恒压", "恒流", "恒功率", "恒阻"]
                         params = _bs_dc1
+                        from utils.dc_software_limits import first_fail_reason
+
+                        lim_kwargs = {}
+                        if idx_o == 0:
+                            lim_kwargs["volt"] = params["params_stack"].widget(0).findChild(QDoubleSpinBox).value()
+                        elif idx_o == 1:
+                            lim_kwargs["curr"] = params["params_stack"].widget(1).findChild(QDoubleSpinBox).value()
+                        elif idx_o == 2:
+                            lim_kwargs["pow_kw"] = params["params_stack"].widget(2).findChild(QDoubleSpinBox).value()
+                        lim_reason = first_fail_reason(0, **lim_kwargs) if lim_kwargs else ""
+                        if lim_reason:
+                            QMessageBox.warning(_dc1_page, "软件上限", lim_reason)
+                            return
                         if idx_o == 0:
                             ok, msg = tr.write_original_load_params(
                                 0, voltage_v=params["params_stack"].widget(0).findChild(QDoubleSpinBox).value(),
@@ -34252,7 +34659,10 @@ if __name__ == "__main__":
                 _bs_dc1["combo_outmode"].currentIndexChanged.connect(lambda: _bs_sync_outmode_page())
                 _bs_dc1["btn_apply_mode"].clicked.connect(_bs_apply_mode)
                 _bs_dc1["btn_send_curve"].clicked.connect(_bs_send_curve)
+                _bs_dc1["btn_send_all"].clicked.connect(_bs_send_all)
                 _bs_dc1["btn_apply_outmode"].clicked.connect(_bs_apply_orig_outmode)
+                _bs_dc1["btn_save_limits"].clicked.connect(_bs_save_limits)
+                _fill_bluesight_limit_ui(_bs_dc1)
                 _bs_dc1["btn_on"].clicked.connect(lambda: _bs_toggle_output(True))
                 _bs_dc1["btn_off"].clicked.connect(lambda: _bs_toggle_output(False))
 
@@ -34352,6 +34762,11 @@ if __name__ == "__main__":
                 _dc1_stack_ref = _dc1_stack
                 _dc1_bs_ref = _bs_dc1
                 _dc1_itech_ref = _itech_dc1
+                refs = getattr(ui, "_dc_brand_refs", None)
+                if not isinstance(refs, dict):
+                    refs = {}
+                    ui._dc_brand_refs = refs
+                refs[1] = {"bs": _bs_dc1}
                 from utils.ui_field_helpers import last_value as _last_dc1_brand
                 _saved_dc1 = _last_dc1_brand("device.dc1.brand_idx", "")
                 if _saved_dc1.isdigit() and int(_saved_dc1) in range(len(_DC1_DEVICE_TYPES)):
@@ -36006,6 +36421,12 @@ if __name__ == "__main__":
             print("[DEBUG_STARTUP] 9/9 main_window.show()", flush=True)
             main_window.show()
             try:
+                from utils.desktop_live_hooks import install_desktop_live_hooks
+
+                install_desktop_live_hooks(main_window)
+            except Exception as _live_exc:
+                print(f"[启动] 电源实测小窗未挂上: {_live_exc}", flush=True)
+            try:
                 main_window.raise_()
                 main_window.activateWindow()
             except Exception:
@@ -36047,12 +36468,18 @@ if __name__ == "__main__":
                         try:
                             from utils.wt_channel_scale import load_saved_scales
 
-                            # 只从配置档回填到输入框；不自动写档、不自动下发仪器
+                            # 先回填本机档；若功率计已经连上，再改成仪器当前值。不自动下发。
                             _saved_scales = load_saved_scales()
                             for _name, _text in (_saved_scales or {}).items():
                                 _edit = getattr(ui, _name, None)
                                 if _edit is not None and hasattr(_edit, "setText"):
                                     _edit.setText(str(_text))
+                            try:
+                                from components.wt_scale_group import fill_connected_scales
+
+                                fill_connected_scales(ui)
+                            except Exception as _read_exc:
+                                print(f"[WT] 读回比例系数失败: {_read_exc}")
                         except Exception as _scale_exc:
                             print(f"[WT] 回填比例系数失败: {_scale_exc}")
                         for _name in (
@@ -36613,6 +37040,14 @@ if __name__ == "__main__":
                     widgets_in = inst.get("widgets") if isinstance(inst.get("widgets"), dict) else {}
                     slot_l = str(inst.get("slot") or "").strip().lower()
                     kind_l = str(inst.get("kind") or "").strip().lower()
+                    if slot_l.startswith("dc") or kind_l == "dc":
+                        try:
+                            from utils.dc_software_limits import persist_widgets_limits
+
+                            persist_widgets_limits(slot_l or "dc1", widgets_in)
+                            _fill_dc_slot_limit_ui(slot_l or "dc1")
+                        except Exception as lim_exc:
+                            _iot_log(f"连接前软件上限同步跳过: {lim_exc}")
 
                     # 桌面 Soft Panel 已连上：IOT 再点「连接」直接成功，勿重连拖到超时
                     if slot_l and _iot_slot_session_ok(slot_l):
@@ -36758,12 +37193,46 @@ if __name__ == "__main__":
                         return False
                     return bool(fn())
 
+                def _iot_device_save_dc_limits(instrument, widgets=None):
+                    """只保存软件内上限，不连接、不写直流源。"""
+                    inst = instrument if isinstance(instrument, dict) else {}
+                    w_in = widgets if isinstance(widgets, dict) else {}
+                    sl = str(inst.get("slot") or "dc1").strip().lower() or "dc1"
+                    if not sl.startswith("dc"):
+                        sl = "dc1"
+                    try:
+                        from utils.dc_software_limits import (
+                            apply_curr_ceiling_to_array,
+                            persist_widgets_limits,
+                        )
+
+                        saved = persist_widgets_limits(sl, w_in)
+                        if saved is None:
+                            return {"ok": False, "message": "未提供软件上限"}
+                        apply_curr_ceiling_to_array(globals().get("ArrayfDCCurrValue"))
+                        _fill_dc_slot_limit_ui(sl)
+                        try:
+                            _refresh_dc_curr_max_status()
+                        except Exception:
+                            pass
+                        return {"ok": True, "message": f"{sl} 软件上限已保存（未写仪器）"}
+                    except Exception as exc:
+                        return {"ok": False, "message": f"软件上限保存失败: {exc}"}
+
                 def _iot_device_apply_setpoints(instrument, widgets=None):
                     """IOT 已连接时在线下发 AC/DC 参数，不必断开重连。"""
                     inst = instrument if isinstance(instrument, dict) else {}
                     w_in = widgets if isinstance(widgets, dict) else {}
                     sl = str(inst.get("slot") or "").strip().lower()
                     kind = str(inst.get("kind") or "").strip().lower()
+                    if sl.startswith("dc") or kind == "dc":
+                        try:
+                            from utils.dc_software_limits import persist_widgets_limits
+
+                            persist_widgets_limits(sl or "dc1", w_in)
+                            _fill_dc_slot_limit_ui(sl or "dc1")
+                        except Exception as lim_exc:
+                            _iot_log(f"软件上限同步跳过: {lim_exc}")
                     if not (sl in ("", "ac") or sl.startswith("dc") or kind in ("ac", "dc")):
                         return {
                             "ok": False,
@@ -36792,6 +37261,29 @@ if __name__ == "__main__":
                         if brand and not w_in.get("_iot_brand"):
                             w_in = dict(w_in)
                             w_in["_iot_brand"] = brand
+                        if sl.startswith("dc") or kind == "dc":
+                            from utils.dc_software_limits import first_fail_reason
+                            from utils.iot_boot_params_sync import extract_dc1_iv_from_widgets
+
+                            dc = extract_dc1_iv_from_widgets(w_in)
+
+                            def _num(raw):
+                                try:
+                                    text = str(raw or "").strip()
+                                    return float(text) if text else None
+                                except (TypeError, ValueError):
+                                    return None
+
+                            lim_reason = first_fail_reason(
+                                sl or "dc1",
+                                vmp=_num(dc.get("vmp")),
+                                voc=_num(dc.get("voc")),
+                                imp=_num(dc.get("imp")),
+                                isc=_num(dc.get("isc")),
+                                pf=dc.get("pf") or 100,
+                            )
+                            if lim_reason:
+                                return {"ok": False, "message": lim_reason}
                         _iot_sync_boot_params_to_soft_panel(
                             w_in,
                             reason="IOT 在线下发参数",
@@ -36965,6 +37457,7 @@ if __name__ == "__main__":
                 _iot_ui_handoff_svc.device_dew_build = _iot_device_dew_build
                 _iot_ui_handoff_svc.device_switch_flicker = _iot_device_switch_flicker
                 _iot_ui_handoff_svc.device_apply_setpoints = _iot_device_apply_setpoints
+                _iot_ui_handoff_svc.device_save_dc_limits = _iot_device_save_dc_limits
                 _iot_ui_handoff_svc.device_discover_lan = _iot_device_discover_lan
                 _iot_ui_handoff_svc.device_sync_boot_params = _iot_sync_boot_params_to_soft_panel
                 try:

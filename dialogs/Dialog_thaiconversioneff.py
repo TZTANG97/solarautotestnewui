@@ -97,7 +97,7 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         combo.hide()
 
     def _use_ip_sources_only(self, dialog):
-        """转换效率不走 Soft Panel，也不跑 Vdc1/Vdc2/Vdc3 曲线文件。"""
+        """转换效率走直流源 IP 曲线：蓝点 STC，致茂 IV 表，爱科 SOL:USER，是德 SAS 表。不走 Soft Panel。"""
         self.radio_Mode_Bluesight.setChecked(True)
         self.radio_Mode_Bluesight.setText("直流源 IP")
         self.radio_Mode_SoftPanel.hide()
@@ -131,7 +131,8 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
                 label.hide()
             elif "不选接口下拉" in text:
                 label.setText(
-                    "在设备管理连接直流源。命令发到已勾选的 DC1、DC2…，不读接口下拉。"
+                    "在设备管理连接直流源。蓝点发 STC，致茂发 IV 曲线表，爱科发 SOL:USER，是德发 SAS 表。"
+                    "命令发到已勾选的 DC1、DC2…，不读接口下拉。"
                     "电压只填最小和最大，中间三档自动计算。"
                 )
 
@@ -234,7 +235,8 @@ class Ui_Dialog_thaiconversioneff(Ui_Dialog_thaistaticmppttest):
         save_path.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         file_name.setMinimumHeight(40)
         file_name.setMaximumHeight(48)
-        file_name.setMinimumWidth(280)
+        file_name.setMinimumWidth(360)
+        file_name.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         file_name.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
         file_name.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         file_name.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)

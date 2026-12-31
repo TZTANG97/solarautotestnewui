@@ -102,6 +102,49 @@ def build_experdata_payload(
     return payload
 
 
+def build_curve_points_payload(
+    *,
+    pythonid: str,
+    job_id: int,
+    points: list,
+) -> Dict[str, Any]:
+    """增量曲线批次。服务端按 seq 只追加还没有的点。"""
+    clean = []
+    for raw in points or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            seq = int(raw.get("seq") or 0)
+        except (TypeError, ValueError):
+            continue
+        if seq <= 0:
+            continue
+        clean.append(
+            {
+                "seq": seq,
+                "t": str(raw.get("t") or raw.get("add_time") or ""),
+                "u_rms": raw.get("u_rms"),
+                "i_rms": raw.get("i_rms"),
+                "p": raw.get("p"),
+                "freq": raw.get("freq"),
+            }
+        )
+    return {
+        "type": "SolarEquipment_experdata_return",
+        "pythonid": (pythonid or "").strip(),
+        "experid": str(job_id),
+        "time": "1",
+        "points": clean,
+        "equs": [
+            {
+                "equ_id": "SOLAR-JOB-%s" % job_id,
+                "channel": "solar",
+                "points": clean,
+            }
+        ],
+    }
+
+
 def build_exper_auto_end_payload(
     *,
     pythonid: str,

@@ -17,3 +17,13 @@ def test_format_dc_cmd_for_log_truncates_sas_tabl():
 
 def test_format_dc_cmd_for_log_keeps_short():
     assert format_dc_cmd_for_log("OUTP ON") == "OUTP ON"
+
+
+def test_format_dc_cmd_for_log_truncates_chroma_ivc():
+    long_cmd = "IVC:IT " + ",".join(f"{i * 0.1:.3f}" for i in range(128))
+    out = format_dc_cmd_for_log(long_cmd)
+    assert out.startswith("IVC:IT")
+    assert "128 pts" in out
+    assert str(len(long_cmd)) in out
+    assert len(out) < 200
+    assert long_cmd not in out

@@ -47,8 +47,8 @@ function Add-ManifestEntry {
 $StageRoot = [IO.Path]::GetFullPath($StageRoot)
 $ChannelDir = [IO.Path]::GetFullPath($ChannelDir)
 $appRoot = Join-Path $StageRoot "app"
-if (-not (Test-Path (Join-Path $appRoot "SCPITestWave.py"))) {
-    throw "Stage app root missing SCPITestWave.py: $appRoot"
+if (-not (Test-Path (Join-Path $appRoot "SolarAutoTest.exe")) -and -not (Test-Path (Join-Path $appRoot "SCPITestWave.py"))) {
+    throw "Stage app root missing SolarAutoTest.exe or SCPITestWave.py: $appRoot"
 }
 
 $blobsDir = Join-Path $ChannelDir "blobs"

@@ -40,7 +40,7 @@ function Get-PackageRoot {
 function Get-SourceAppDir {
     $root = Get-PackageRoot
     $bundled = Join-Path $root "app"
-    if (Test-Path (Join-Path $bundled "SCPITestWave.py")) {
+    if ((Test-Path (Join-Path $bundled "SolarAutoTest.exe")) -or (Test-Path (Join-Path $bundled "SCPITestWave.py"))) {
         return $bundled
     }
     $repo = [System.IO.Path]::GetFullPath((Join-Path $root ".."))
@@ -84,10 +84,14 @@ function Copy-AppFiles([string]$Source, [string]$Destination) {
     if ($code -ge 8) {
         throw ("Copy failed, robocopy exit code " + $code)
     }
-    if (-not (Test-Path (Join-Path $Destination "SCPITestWave.py"))) {
-        throw "Missing SCPITestWave.py after copy"
+    $compiled = Test-Path (Join-Path $Destination "SolarAutoTest.exe")
+    if (-not $compiled -and -not (Test-Path (Join-Path $Destination "SCPITestWave.py"))) {
+        throw "Missing SolarAutoTest.exe or SCPITestWave.py after copy"
     }
-    if (-not (Test-Path (Join-Path $Destination "uv.lock"))) {
+    if ($compiled) {
+        Get-ChildItem -LiteralPath $Destination -Recurse -File -Include *.py, *.pyc, *.pyo -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    } elseif (-not (Test-Path (Join-Path $Destination "uv.lock"))) {
         throw "Missing uv.lock after copy"
     }
     # Install excludes command_save_files (runtime data); create empty dirs for first append.
@@ -330,7 +334,7 @@ if (-not $InstallDir) {
     $defaultData = Join-Path $defaultInstall "data"
     $defaultRuntime = Join-Path $defaultInstall "runtime"
     $existingLocal = Join-Path $env:LOCALAPPDATA "SolarAutoTest"
-    if (Test-Path (Join-Path $existingLocal "SCPITestWave.py")) {
+    if ((Test-Path (Join-Path $existingLocal "SolarAutoTest.exe")) -or (Test-Path (Join-Path $existingLocal "SCPITestWave.py"))) {
         $prev = Read-ExistingPaths $existingLocal
         $defaultInstall = $existingLocal
         if ($prev.DataDir) { $defaultData = $prev.DataDir } else { $defaultData = Resolve-ClassicData $existingLocal }
@@ -365,7 +369,7 @@ $newVersion = Get-AppVersion $packageRoot
 if (-not $newVersion) { $newVersion = Get-AppVersion $source }
 $oldVersion = ""
 $isUpgrade = $false
-if (Test-Path (Join-Path $InstallDir "SCPITestWave.py")) {
+if ((Test-Path (Join-Path $InstallDir "SolarAutoTest.exe")) -or (Test-Path (Join-Path $InstallDir "SCPITestWave.py"))) {
     $oldVersion = Get-AppVersion $InstallDir
     $isUpgrade = $true
 }
@@ -396,7 +400,7 @@ Ensure-Directory $InstallDir
 $configDir = Join-Path $InstallDir "config"
 $identityBackup = Join-Path $env:TEMP ("SolarAutoTest-identity-" + [guid]::NewGuid().ToString())
 Ensure-Directory $identityBackup
-foreach ($name in @("solar_machine_id", "solar_agent.json")) {
+foreach ($name in @("solar_machine_id", "solar_agent.json", "dc_software_limits.json")) {
     $srcId = Join-Path $configDir $name
     if (Test-Path $srcId) {
         Copy-Item -Force $srcId (Join-Path $identityBackup $name)
@@ -474,6 +478,12 @@ foreach ($name in @("solar_machine_id", "solar_agent.json")) {
         $restoredIdentity = $true
     }
 }
+$limitsBak = Join-Path $identityBackup "dc_software_limits.json"
+if (Test-Path $limitsBak) {
+    Ensure-Directory $configDir
+    Copy-Item -Force $limitsBak (Join-Path $configDir "dc_software_limits.json")
+    Write-Ok "Restored config/dc_software_limits.json (keep saved software limits)"
+}
 Remove-Item -Recurse -Force $identityBackup -ErrorAction SilentlyContinue
 
 # 新装或包内误带了联调身份：丢掉 solar_agent.json / solar_machine_id，让软件启动时重新 announce
@@ -513,9 +523,13 @@ Copy-Item -Force (Join-Path $packageRoot "INSTALL.txt") (Join-Path $InstallDir "
 Copy-Item -Force (Join-Path $packageRoot "Start-SolarAutoTest.vbs") (Join-Path $InstallDir "Start-SolarAutoTest.vbs") -ErrorAction SilentlyContinue
 Copy-Item -Force (Join-Path $packageRoot "Start-SolarAutoTest-Hidden.ps1") (Join-Path $InstallDir "Start-SolarAutoTest-Hidden.ps1") -ErrorAction SilentlyContinue
 
-$uv = Ensure-Uv -InstallRoot $InstallDir
+$compiledInstall = Test-Path (Join-Path $InstallDir "SolarAutoTest.exe")
 $launcher = Write-Launcher -InstallRoot $InstallDir
 
+if ($compiledInstall) {
+    Write-Ok "Compiled install; Python runtime sync is not required"
+} else {
+$uv = Ensure-Uv -InstallRoot $InstallDir
 $newLockHash = Get-FileHashSafe (Join-Path $InstallDir "uv.lock")
 $venvReady = Test-UvRuntimeReady $script:ResolvedRuntimeDir
 $skipSyncBecauseSame = $false
@@ -536,6 +550,7 @@ if ($SkipSync) {
         Write-WarnLine ("Runtime not ready yet: " + (Join-Path $script:ResolvedRuntimeDir ".venv"))
     }
     Invoke-UvSync -InstallRoot $InstallDir -UvExe $uv -RuntimeRoot $script:ResolvedRuntimeDir
+}
 }
 
 if (-not $SkipShortcut) {

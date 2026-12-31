@@ -76,9 +76,10 @@ def is_bluesight_mode(ui) -> bool:
     return True
 
 
-# 每个工况点都要留下的曲线生效命令。OUTP:MODE / SYST:MODE 只在第一点发。
+# 每个工况点都要留下的曲线生效命令。OUTP:MODE / SYST:MODE / SAS:MODE / SOL 0 只在第一点发。
 # 致茂若后面不再发 IVCurve:SELect，输出口会停在上一档曲线。
-_MODE_ONCE_TOKENS = ("OUTP:MODE", "SYST:MODE", "SAS:MODE")
+# 爱科后面仍要发 SOL 1，新的 SOL:USER 才会生效。
+_MODE_ONCE_TOKENS = ("OUTP:MODE", "SYST:MODE", "SAS:MODE", "SOL 0")
 
 
 def make_static_mppt_iv_resolver(*, get_iv_fn, per_dc_factor, command_list_dc):

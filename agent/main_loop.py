@@ -37,6 +37,11 @@ _pending_control_request_id: str = ""
 _pending_control_result: Optional[dict] = None
 _control_lock = threading.Lock()
 
+# 网页浏览/新建保存目录
+_pending_fs_request_id: str = ""
+_pending_fs_result: Optional[dict] = None
+_fs_lock = threading.Lock()
+
 
 def _consume_probe_payload() -> tuple:
     """取出待上报的试连结果（只发一次）。"""
@@ -56,6 +61,16 @@ def _consume_control_payload() -> tuple:
         result = _pending_control_result
         _pending_control_request_id = ""
         _pending_control_result = None
+    return rid, result
+
+
+def _consume_fs_payload() -> tuple:
+    global _pending_fs_request_id, _pending_fs_result
+    with _fs_lock:
+        rid = _pending_fs_request_id
+        result = _pending_fs_result
+        _pending_fs_request_id = ""
+        _pending_fs_result = None
     return rid, result
 
 
@@ -141,6 +156,25 @@ def _handle_pending_actions(data_hb: dict) -> None:
             ).start()
             continue
 
+        if atype in ("list_bench_dirs", "mkdir_bench_dir"):
+            request_id = str(action.get("requestId") or action.get("request_id") or "")
+
+            def _run_fs(act=action, rid=request_id):
+                global _pending_fs_request_id, _pending_fs_result
+                try:
+                    from agent.bench_fs import handle_fs_action
+
+                    result = handle_fs_action(act)
+                except Exception as exc:
+                    logger.warning("目录操作失败: %s", exc)
+                    result = {"ok": False, "message": str(exc)[:300], "requestId": rid, "detail": {}}
+                with _fs_lock:
+                    _pending_fs_request_id = rid
+                    _pending_fs_result = result
+
+            threading.Thread(target=_run_fs, name="iot-bench-fs", daemon=True).start()
+            continue
+
 
 def _do_heartbeat(
     client: IotSolarClient,
@@ -156,6 +190,7 @@ def _do_heartbeat(
 ) -> Optional[dict]:
     rid, probe_results = _consume_probe_payload()
     ctrl_rid, ctrl_result = _consume_control_payload()
+    fs_rid, fs_result = _consume_fs_payload()
     run_snapshot = None
     try:
         from utils.iot_run_snapshot import build_run_snapshot_from_status
@@ -255,6 +290,8 @@ def _do_heartbeat(
             probe_request_id=rid,
             control_result=ctrl_result,
             control_request_id=ctrl_rid,
+            fs_result=fs_result,
+            fs_request_id=fs_rid,
             run_snapshot=run_snapshot,
             error_logs=error_logs or None,
         )
@@ -271,6 +308,11 @@ def _do_heartbeat(
                 if _pending_control_result is None:
                     _pending_control_request_id = ctrl_rid
                     _pending_control_result = ctrl_result
+        if fs_result is not None:
+            with _fs_lock:
+                if _pending_fs_result is None:
+                    _pending_fs_request_id = fs_rid
+                    _pending_fs_result = fs_result
         raise
     data_hb = hb.get("data") if isinstance(hb, dict) else None
     if isinstance(data_hb, dict):
@@ -913,6 +955,13 @@ def main(argv: Optional[list] = None) -> int:
             logger.info("已清理陈旧互斥锁（持有进程已退出）")
     except Exception:
         pass
+
+    try:
+        from agent.live_curve_uplink import start_uplink
+
+        start_uplink(client, root=repo_root)
+    except Exception as exc:
+        logger.warning("曲线增量上行未启动: %s", exc)
 
     interval = max(3.0, float(cfg.poll_interval_sec))
     while True:

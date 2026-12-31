@@ -381,6 +381,15 @@ def read_dc_output_limits(controller: Any, brand: Any = None) -> Dict[str, Any]:
             brand_label="爱科直流",
         )
     if b == "bluesight":
+        try:
+            from utils.dc_software_limits import software_limits_as_readback
+
+            slot = getattr(controller, "limit_slot", None) or "dc1"
+            sw = software_limits_as_readback(slot)
+            if sw:
+                return sw
+        except Exception:
+            pass
         client = getattr(controller, "client", None)
         return _read_modbus_scaled(
             client,

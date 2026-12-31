@@ -217,7 +217,7 @@ class Ui_Dialog_Bluesight_DC_Setting:
         self.doubleSpin_ff.setDecimals(2)
         self.doubleSpin_ff.setRange(0.25, 0.95)
         self.doubleSpin_ff.setSingleStep(0.01)
-        self.doubleSpin_ff.setValue(0.8)
+        self.doubleSpin_ff.setValue(0.85)
         self.doubleSpin_ff.setObjectName("doubleSpin_ff")
         _configure_spin_edit(self.doubleSpin_ff)
         self.pushButton_send_curve = QtWidgets.QPushButton(self.widget_sas_curve)

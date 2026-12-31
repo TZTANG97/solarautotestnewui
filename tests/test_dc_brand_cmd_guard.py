@@ -85,6 +85,8 @@ def test_bridge_itech_wraps_sol_prefix():
     )
     assert code == "ok"
     assert cmds is not None
+    assert cmds[0] == "SOL 0"
+    assert cmds[-1] == "SOL 1"
     assert any(c.startswith("SOL:USER") for c in cmds)
 
 

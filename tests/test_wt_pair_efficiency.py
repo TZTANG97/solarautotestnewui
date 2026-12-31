@@ -733,8 +733,12 @@ def test_one_segment_keeps_the_timestamped_name():
 def test_two_meters_arm_together_then_share_one_csv(tmp_path):
     """两台准备和开积分叠在一起，积分都开始之后才采，停完拼成一个文件。"""
     import re
+    import threading
 
     from utils.wt_pair_session import run_pair_blocking
+
+    # 两台都进到第一条命令才继续。若准备被排成先后，先到的那台会一直等。
+    together = threading.Barrier(2, timeout=2)
 
     class _Handle:
         def __init__(self, name):
@@ -742,8 +746,16 @@ def test_two_meters_arm_together_then_share_one_csv(tmp_path):
             self.items = {}
             self.log = []
             self.reading = 0
+            self.entered = False
+
+        def _enter_together(self):
+            if self.entered:
+                return
+            self.entered = True
+            together.wait()
 
         def write(self, command):
+            self._enter_together()
             text = str(command)
             if "INTEGRATE:STOP" in text:
                 assert self.reading == 0
@@ -753,6 +765,7 @@ def test_two_meters_arm_together_then_share_one_csv(tmp_path):
                 self.items[int(matched.group(1))] = matched.group(2)
 
         def query(self, command):
+            self._enter_together()
             text = str(command).upper()
             if "RATE" in text:
                 return "100ms"

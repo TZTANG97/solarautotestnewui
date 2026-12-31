@@ -16,6 +16,12 @@ def test_https_context_is_tls12():
     assert ctx.options & ssl.OP_LEGACY_SERVER_CONNECT
 
 
+def test_https_context_is_reused():
+    first = http_tls.https_context()
+    second = http_tls.https_context()
+    assert first is second
+
+
 def test_https_uses_python_ssl_before_curl(monkeypatch):
     calls = []
 

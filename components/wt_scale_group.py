@@ -53,8 +53,8 @@ def build_connection_scale_panel(host) -> QtWidgets.QWidget:
     layout.setSpacing(8)
 
     tip = QtWidgets.QLabel(
-        "改完 VT/CT 后必须点上方蓝色「下发并保存」才会写入配置档并下发到仪器。"
-        "连接设备不会自动改变比。交流源、直流源通电后可再点「开始试读」核对。"
+        "打开时先填本机上次保存的值。连上功率计后改成仪器当前的 VT/CT，连接本身不会改仪器系数。"
+        "改完后点上方蓝色「下发并保存」，才会写入配置档并下发到仪器。通电后可再点「开始试读」核对。"
     )
     tip.setWordWrap(True)
     tip.setStyleSheet(
@@ -126,12 +126,8 @@ def build_connection_scale_panel(host) -> QtWidgets.QWidget:
         save_saved_scales(payload)
 
     def _controller():
-        try:
-            from utils.wt_scpi_session import _get_controller
-
-            return _get_controller()
-        except Exception:
-            return None
+        ctrl, _label = _scale_source_controller()
+        return ctrl
 
     def _current_scales():
         live_map = scales_from_root(host)
@@ -220,8 +216,89 @@ def build_connection_scale_panel(host) -> QtWidgets.QWidget:
     probe_btn.clicked.connect(_toggle_probe)
     once_btn.clicked.connect(_on_once)
 
+    def _fill_fields(mapping) -> None:
+        for name, text in dict(mapping or {}).items():
+            edit = getattr(host, name, None)
+            if edit is not None and hasattr(edit, "setText") and str(text).strip():
+                edit.setText(str(text).strip())
+
+    def reload_from_meter() -> str:
+        """连上后把仪器当前系数填回输入框，并记下，避免下次打开又回到 1。"""
+        from utils.wt_scale_probe import read_scales
+
+        ctrl, label = _scale_source_controller()
+        if ctrl is None:
+            return ""
+        if _meter_busy(ctrl):
+            status.setText("试验正在用功率计，比例系数仍显示本机保存值。")
+            return ""
+        ok, message, fields = read_scales(ctrl)
+        if not ok:
+            status.setText(message or "没有读回功率计比例系数，仍显示本机保存值。")
+            return message
+        _fill_fields(fields)
+        _persist()
+        text = f"{label} {message}"
+        status.setText(text)
+        state["applied"] = True
+        return text
+
     panel.persist_scales = _persist  # type: ignore[attr-defined]
     panel.apply_scales_now = _on_apply  # type: ignore[attr-defined]
     panel.stop_scale_probe = _stop_probe  # type: ignore[attr-defined]
-    # 不再 editingFinished 自动写档；只有点「下发并保存」才保存/下发
+    panel.reload_from_meter = reload_from_meter  # type: ignore[attr-defined]
+    # 打开先回填本机档。连上功率计后再读仪器当前值。改仪器仍须点「下发并保存」。
     return panel
+
+
+def _controller_attr(attr: str):
+    import sys
+
+    for name in ("SCPITestWave", "__main__"):
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
+        ctrl = getattr(mod, attr, None)
+        if ctrl is not None:
+            return ctrl
+    try:
+        from app.context import get_app_context
+
+        return getattr(get_app_context(), attr, None)
+    except Exception:
+        return None
+
+
+def _scale_source_controller():
+    """界面只有一套格子。功率计 1 已连接时用它，否则用功率计 2。"""
+    first = _controller_attr("wt3000_controller")
+    if first is not None and bool(getattr(first, "connected", False)):
+        return first, "功率计1"
+    second = _controller_attr("wt2_controller")
+    if second is not None and bool(getattr(second, "connected", False)):
+        return second, "功率计2"
+    return None, ""
+
+
+def _meter_busy(ctrl) -> bool:
+    try:
+        from devices.wt_data_collector import gathering_collector
+        from utils.wt_scpi_session import recording_hold
+
+        if gathering_collector(ctrl) is not None or recording_hold():
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def fill_connected_scales(host) -> str:
+    """连接成功后回填当前系数。未连接时保持本机保存值。"""
+    panel = getattr(host, "widget_wt_scale", None)
+    reload = getattr(panel, "reload_from_meter", None)
+    if not callable(reload):
+        return ""
+    try:
+        return str(reload() or "")
+    except Exception as exc:
+        return f"读回比例系数失败: {exc}"

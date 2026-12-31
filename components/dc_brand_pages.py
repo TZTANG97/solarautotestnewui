@@ -8,15 +8,33 @@ from __future__ import annotations
 from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtCore import QLocale
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
+)
+
+LIMIT_FIELDS = (
+    ("ovp", "输出过压保护(V)"),
+    ("ocp", "过流保护(A)"),
+    ("load_ocp", "负载过流保护(A)"),
+    ("source_opp_kw", "电源功率保护(kW)"),
+    ("load_opp_kw", "负载功率保护(kW)"),
+    ("overload_comp_v", "过载补偿电压(V)"),
+    ("overload_detect_v", "过载电压检测(V)"),
+    ("volt_upper", "电压上限(V)"),
+    ("volt_lower", "电压下限(V)"),
+    ("curr_upper", "电流上限(A)"),
+    ("curr_lower", "电流下限(A)"),
+    ("pow_upper_kw", "功率上限(kW)"),
+    ("pow_lower_kw", "功率下限(kW)"),
 )
 
 DEVICE_TYPES = ("chroma", "bluesight", "itech", "keysight")
@@ -179,7 +197,7 @@ def _build_bluesight_panel(channel: int) -> dict:
     sf_lay.setContentsMargins(0, 0, 0, 0)
     sp_pmpp = _spin(3, 0.001, 1000.0, 8.0)
     sp_umpp = _spin(2, 0.0, 2000.0, 650.0)
-    sp_ff = _spin(2, 0.25, 0.95, 0.8, step=0.01)
+    sp_ff = _spin(2, 0.25, 0.95, 0.85, step=0.01)
     sf_lay.addWidget(QLabel("Pmpp_stc (kW):"), 0, 0)
     sf_lay.addWidget(sp_pmpp, 0, 1)
     sf_lay.addWidget(QLabel("Umpp_stc (V):"), 0, 2)
@@ -229,6 +247,9 @@ def _build_bluesight_panel(channel: int) -> dict:
     stacked_params.setCurrentIndex(1)
     timeline.addStep("参数设置", stacked_params, stretch=True)
 
+    limit_widget, limit_edits, chk_remote, chk_auto, btn_save_limits = _build_limit_panel()
+    timeline.addStep("保护与输出上限", limit_widget)
+
     btn_on = QPushButton("打开输出")
     apply_button_style(btn_on, ButtonStyle.SUCCESS)
     btn_off = QPushButton("关闭输出")
@@ -267,6 +288,11 @@ def _build_bluesight_panel(channel: int) -> dict:
         "btn_on": btn_on,
         "btn_off": btn_off,
         "log_edit": log_edit,
+        "limit_edits": limit_edits,
+        "chk_remote_comp": chk_remote,
+        "chk_fault_auto_reset": chk_auto,
+        "btn_save_limits": btn_save_limits,
+        "slot": "dc%d" % channel,
     }
 
 
@@ -374,8 +400,46 @@ def _build_itech_panel(channel: int) -> dict:
     }
 
 
-def broadcast_bluesight_curve(ui, source_channel, hooks, writer=None) -> list:
-    """把当前页的 Pmpp、Umpp、填充因子抄到每一路蓝电，并下发到已连接的台子。
+def _copy_spin_values(src_stack, dst_stack) -> None:
+    if src_stack is None or dst_stack is None:
+        return
+    count = min(src_stack.count(), dst_stack.count())
+    for index in range(count):
+        src_spins = src_stack.widget(index).findChildren(QDoubleSpinBox)
+        dst_spins = dst_stack.widget(index).findChildren(QDoubleSpinBox)
+        for src_spin, dst_spin in zip(src_spins, dst_spins):
+            dst_spin.setValue(src_spin.value())
+
+
+def _copy_limit_panel(source, target, channel) -> None:
+    src_edits = source.get("limit_edits") or {}
+    dst_edits = target.get("limit_edits") or {}
+    if not src_edits or not dst_edits:
+        return
+    raw = {}
+    for key, edit in src_edits.items():
+        text = edit.text().strip() if edit is not None and hasattr(edit, "text") else ""
+        raw[key] = text
+        dst = dst_edits.get(key)
+        if dst is not None and hasattr(dst, "setText"):
+            dst.setText(text)
+    src_remote = source.get("chk_remote_comp")
+    src_auto = source.get("chk_fault_auto_reset")
+    raw["remote_comp"] = bool(src_remote.isChecked()) if src_remote is not None else False
+    raw["fault_auto_reset"] = bool(src_auto.isChecked()) if src_auto is not None else True
+    dst_remote = target.get("chk_remote_comp")
+    dst_auto = target.get("chk_fault_auto_reset")
+    if dst_remote is not None:
+        dst_remote.setChecked(raw["remote_comp"])
+    if dst_auto is not None:
+        dst_auto.setChecked(raw["fault_auto_reset"])
+    from utils.dc_software_limits import normalize_slot, save_slot
+
+    save_slot(_ui_slot(channel), normalize_slot(raw))
+
+
+def broadcast_bluesight_curve(ui, source_channel, hooks, writer=None, load_writer=None) -> list:
+    """把当前蓝点页的模式、曲线/负载参数和软件上限同步到其它蓝点，并下发到已连接的台子。
 
     IP 仍是各路自己的。未连接的只更新页面，不发命令。
     writer(client, pmpp, umpp, ff) 返回 (ok, msg)，测试可替换。
@@ -385,8 +449,9 @@ def broadcast_bluesight_curve(ui, source_channel, hooks, writer=None) -> list:
     if not source:
         QtWidgets.QMessageBox.warning(None, "批量下发", "当前页没有蓝电参数")
         return []
-    if source["combo_mode"].currentIndex() != 1:
-        QtWidgets.QMessageBox.information(None, "批量下发", "请先把工作模式选成 SAS，再下发同一套曲线。")
+    mode = int(source["combo_mode"].currentIndex())
+    if mode not in (0, 1):
+        QtWidgets.QMessageBox.information(None, "批量下发", "请先选择原始负载或 SAS，再同步到其它蓝点。")
         return []
     pmpp = float(source["sp_pmpp"].value())
     umpp = float(source["sp_umpp"].value())
@@ -408,25 +473,88 @@ def broadcast_bluesight_curve(ui, source_channel, hooks, writer=None) -> list:
         )
         return ok, msg
 
+    def _default_load_writer(client, panel):
+        from scpi_to_modbustcp import BluesightTranslator
+
+        tr = BluesightTranslator(client, device_id=1)
+        mode_ok, mode_msg = tr.translate("SYST:MODE 0")
+        idx = panel["combo_outmode"].currentIndex()
+        spins = panel["params_stack"].widget(idx).findChildren(QDoubleSpinBox)
+        if idx == 0:
+            ok, msg = tr.write_original_load_params(
+                0, voltage_v=spins[0].value(), r_internal_ohm=spins[1].value()
+            )
+        elif idx == 1:
+            ok, msg = tr.write_original_load_params(1, current_a=spins[0].value())
+        elif idx == 2:
+            ok, msg = tr.write_original_load_params(2, power_kw=spins[0].value())
+        else:
+            ok, msg = tr.write_original_load_params(3, r_load_ohm=spins[0].value())
+        return bool(mode_ok and ok), "模式 %s；负载 %s" % (
+            "OK" if mode_ok else (mode_msg or "FAIL"),
+            "OK" if ok else (msg or "FAIL"),
+        )
+
     send = writer or _default_writer
+    send_load = load_writer or _default_load_writer
+    try:
+        _copy_limit_panel(source, source, source_channel)
+    except Exception:
+        pass
     for ch in sorted(int(k) for k in refs):
         other = (refs.get(ch) or {}).get("bs")
         if not other:
             continue
-        other["combo_mode"].setCurrentIndex(1)
+        other["combo_mode"].setCurrentIndex(mode)
         other["sp_pmpp"].setValue(pmpp)
         other["sp_umpp"].setValue(umpp)
         other["sp_ff"].setValue(ff)
+        if source.get("combo_outmode") is not None and other.get("combo_outmode") is not None:
+            other["combo_outmode"].setCurrentIndex(source["combo_outmode"].currentIndex())
+            _copy_spin_values(source.get("params_stack"), other.get("params_stack"))
+            if other.get("stacked_params") is not None:
+                other["stacked_params"].setCurrentIndex(0 if mode == 1 else 1)
+        if ch != int(source_channel):
+            try:
+                _copy_limit_panel(source, other, ch)
+            except Exception as exc:
+                lines.append("DC%d 软件上限同步失败 %s" % (ch, exc))
         ctrl = hooks["controller"](ch) if hooks else None
         client = getattr(ctrl, "client", None) if ctrl is not None else None
         if client is None:
             lines.append("DC%d 未连接，参数已写到页面" % ch)
             continue
         try:
-            ok, msg = send(client, pmpp, umpp, ff)
+            from utils.dc_software_limits import first_fail_reason
+
+            if mode == 1:
+                lim_reason = first_fail_reason(_ui_slot(ch), pmpp_kw=pmpp, umpp_v=umpp, ff=ff)
+                if lim_reason:
+                    ok, msg = False, lim_reason
+                else:
+                    ok, msg = send(client, pmpp, umpp, ff)
+            else:
+                lim_kwargs = {}
+                idx = other["combo_outmode"].currentIndex() if other.get("combo_outmode") is not None else -1
+                spins = (
+                    other["params_stack"].widget(idx).findChildren(QDoubleSpinBox)
+                    if other.get("params_stack") is not None and idx >= 0
+                    else []
+                )
+                if idx == 0 and spins:
+                    lim_kwargs["volt"] = spins[0].value()
+                elif idx == 1 and spins:
+                    lim_kwargs["curr"] = spins[0].value()
+                elif idx == 2 and spins:
+                    lim_kwargs["pow_kw"] = spins[0].value()
+                lim_reason = first_fail_reason(_ui_slot(ch), **lim_kwargs) if lim_kwargs else ""
+                if lim_reason:
+                    ok, msg = False, lim_reason
+                else:
+                    ok, msg = send_load(client, other)
         except Exception as exc:
             ok, msg = False, str(exc)
-        if ok:
+        if ok and mode == 1:
             try:
                 hooks["save_stc"](ch, {"pmpp": pmpp, "umpp": umpp, "ff": ff})
             except Exception:
@@ -513,10 +641,15 @@ def _bind_bluesight(ui, channel, panel, hooks) -> None:
             QtWidgets.QMessageBox.information(None, "提示", "请先选 SAS 并应用模式，再下发曲线。")
             return
         from scpi_to_modbustcp import BluesightCurveSTC, BluesightTranslator
+        from utils.dc_software_limits import first_fail_reason
 
         pmpp = panel["sp_pmpp"].value()
         umpp = panel["sp_umpp"].value()
         ff = panel["sp_ff"].value()
+        lim_reason = first_fail_reason(_ui_slot(channel), pmpp_kw=pmpp, umpp_v=umpp, ff=ff)
+        if lim_reason:
+            QtWidgets.QMessageBox.warning(None, "软件上限", lim_reason)
+            return
         tr = BluesightTranslator(client, device_id=1)
         ok, msg = tr.write_curve_block(stc=BluesightCurveSTC(pmpp_stc_kw=pmpp, umpp_stc_v=umpp, fill_factor=ff))
         if ok:
@@ -537,6 +670,19 @@ def _bind_bluesight(ui, channel, panel, hooks) -> None:
         idx = panel["combo_outmode"].currentIndex()
         spins = panel["params_stack"].widget(idx).findChildren(QDoubleSpinBox)
         names = ["恒压", "恒流", "恒功率", "恒阻"]
+        from utils.dc_software_limits import first_fail_reason
+
+        lim_kwargs = {}
+        if idx == 0:
+            lim_kwargs["volt"] = spins[0].value()
+        elif idx == 1:
+            lim_kwargs["curr"] = spins[0].value()
+        elif idx == 2:
+            lim_kwargs["pow_kw"] = spins[0].value()
+        lim_reason = first_fail_reason(_ui_slot(channel), **lim_kwargs) if lim_kwargs else ""
+        if lim_reason:
+            QtWidgets.QMessageBox.warning(None, "软件上限", lim_reason)
+            return
         if idx == 0:
             ok, msg = tr.write_original_load_params(0, voltage_v=spins[0].value(), r_internal_ohm=spins[1].value())
         elif idx == 1:
@@ -560,6 +706,11 @@ def _bind_bluesight(ui, channel, panel, hooks) -> None:
         lambda: broadcast_bluesight_curve(ui, channel, hooks)
     )
     panel["btn_apply_outmode"].clicked.connect(_apply_load)
+    if panel.get("btn_save_limits") is not None:
+        panel["btn_save_limits"].clicked.connect(
+            lambda: _save_bluesight_limits(panel, channel, hooks)
+        )
+        fill_bluesight_limit_panel(panel, channel)
     panel["btn_on"].clicked.connect(lambda: hooks["open_output"](channel))
     panel["btn_off"].clicked.connect(lambda: hooks["close_output"](channel))
 
@@ -627,6 +778,115 @@ def _bind_itech(ui, channel, panel, hooks) -> None:
     panel["btn_send"].clicked.connect(_send_iv)
     panel["btn_on"].clicked.connect(lambda: hooks["open_output"](channel))
     panel["btn_off"].clicked.connect(lambda: hooks["close_output"](channel))
+
+
+def _build_limit_panel():
+    from components.buttons import ButtonStyle, apply_button_style
+    from components.timeline import _INPUT_QSS
+
+    limit_widget = QWidget()
+    limit_widget.setStyleSheet("background: transparent;")
+    limit_lay = QtWidgets.QGridLayout(limit_widget)
+    limit_lay.setContentsMargins(0, 0, 0, 0)
+    limit_lay.setSpacing(6)
+    hint = QLabel("只约束本软件下发的设定，不改直流源内部保护。有效上限取保护值与上限值中更紧的一项。")
+    hint.setWordWrap(True)
+    limit_lay.addWidget(hint, 0, 0, 1, 4)
+    limit_edits = {}
+    for i, (key, title) in enumerate(LIMIT_FIELDS):
+        row_i = 1 + i // 2
+        col = (i % 2) * 2
+        edit = QLineEdit()
+        edit.setPlaceholderText("未设则不检查该项")
+        edit.setStyleSheet(_INPUT_QSS)
+        limit_edits[key] = edit
+        limit_lay.addWidget(QLabel(title), row_i, col)
+        limit_lay.addWidget(edit, row_i, col + 1)
+    chk_remote = QCheckBox("远端补偿")
+    chk_auto = QCheckBox("故障自动复位")
+    chk_auto.setChecked(True)
+    limit_lay.addWidget(chk_remote, 8, 0)
+    limit_lay.addWidget(chk_auto, 8, 1)
+    btn_save = QPushButton("保存软件上限")
+    apply_button_style(btn_save, ButtonStyle.PRIMARY)
+    limit_lay.addWidget(btn_save, 8, 2, 1, 2)
+    return limit_widget, limit_edits, chk_remote, chk_auto, btn_save
+
+
+def _ui_slot(channel) -> str:
+    """页面通道号 1～4 对应 dc1～dc4，避免和实验里的 0 基编号混用。"""
+    text = str(channel or "").strip().lower()
+    if text.startswith("dc") and text[2:].isdigit():
+        return "dc%s" % text[2:]
+    return "dc%d" % int(channel)
+
+
+def fill_bluesight_limit_panel(panel, channel) -> None:
+    """把该路已保存的软件上限填回蓝点页。"""
+    if not isinstance(panel, dict):
+        return
+    edits = panel.get("limit_edits") or {}
+    try:
+        from utils.dc_software_limits import load_slot
+
+        cfg = load_slot(_ui_slot(channel))
+    except Exception:
+        return
+    for key, edit in edits.items():
+        if edit is None or not hasattr(edit, "setText"):
+            continue
+        val = cfg.get(key)
+        edit.setText("" if val is None else str(val))
+    chk_remote = panel.get("chk_remote_comp")
+    chk_auto = panel.get("chk_fault_auto_reset")
+    if chk_remote is not None and hasattr(chk_remote, "setChecked"):
+        chk_remote.setChecked(bool(cfg.get("remote_comp")))
+    if chk_auto is not None and hasattr(chk_auto, "setChecked"):
+        chk_auto.setChecked(bool(cfg.get("fault_auto_reset", True)))
+
+
+def _save_bluesight_limits(panel, channel, hooks) -> None:
+    from utils.dc_software_limits import (
+        apply_curr_ceiling_to_array,
+        effective_ceilings,
+        normalize_slot,
+        save_slot,
+    )
+
+    raw = {}
+    for key, edit in (panel.get("limit_edits") or {}).items():
+        raw[key] = edit.text().strip() if edit is not None and hasattr(edit, "text") else ""
+    chk_remote = panel.get("chk_remote_comp")
+    chk_auto = panel.get("chk_fault_auto_reset")
+    raw["remote_comp"] = bool(chk_remote.isChecked()) if chk_remote is not None else False
+    raw["fault_auto_reset"] = bool(chk_auto.isChecked()) if chk_auto is not None else True
+    try:
+        saved = save_slot(_ui_slot(channel), normalize_slot(raw))
+    except Exception as exc:
+        QtWidgets.QMessageBox.warning(None, "软件上限", str(exc))
+        return
+    try:
+        apply_curr_ceiling_to_array(None)
+    except Exception:
+        pass
+    fill_bluesight_limit_panel(panel, channel)
+    ceils = effective_ceilings(saved)
+    tip = "软件上限已保存（不写直流源）。"
+    bits = []
+    if ceils.get("volt_max") is not None:
+        bits.append("电压≤%s V" % ceils["volt_max"])
+    if ceils.get("curr_max") is not None:
+        bits.append("电流≤%s A" % ceils["curr_max"])
+    if ceils.get("pow_max_kw") is not None:
+        bits.append("功率≤%s kW" % ceils["pow_max_kw"])
+    if bits:
+        tip += " 当前有效：" + "，".join(bits)
+    panel["log_edit"].append("[DC%d Bluesight] %s" % (int(channel), tip))
+    try:
+        hooks["log"]("[DC%d Bluesight] %s" % (int(channel), tip))
+    except Exception:
+        pass
+    QtWidgets.QMessageBox.information(None, "软件上限", tip)
 
 
 def _spin(decimals, low, high, value, step=None):

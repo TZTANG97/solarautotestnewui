@@ -430,7 +430,13 @@ def _adapt_flicker_csvs(staging: Path) -> List[str]:
     return notes
 
 
-def collect_flicker_images(roots: Sequence[Path]) -> List[Path]:
+def collect_flicker_images(
+    roots: Sequence[Path],
+    *,
+    since_ts: float = 0.0,
+    until_ts: float = 0.0,
+    limit: int = 0,
+) -> List[Path]:
     found: List[Path] = []
     seen = set()
     for root in roots:
@@ -446,20 +452,55 @@ def collect_flicker_images(roots: Sequence[Path]) -> List[Path]:
         for path in children:
             if not path.is_file() or path.suffix.lower() not in _IMAGE_SUFFIXES:
                 continue
+            if since_ts > 0 or until_ts > 0:
+                try:
+                    mtime = path.stat().st_mtime
+                except OSError:
+                    continue
+                if since_ts > 0 and mtime < since_ts:
+                    continue
+                if until_ts > 0 and mtime > until_ts:
+                    continue
             key = str(path.resolve()).lower()
             if key in seen:
                 continue
             seen.add(key)
             found.append(path)
     found.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+    if limit and limit > 0:
+        found = found[:limit]
     return found
 
 
-def stage_flicker_images(staging: Path, roots: Sequence[Path], *, limit: int = 12) -> List[str]:
-    """把闪变截图拷进暂存目录。南德处理器只认 .tif，PNG 会另存一份 TIF。"""
+def flicker_image_keep_limit(phase_mode: str = "") -> int:
+    """单相只收最新一张，三相只收最新三张；相别未知时仍按时间窗收。"""
+    mode = str(phase_mode or "")
+    if "三" in mode or mode.strip() in {"3", "3P", "3p"}:
+        return 3
+    if "单" in mode or mode.strip() in {"1", "1P", "1p"}:
+        return 1
+    return 12
+
+
+def stage_flicker_images(
+    staging: Path,
+    roots: Sequence[Path],
+    *,
+    limit: int = 12,
+    convert_png_to_tif: bool = True,
+    since_ts: float = 0.0,
+    until_ts: float = 0.0,
+) -> List[str]:
+    """把闪变截图拷进暂存目录。
+
+    南德 PEA 处理器只认 .tif，PNG 会另存一份 TIF。
+    MEA 4.3.2 直接读 png/tif/jpg；同一张图再转一份 TIF 会被当成重复 Element。
+    """
     notes: List[str] = []
     staging.mkdir(parents=True, exist_ok=True)
-    images = collect_flicker_images(roots)[:limit]
+    images = collect_flicker_images(
+        roots, since_ts=since_ts, until_ts=until_ts, limit=limit
+    )
     for src in images:
         dest = staging / src.name
         try:
@@ -467,7 +508,7 @@ def stage_flicker_images(staging: Path, roots: Sequence[Path], *, limit: int = 1
                 shutil.copy2(src, dest)
         except OSError:
             continue
-        if dest.suffix.lower() in {".tif", ".tiff"}:
+        if (not convert_png_to_tif) or dest.suffix.lower() in {".tif", ".tiff"}:
             notes.append(dest.name)
             continue
         tif_path = staging / (dest.stem + ".tif")
@@ -488,6 +529,9 @@ def adapt_staged_analysis_input(
     test_type: str,
     pack: str,
     image_roots: Optional[Sequence[Path]] = None,
+    since_ts: float = 0.0,
+    until_ts: float = 0.0,
+    image_limit: int = 12,
 ) -> Dict[str, object]:
     """整理暂存目录。返回改写说明，供结案摘要记录。"""
     staging = Path(staging)
@@ -501,6 +545,15 @@ def adapt_staged_analysis_input(
         notes.extend(_adapt_percent_files(staging, pack, need_voltage=False))
     elif tt in ("flicker", "voltage_flicker", "电压闪变", "闪变"):
         notes.extend(_adapt_flicker_csvs(staging))
-        if pack == "CEI_Nbis_NanDe":
-            notes.extend(stage_flicker_images(staging, list(image_roots or ()) + [staging]))
+        if pack in ("CEI_Nbis_NanDe", "CEI_Nbis_NanDe_MEA"):
+            notes.extend(
+                stage_flicker_images(
+                    staging,
+                    list(image_roots or ()) + [staging],
+                    limit=image_limit or 12,
+                    convert_png_to_tif=(pack == "CEI_Nbis_NanDe"),
+                    since_ts=since_ts,
+                    until_ts=until_ts,
+                )
+            )
     return {"adapted": True, "notes": notes}

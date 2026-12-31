@@ -200,7 +200,7 @@ def bluesight_stc_from_iv(vmp, imp, voc=None, isc=None, pf="100", ff=None):
         except (TypeError, ValueError):
             ff_out = None
     if ff_out is None:
-        ff_out = 0.8
+        ff_out = 0.85
         try:
             voc_s = "" if voc is None else str(voc).strip()
             isc_s = "" if isc is None else str(isc).strip()

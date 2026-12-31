@@ -142,6 +142,67 @@ def resolve_connected_model(ctrl: Any, model: str = "") -> str:
         return "3000"
 
 
+def _query_text(ctrl: Any, command: str) -> str:
+    try:
+        return str(ctrl.query(command) or "").strip()
+    except Exception:
+        return ""
+
+
+def read_scales(ctrl: Any, *, model: str = "") -> Tuple[bool, str, Dict[str, str]]:
+    """读仪器当前 VT/CT。只查询，不改系数，也不改测量项。"""
+    from utils.wt_channel_scale import (
+        SCALE_ELEMENTS,
+        max_scale_element,
+        parse_one_scale,
+        parse_scaling_state,
+        parse_scaling_values,
+        scales_to_fields,
+    )
+
+    if ctrl is None or not getattr(ctrl, "connected", False):
+        return False, "功率分析仪未连接", {}
+    idn = _query_text(ctrl, "*IDN?")
+    detected = str(model or "").strip()
+    if not detected:
+        upper = idn.upper()
+        for tag in ("5000", "1806", "1800", "3000"):
+            if tag in upper:
+                detected = tag
+                break
+    if detected:
+        count = max_scale_element(_STYLE_BY_MODEL.get(detected, ""))
+    else:
+        count = len(SCALE_ELEMENTS)
+    vt = parse_scaling_values(_query_text(ctrl, ":INPUT:SCALING:VT?"))
+    ct = parse_scaling_values(_query_text(ctrl, ":INPUT:SCALING:CT?"))
+    state = parse_scaling_state(_query_text(ctrl, ":INPUT:SCALING:STATE?"))
+    for element in range(1, count + 1):
+        if element not in vt:
+            one = parse_one_scale(_query_text(ctrl, f":INPUT:SCALING:VT:ELEMENT{element}?"))
+            if one:
+                vt[element] = one
+        if element not in ct:
+            one = parse_one_scale(_query_text(ctrl, f":INPUT:SCALING:CT:ELEMENT{element}?"))
+            if one:
+                ct[element] = one
+    fields = scales_to_fields(vt, ct)
+    if not fields:
+        return False, "功率计没有返回比例系数", {}
+    bits = []
+    for element in range(1, count + 1):
+        if element not in state:
+            continue
+        bits.append(f"E{element}{'开' if state[element] else '关'}")
+    model_text = detected or "未知型号"
+    message = f"已从功率计读回当前 VT/CT（{model_text}）"
+    if bits:
+        message += "，缩放 " + " ".join(bits)
+        if not all(state.get(element, True) for element in range(1, count + 1) if element in state):
+            message += "。缩放关闭的元素，测量值不乘系数"
+    return True, message, fields
+
+
 def apply_scales(
     ctrl: Any,
     mapping: Optional[Mapping] = None,

@@ -284,7 +284,7 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
         if w is None and hasattr(root_widget, str(name)):
             w = getattr(root_widget, str(name), None)
         if w is None:
-            for holder_name in ("analyzerModeSection", "dewetronPanel"):
+            for holder_name in ("analyzerModeSection", "dewetronPanel", "staticMpptPanel"):
                 holder = getattr(root_widget, holder_name, None)
                 if holder is None or not hasattr(holder, "findChild"):
                     continue
@@ -544,6 +544,12 @@ def apply_widget_values(root_widget, values: Dict[str, Any]) -> list:
             band = getattr(root_widget, "rocofBandList", None)
             if band is not None and hasattr(band, "set_rows"):
                 band.set_rows(rows)
+    except Exception:
+        pass
+    try:
+        from utils.conversion_meter_apply import apply_conversion_meter_widgets
+
+        apply_conversion_meter_widgets(root_widget, values)
     except Exception:
         pass
     return missing
@@ -959,6 +965,8 @@ class IotUiHandoffService(QObject):
         self.device_switch_flicker = None
         # 已连接时在线下发 AC/DC 参数（不必断开重连）
         self.device_apply_setpoints = None
+        # IOT 保存软件内直流上限：只落盘，不连、不写仪器
+        self.device_save_dc_limits = None
         # IOT「扫描网口上报」：局域网探测后写入 scanned_resources，供心跳上报
         self.device_discover_lan = None
         # 交接写完 Dialog 后：把 S1 AC/DC 同步到 Soft Panel 并尽量下发真机
@@ -1124,6 +1132,7 @@ class IotUiHandoffService(QObject):
                     dew_build=self.device_dew_build,
                     switch_flicker=self.device_switch_flicker,
                     apply_setpoints=self.device_apply_setpoints,
+                    save_dc_limits=self.device_save_dc_limits,
                     discover_lan=self.device_discover_lan,
                     log=self._log,
                 )

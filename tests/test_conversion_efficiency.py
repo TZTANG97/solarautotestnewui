@@ -506,6 +506,242 @@ def test_default_screen_runs_five_voltages_and_shuts_down(qapp):
     dialog.close()
 
 
+def _chroma_iv_tables(vmp, imp, voc, isc, pf, _dc_num):
+    """转换效率给致茂的 128 点表在测试里缩成 40 点，仍够触发长表日志。"""
+    try:
+        scale = float(str(pf).strip().rstrip("%")) / 100.0
+        vmp_f = float(vmp)
+        imp_f = float(imp) * scale
+        voc_f = float(voc)
+        isc_f = float(isc) * scale
+    except (TypeError, ValueError):
+        return "1"
+    if min(vmp_f, imp_f, voc_f, isc_f) <= 0 or imp_f >= isc_f or vmp_f >= voc_f:
+        return "1"
+    currents = ["%.3f" % (imp_f + (isc_f - imp_f) * i / 39.0) for i in range(40)]
+    voltages = ["%.3f" % (vmp_f + (voc_f - vmp_f) * i / 39.0) for i in range(40)]
+    return ["IVC:IT " + ",".join(currents), "IVC:VT " + ",".join(voltages)]
+
+
+def test_chroma_conversion_plan_sends_iv_tables_not_stc(qapp):
+    """已识别为致茂时，转换效率发 IV 表，每个工况都重新选曲线。"""
+    from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    tips = [label.text() for label in dialog.findChildren(QtWidgets.QLabel)]
+    assert any("致茂发 IV 曲线表" in text for text in tips)
+    assert "致茂写 IV 表" in ui.staticMpptPanel._hint.text()
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=_chroma_iv_tables,
+        per_dc_factor={"0": "Chroma"},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Chroma"},
+    )
+    assert plan["ok"], plan.get("error")
+    dc = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
+    ivc_it = [cmd for cmd in dc if cmd.startswith("IVC:IT")]
+    ivc_vt = [cmd for cmd in dc if cmd.startswith("IVC:VT")]
+    select = [cmd for cmd in dc if "IVCurve:SELect" in cmd]
+    assert len(ivc_it) == 41
+    assert len(ivc_vt) == 41
+    assert len(select) == 41
+    # 启机和第一工况都会切 TABLE；后面各点沿用，不再重复发模式。
+    assert dc.count("OUTP:MODE TABLE") == 2
+    last_mode = max(i for i, cmd in enumerate(dc) if cmd == "OUTP:MODE TABLE")
+    assert "OUTP:MODE TABLE" not in dc[last_mode + 1 :]
+    assert not any(cmd.startswith("BLUESIGHT:STC") for cmd in dc)
+    assert dc.count("OUTP ON") == 1
+    assert "OUTP OFF" in dc
+    ok, msg = validate_dc_cmds_for_brand("Chroma", dc)
+    assert ok, msg
+    for index, cmd in enumerate(dc):
+        if cmd.startswith("IVC:IT"):
+            later = dc[index : index + 4]
+            assert any(item.startswith("IVC:VT") for item in later)
+            assert any("IVCurve:SELect" in item for item in later)
+    dialog.close()
+
+
+def test_unidentified_dc_blocks_conversion_chroma_fallback(qapp):
+    """厂家没识别时，转换效率不能按致茂 IV 表静默下发。"""
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=lambda *_args: "3",
+        per_dc_factor={"0": ""},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": ""},
+    )
+    assert plan["ok"] is False
+    assert "厂家" in str(plan.get("error") or "")
+    assert not any(
+        row and str(row[2]).startswith("IVC:")
+        for row in (plan.get("commands") or [])
+    )
+    dialog.close()
+
+
+def test_mixed_chroma_and_bluesight_keep_each_brand(qapp):
+    """同一轮转换效率里，致茂和蓝点各走自己的曲线命令。"""
+    from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    ui.checkBox_S1_DC2.setChecked(True)
+
+    def _iv(vmp, imp, voc, isc, pf, dc_num):
+        if str(dc_num) == "0":
+            return _chroma_iv_tables(vmp, imp, voc, isc, pf, dc_num)
+        return ["BLUESIGHT:STC 1 600 0.85"]
+
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=_iv,
+        per_dc_factor={"0": "Chroma", "1": "Bluesight"},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Chroma", "1": "Bluesight"},
+    )
+    assert plan["ok"], plan.get("error")
+    dc1 = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
+    dc2 = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC2" and row[2]]
+    assert any(cmd.startswith("IVC:IT") for cmd in dc1)
+    assert not any(cmd.startswith("BLUESIGHT:STC") for cmd in dc1)
+    assert any(cmd.startswith("BLUESIGHT:STC") for cmd in dc2)
+    assert not any(cmd.startswith("IVC:") for cmd in dc2)
+    ok1, msg1 = validate_dc_cmds_for_brand("Chroma", dc1)
+    ok2, msg2 = validate_dc_cmds_for_brand("Bluesight", dc2)
+    assert ok1, msg1
+    assert ok2, msg2
+    dialog.close()
+
+
+def _itech_iv(vmp, imp, voc, isc, pf, _dc_num):
+    scale = float(str(pf).strip().rstrip("%")) / 100.0
+    return [
+        "SOL:USER:VOC %s" % voc,
+        "SOL:USER:IMP %s" % (float(imp) * scale),
+        "SOL:USER:VMP %s" % vmp,
+        "SOL:USER:ISC %s" % (float(isc) * scale),
+    ]
+
+
+def _keysight_iv(vmp, imp, voc, isc, pf, _dc_num):
+    scale = float(str(pf).strip().rstrip("%")) / 100.0
+    currents = ["%.3f" % ((float(imp) * scale) * (1.0 - i / 39.0)) for i in range(40)]
+    voltages = ["%.3f" % (float(vmp) + (float(voc) - float(vmp)) * i / 39.0) for i in range(40)]
+    return [
+        "SAS:TABL1:VOLT " + ",".join(voltages),
+        "SAS:TABL1:CURR " + ",".join(currents),
+    ]
+
+
+def test_itech_conversion_plan_sends_sol_user_and_activates(qapp):
+    """已识别为爱科时，转换效率先切用户曲线，每个工况写 SOL:USER 后再 SOL 1。"""
+    from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    tips = [label.text() for label in dialog.findChildren(QtWidgets.QLabel)]
+    assert any("爱科发 SOL:USER" in text for text in tips)
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=_itech_iv,
+        per_dc_factor={"0": "Itech"},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Itech"},
+    )
+    assert plan["ok"], plan.get("error")
+    dc = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
+    # 启机和第一工况都会进用户曲线模式；后面各点沿用，只重写 SOL:USER 再 SOL 1。
+    assert dc.count("SOL 0") == 2
+    assert dc.count("SOL 1") == 41
+    last_mode = max(i for i, cmd in enumerate(dc) if cmd == "SOL 0")
+    assert "SOL 0" not in dc[last_mode + 1 :]
+    assert sum(1 for cmd in dc if cmd.startswith("SOL:USER:VMP")) == 41
+    assert not any(cmd.startswith("IVC:") or cmd.startswith("BLUESIGHT:") for cmd in dc)
+    ok, msg = validate_dc_cmds_for_brand("Itech", dc)
+    assert ok, msg
+    first_vmp = next(i for i, cmd in enumerate(dc) if cmd.startswith("SOL:USER:VMP"))
+    assert dc[first_vmp + 2] == "SOL 1" or "SOL 1" in dc[first_vmp : first_vmp + 4]
+    dialog.close()
+
+
+def test_keysight_conversion_plan_sends_sas_tables_and_activates(qapp):
+    """已识别为是德时，转换效率写 SAS 表，每个工况都再激活表格。"""
+    from utils.dc_brand_cmd_guard import validate_dc_cmds_for_brand
+    from utils.guochan_sim_matrix import DC_MODE_PREAMBLE
+    from utils.static_mppt_commands import make_static_mppt_iv_resolver
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    tips = [label.text() for label in dialog.findChildren(QtWidgets.QLabel)]
+    assert any("是德发 SAS 表" in text for text in tips)
+    resolver = make_static_mppt_iv_resolver(
+        get_iv_fn=_keysight_iv,
+        per_dc_factor={"0": "Keysight"},
+        command_list_dc={brand: list(cmds) for brand, cmds in DC_MODE_PREAMBLE.items()},
+    )
+    plan = build_conversion_efficiency_plan(
+        ui,
+        wt_config_dict={"checkBox_SetEta1": "1"},
+        str_add_flag="0",
+        project_change="0",
+        dc_iv_resolver=resolver,
+        per_dc_factor={"0": "Keysight"},
+    )
+    assert plan["ok"], plan.get("error")
+    dc = [str(row[2]) for row in plan["commands"] if row and row[0] == "DC1" and row[2]]
+    assert dc.count("SAS:MODE TABL") == 2
+    assert sum(1 for cmd in dc if cmd.startswith("SAS:TABL1:VOLT")) == 41
+    assert sum(1 for cmd in dc if cmd.startswith("SAS:TABL1:CURR")) == 41
+    assert dc.count("SAS:TABL:ACT 1") == 41
+    assert not any(cmd.startswith("IVC:") or cmd.startswith("BLUESIGHT:") for cmd in dc)
+    ok, msg = validate_dc_cmds_for_brand("Keysight", dc)
+    assert ok, msg
+    dialog.close()
+
+
 def test_standard_dropdown_does_not_rewrite_startup(qapp):
     dialog = QtWidgets.QDialog()
     ui = Ui_Dialog_thaiconversioneff()
@@ -1164,6 +1400,62 @@ def test_six_dc_and_two_meters_merge_into_one_file(qapp, tmp_path):
                 path.unlink()
         else:
             path.write_text(previous, encoding="utf-8")
+
+
+def test_handoff_writes_panel_voltage_and_meter_items(qapp):
+    """IOT 追加时，电压功率写进第③步，功率计测量项写进当前型号页。"""
+    from utils.blockly_experiments.conversioneff import plan_rows
+    from utils.iot_ui_handoff import apply_widget_values
+    from utils.wt_pair_efficiency import pair_spec_from_ui
+
+    dialog = QtWidgets.QDialog()
+    ui = Ui_Dialog_thaiconversioneff()
+    ui.setupUi(dialog)
+    widgets = {
+        "radioButton_ConvOneMeter": True,
+        "radioButton_ConvTwoMeters": False,
+        "checkBox_S1_DC1": True,
+        "checkBox_S1_DC2": False,
+        "checkBox_ConvM1_Ac1": True,
+        "checkBox_ConvM1_Dc2": True,
+        "checkBox_SetP": True,
+        "checkBox_SetWP": True,
+        "checkBox_SetElement1": True,
+        "checkBox_SetElement2": True,
+        "comboBox_ReplaceRate": "100ms",
+        "textEdit_Static_vmin": "480",
+        "textEdit_Static_vmax": "720",
+        "textEdit_Static_pmpp_w": "6000",
+    }
+    missing = apply_widget_values(ui, widgets)
+    assert "textEdit_Static_vmin" not in missing
+    assert ui.staticMpptPanel.textEdit_Static_vmin.text() == "480"
+    assert ui.staticMpptPanel.textEdit_Static_vmax.text() == "720"
+    assert ui.staticMpptPanel.textEdit_Static_pmpp_w.text() == "6000"
+    spec = pair_spec_from_ui(ui)
+    meter = spec["meters"][0]
+    assert meter["ac_elements"] == [1]
+    assert meter["dc_elements"] == [2]
+    assert "P,1,TOTAL" in meter["items"]
+    assert "WH,2" in meter["items"]
+    assert meter["rate"] == "100ms"
+
+    rows, _notes, errors = plan_rows(
+        [],
+        None,
+        {"widgets": widgets, "test_type": "conversioneff"},
+    )
+    assert not errors, errors
+    pair = None
+    for row in rows:
+        if row and row[0] == "Upper_WT_Config" and isinstance(row[4], dict):
+            pair = row[4].get("wt_pair")
+            break
+    assert pair is not None
+    planned = pair["meters"][0]
+    assert planned["items"], planned
+    assert "WH,1" in planned["items"] or "WP,1" in planned["items"]
+    dialog.close()
 
 
 def test_retag_keeps_the_original_plan():

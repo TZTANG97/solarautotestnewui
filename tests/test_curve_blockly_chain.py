@@ -272,7 +272,7 @@ def _assert_steps(key, ui, plan, rows, keep_boot):
         assert ui.textEdit_S3_TOTAL_H.toPlainText().strip() == "2"
         assert ui.textEdit_S3_PER_M.toPlainText().strip() == "3"
         segs = [row for row in rows if str(row[3]).startswith("CONV_SEG|")]
-        assert len(segs) == len(plan["point_metas"]) == 24
+        assert len(segs) == len(plan["point_metas"]) == 40
         assert all(int(float(row[6])) == 1800 for row in segs)
         names = [str(item) for item in plan.get("file_names") or []]
         assert _has_power(names, "5") and _has_power(names, "25") and _has_power(names, "100")
@@ -521,7 +521,7 @@ def _assert_override(key, ui, rows):
         assert ui.textEdit_S3_TOTAL_H.toPlainText().strip() == "2"
         assert ui.textEdit_S3_PER_M.toPlainText().strip() == "3"
         segs = [row for row in rows if str(row[3]).startswith("CONV_SEG|")]
-        assert len(segs) == 6
+        assert len(segs) == 10
         percents = {str(row[3]).split("|")[-1] for row in segs}
         assert percents == {"5", "100"}
         assert any(abs(item - 480) < 0.2 for item in _curve_vmps(rows))

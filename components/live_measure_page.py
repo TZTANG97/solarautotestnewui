@@ -22,6 +22,7 @@ from utils.live_measure_chart import (
 from utils.live_measure_read import (
     DEW_LIVE_GROUPS,
     append_history,
+    filter_wt_sample,
     read_dewetron_item_names,
     read_snapshot,
     read_wt_checks,
@@ -156,6 +157,8 @@ class _ValueTile(QtWidgets.QFrame):
     def __init__(self, name: str, color: str, parent=None):
         super().__init__(parent)
         self.setObjectName("liveValueTile")
+        self.setMinimumHeight(theme.px(56))
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
         self.setStyleSheet(
             f"""
             QFrame#liveValueTile {{
@@ -178,11 +181,13 @@ class _ValueTile(QtWidgets.QFrame):
         text.setContentsMargins(0, 8, 0, 8)
         text.setSpacing(0)
         title = QtWidgets.QLabel(short_label(name))
+        title.setMinimumHeight(theme.px(14))
         title.setStyleSheet(
             f"font-size: 11px; color: {theme.MUTED}; background: transparent;"
         )
         text.addWidget(title)
         self.value = QtWidgets.QLabel("--")
+        self.value.setMinimumHeight(theme.px(24))
         self.value.setStyleSheet(
             f"font-size: 20px; font-weight: 700; color: {theme.INK}; background: transparent;"
         )
@@ -635,14 +640,36 @@ class LiveMeasurePage(QtWidgets.QWidget):
 
         right = QtWidgets.QVBoxLayout()
         self._values_host = QtWidgets.QWidget()
+        self._values_host.setSizePolicy(
+            QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Minimum
+        )
         self._values = QtWidgets.QGridLayout(self._values_host)
         self._values.setContentsMargins(0, 0, 0, 0)
         self._values.setHorizontalSpacing(8)
         self._values.setVerticalSpacing(8)
-        right.addWidget(self._values_host)
+        self._values_scroll = QtWidgets.QScrollArea()
+        self._values_scroll.setWidgetResizable(True)
+        self._values_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self._values_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self._values_scroll.setWidget(self._values_host)
+        self._values_scroll.setMaximumHeight(theme.px(360))
+        self._values_scroll.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred
+        )
+        self._values_scroll.setStyleSheet(
+            f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{ background: transparent; width: 8px; }}
+            QScrollBar::handle:vertical {{
+                background: {theme.LINE_STRONG}; border-radius: 4px; min-height: 24px;
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+            """
+        )
+        right.addWidget(self._values_scroll)
         self.chart = _TrendChart()
         self.chart.rangeChanged.connect(self._show_range_stats)
-        self.chart.setMinimumHeight(theme.px(160))
+        self.chart.setMinimumHeight(theme.px(220))
         stats = QtWidgets.QFrame()
         stats.setObjectName("liveStats")
         stats.setStyleSheet(
@@ -785,6 +812,22 @@ class LiveMeasurePage(QtWidgets.QWidget):
             if widget is not None:
                 widget.deleteLater()
         self._tiles.clear()
+        self._fit_values_host()
+
+    def _fit_values_host(self) -> None:
+        count = len(self._tiles)
+        if count <= 0:
+            self._values_host.setMinimumHeight(0)
+            self._values_scroll.setMinimumHeight(0)
+            return
+        cols = 4
+        rows = (count + cols - 1) // cols
+        tile_h = theme.px(56)
+        gap = self._values.verticalSpacing()
+        height = rows * tile_h + max(0, rows - 1) * gap
+        self._values_host.setMinimumHeight(height)
+        cap = self._values_scroll.maximumHeight()
+        self._values_scroll.setMinimumHeight(min(height, cap))
 
     def _add_section(self, text: str) -> None:
         card = QtWidgets.QFrame()
@@ -974,6 +1017,8 @@ class LiveMeasurePage(QtWidgets.QWidget):
             from utils.live_measure_sim import simulated_frame
 
             sample, message = simulated_frame(names, self._sim_step, kind=kind)
+            if kind == "wt":
+                sample = filter_wt_sample(sample, wt_config or {})
             self._sample_ready.emit(sample, message)
             return
 
@@ -981,6 +1026,10 @@ class LiveMeasurePage(QtWidgets.QWidget):
             try:
                 if kind == "wt":
                     sample, message = read_wt_checks(wt_config or {})
+                    filtered = filter_wt_sample(sample, wt_config or {})
+                    if sample and not filtered:
+                        message = (message + " · " if message else "") + "试验正在采的项里没有当前勾选的量"
+                    sample = filtered
                 else:
                     sample, message = read_snapshot(kind, items)
             except Exception as exc:
@@ -998,7 +1047,15 @@ class LiveMeasurePage(QtWidgets.QWidget):
     def _apply_sample(self, sample: object, message: str) -> None:
         if not self._polling:
             return
-        data = dict(sample or {})
+        raw = dict(sample or {})
+        data = raw
+        if self._kind == "wt" and raw:
+            data = filter_wt_sample(raw, self._wt_config())
+            if not data:
+                self._clear_values()
+                self._history.clear()
+                self._times.clear()
+                self.chart.set_series({}, {}, [])
         if data:
             append_history(self._history, data)
             self._times.append(time.time())
@@ -1025,6 +1082,7 @@ class LiveMeasurePage(QtWidgets.QWidget):
                 tile = _ValueTile(name, color)
                 self._values.addWidget(tile, index // cols, index % cols)
                 self._tiles[name] = tile
+        self._fit_values_host()
         for name, value in sample.items():
             tile = self._tiles.get(name)
             if tile is not None:

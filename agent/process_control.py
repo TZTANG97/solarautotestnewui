@@ -10,6 +10,8 @@ from typing import Optional, Tuple
 
 
 def repo_root() -> Path:
+    if "__compiled__" in globals() or getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
 
 
@@ -296,6 +298,8 @@ def _agent_launch_commands() -> list:
     cmds = []
     exe = Path(sys.executable).resolve() if sys.executable else None
     if exe is not None and exe.is_file():
+        if exe.name.lower() == "solarautotest.exe":
+            cmds.append([str(exe), "--agent"])
         if os.name == "nt":
             pythonw = exe.with_name("pythonw.exe")
             if pythonw.is_file():
@@ -421,14 +425,15 @@ def _iter_repo_agent_pids() -> list:
         try:
             info = proc.info or {}
             cmd = info.get("cmdline") or []
-            if not isinstance(cmd, (list, tuple)) or len(cmd) < 2:
+            if not isinstance(cmd, (list, tuple)) or len(cmd) < 1:
                 continue
             low = [str(x).lower() for x in cmd]
-            is_agent = False
-            for i in range(len(low) - 1):
-                if low[i] == "-m" and low[i + 1] in ("agent", "agent.__main__", "agent.main_loop"):
-                    is_agent = True
-                    break
+            is_agent = any(item.endswith("solarautotest.exe") for item in low) and "--agent" in low
+            if not is_agent and len(low) >= 2:
+                for i in range(len(low) - 1):
+                    if low[i] == "-m" and low[i + 1] in ("agent", "agent.__main__", "agent.main_loop"):
+                        is_agent = True
+                        break
             if not is_agent:
                 continue
             cwd = str(info.get("cwd") or "").lower()

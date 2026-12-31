@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import configparser
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -29,10 +30,18 @@ def _repo_or_install_root() -> Path:
     override = (os.environ.get("SOLARAUTOTEST_HOME") or "").strip()
     if override:
         return Path(override).expanduser().resolve()
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / "SolarAutoTest.exe").is_file() or (exe_dir / "config_files").is_dir():
+            return exe_dir
     here = Path(__file__).resolve()
     # utils/app_paths.py → 仓库根
     root = here.parents[1]
-    if (root / "SCPITestWave.py").is_file() or (root / "config_files").is_dir():
+    if (
+        (root / "SCPITestWave.py").is_file()
+        or (root / "SolarAutoTest.exe").is_file()
+        or (root / "config_files").is_dir()
+    ):
         return root
     return Path.cwd()
 

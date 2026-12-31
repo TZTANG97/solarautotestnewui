@@ -117,16 +117,43 @@ def install_stream_logging(logger):
     return original_stdout, original_stderr
 
 
+LOG_UI_BLOCK_LIMIT = 2000
+_UI_LOG_PENDING_LIMIT = 400
+
+
+def cap_log_widget(widget, limit: int = LOG_UI_BLOCK_LIMIT) -> None:
+    """给日志框加上行数上限，避免长时间实验把界面日志堆满。"""
+    if widget is None:
+        return
+    cap = max(100, int(limit))
+    try:
+        setter = getattr(widget, "setMaximumBlockCount", None)
+        if callable(setter):
+            setter(cap)
+            return
+        document = getattr(widget, "document", None)
+        doc = document() if callable(document) else None
+        if doc is not None and hasattr(doc, "setMaximumBlockCount"):
+            doc.setMaximumBlockCount(cap)
+    except Exception:
+        pass
+
+
 class UILogHandler(logging.Handler):
     """将日志消息写入 Qt QTextEdit 控件。"""
 
     def __init__(self, text_edit):
         super().__init__()
         self._text_edit = text_edit
+        self._pending = 0
+        cap_log_widget(text_edit)
 
     def emit(self, record):
         try:
+            if self._pending >= _UI_LOG_PENDING_LIMIT:
+                return
             msg = self.format(record)
+            self._pending += 1
             from PyQt5.QtCore import QTimer
             QTimer.singleShot(0, lambda m=msg: self._append(m))
         except Exception:
@@ -140,6 +167,9 @@ class UILogHandler(logging.Handler):
                 sb.setValue(sb.maximum())
         except Exception:
             pass
+        finally:
+            if self._pending > 0:
+                self._pending -= 1
 
 
 def install_exception_hook(logger, original_stderr):

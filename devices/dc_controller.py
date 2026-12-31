@@ -24,6 +24,7 @@ class DCController:
         self._transport = ''
         self._reconnecting = False
         self._idn = ''
+        self._software_limit_reject = False
 
     def _set_handle(self, handle):
         self.handle = handle
@@ -391,8 +392,9 @@ class DCController:
 
     def write_command(self, command, label="DC", *, auto_reconnect=True):
         """发送命令；写失败时静默重连并重试一次（通宵闪变防链路半开）。"""
+        self._software_limit_reject = False
         ok = self._write_command_once(command, label)
-        if ok or not auto_reconnect or self._is_permanent_write_reject(command):
+        if ok or not auto_reconnect or self._software_limit_reject or self._is_permanent_write_reject(command):
             return ok
         preview = str(command or "")
         if len(preview) > 80:
@@ -438,10 +440,12 @@ class DCController:
             cmd = str(command or "")
             # 仅长表加 timeout/sleep；短令如 SAS:TABL:ACT 不拖
             u = cmd.upper()
-            long_sas = ("SAS:TABL" in u) and (len(cmd) > 200 or cmd.count(",") >= 32)
+            long_table = (
+                ("SAS:TABL" in u) or u.startswith("IVC:IT") or u.startswith("IVC:VT")
+            ) and (len(cmd) > 200 or cmd.count(",") >= 32)
             old_timeout = None
             try:
-                if long_sas and hasattr(self.handle, "timeout"):
+                if long_table and hasattr(self.handle, "timeout"):
                     try:
                         old_timeout = self.handle.timeout
                         self.handle.timeout = max(float(old_timeout or 2000), 30000.0)
@@ -458,7 +462,7 @@ class DCController:
                     self.logger.warning(f"{label} SCPI 写失败 ({len(cmd)}B): {exc}")
                     print(f"{label} SCPI 写失败 ({len(cmd)}B): {exc}")
                     return False
-                if long_sas:
+                if long_table and "SAS:TABL" in u:
                     import time as _time
 
                     _time.sleep(0.8)
@@ -471,8 +475,27 @@ class DCController:
             return True
         return False
 
-    def _send_stc_curve(self, label="DC", pmpp_kw=0, umpp_v=0, ff=0.8):
+    def _send_stc_curve(self, label="DC", pmpp_kw=0, umpp_v=0, ff=0.85):
         """用 UI 传入的 Pmpp/Umpp/FF 写入 STC 曲线块（仅 SAS 模式）。"""
+        try:
+            from utils.dc_software_limits import check_stc_command, set_last_fail_reason
+
+            slot = "dc1"
+            text = str(label or "")
+            digits = "".join(ch for ch in text if ch.isdigit())
+            if digits:
+                slot = "dc%d" % int(digits)
+            reason = check_stc_command(
+                slot, "BLUESIGHT:STC %s %s %s" % (pmpp_kw, umpp_v, ff)
+            )
+            if reason:
+                self._software_limit_reject = True
+                set_last_fail_reason(reason)
+                self.logger.warning("%s %s", label, reason)
+                print("%s %s" % (label, reason))
+                return False
+        except Exception as lim_exc:
+            self.logger.warning("%s 软件上限检查跳过: %s", label, lim_exc)
         from scpi_to_modbustcp import BluesightTranslator, BluesightCurveSTC
         tr = BluesightTranslator(self.client, device_id=1)
         # 检查是否在 SAS 模式（寄存器 0x0F95 = 1）

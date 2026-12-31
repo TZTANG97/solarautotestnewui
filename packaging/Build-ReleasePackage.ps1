@@ -16,7 +16,9 @@ param(
     [string]$ReleaseNotesFile = "",
     [switch]$PublishEmkuOss,
     [switch]$PublishGitLab,
-    [switch]$SkipBundleUv
+    [switch]$SkipBundleUv,
+    [switch]$SkipCompile,
+    [switch]$CleanCompile
 )
 
 $ErrorActionPreference = "Stop"
@@ -97,8 +99,32 @@ Set-Content -Path $versionFile -Value $versionText -Encoding UTF8
 Copy-Item -Force $versionFile (Join-Path $stage "app\VERSION")
 Write-Host ("Package version: " + $pkgVersion)
 
-# Copy app (exclude heavy/local noise)
+# Release builds compile to native code so the install folder has no .py source.
+# -SkipCompile keeps the old source package for local debugging only.
+# Compile cache is reused by default. -CleanCompile forces a full rebuild.
 $appDest = Join-Path $stage "app"
+if (-not $SkipCompile) {
+    $compiledOut = Join-Path $OutDir "compiled-app"
+    $compileArgs = @(
+        "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", (Join-Path $PSScriptRoot "Build-CompiledApp.ps1"),
+        "-OutDir", $compiledOut
+    )
+    if ($CleanCompile) { $compileArgs += "-CleanCompile" }
+    & powershell.exe @compileArgs
+    if ($LASTEXITCODE -ne 0) { throw "Compiled release failed: $LASTEXITCODE" }
+    & robocopy $compiledOut $appDest /E /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Copy compiled app into stage failed: $LASTEXITCODE" }
+    Copy-Item -Force $versionFile (Join-Path $stage "app\VERSION")
+    $leaks = @(Get-ChildItem -LiteralPath $appDest -Recurse -File -Include *.py, *.pyc, *.pyo -ErrorAction SilentlyContinue)
+    if ($leaks.Count -gt 0) { throw "Release stage still contains Python source" }
+    Write-Host "[OK] Release app is compiled; no .py source in package"
+} else {
+    Write-Host "[WARN] SkipCompile: package will contain readable Python source"
+}
+
+if ($SkipCompile) {
+# Copy app (exclude heavy/local noise)
 $xd = @(
     "/XD", ".git", ".venv", ".idea", ".vscode", ".cursor", ".claude",
     "__pycache__", ".pytest_cache", "packaging", "dist", "data_logs",
@@ -112,7 +138,7 @@ $xd = @(
 $xf = @(
     "/XF", "*.pyc", "*.pyo", "*.log", "log.txt", "*.zip", "*.7z",
     "solar_agent.json", "solar_agent.sim.json", "solar_machine_id", "iot_bootstrap.json",
-    "iot_bench_prefs.json", "pulled_device_config.json", "任命函_正式版.docx",
+    "iot_bench_prefs.json", "pulled_device_config.json", "local_prefs.json", "任命函_正式版.docx",
     "光伏自动化_IOT线上对接与真机验收.xlsx", "iot_online_hw_acceptance.xlsx",
     "GF-00-002 Document Issue (Update) List.202609.xlsx",
     "GF-00-002文件发行（更新）清单 Document Issue (Update) List.202609.xlsx",
@@ -165,6 +191,7 @@ if ($analysisSrc) {
     }
 } else {
     Write-Host "[WARN] SolarTestDataAnalysisApp not found nearby; skip bundled_analysis"
+}
 }
 
 # Bundle uv.exe for offline-friendly install

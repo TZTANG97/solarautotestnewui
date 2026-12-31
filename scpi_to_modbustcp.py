@@ -160,13 +160,19 @@ class ItechTranslator:
                 if self.AC_client.write_register(self.REG_PHASE_MODE, 0x0002, device_id=1) is None:
                     logger.error("爱科: 单相模式写 REG_PHASE_MODE(0x0C48) 失败")
                     return _out(False)
+                if not self._confirm_words(self.REG_PHASE_MODE, [0x0002]):
+                    return _out(False)
                 return _out(True)
 
             # ==================== 编辑模式 ====================
             elif text == "INST:EDIT EACH":
                 self.edit_mode = "EACH"
                 logger.info("爱科: 单相独立编辑模式")
-                self.AC_client.write_register(self.REG_PHASE_MODE, 0x0002, device_id=1)
+                if self.AC_client.write_register(self.REG_PHASE_MODE, 0x0002, device_id=1) is None:
+                    logger.error("爱科: 单相独立编辑写 REG_PHASE_MODE(0x0C48) 失败")
+                    return _out(False)
+                if not self._confirm_words(self.REG_PHASE_MODE, [0x0002]):
+                    return _out(False)
                 return _out(True)
 
             elif text == "INST:EDIT ALL":
@@ -182,6 +188,8 @@ class ItechTranslator:
                 )
                 if self.AC_client.write_register(self.REG_PHASE_MODE, 0x0001, device_id=1) is None:
                     logger.error("爱科: 三相联动写 REG_PHASE_MODE(0x0C48) 失败")
+                    return _out(False)
+                if not self._confirm_words(self.REG_PHASE_MODE, [0x0001]):
                     return _out(False)
                 return _out(True)
 
@@ -277,6 +285,9 @@ class ItechTranslator:
         if ret is None:
             logger.error(f"爱科: {cmd_name} Modbus 写入失败")
             return False
+        if not self._device_answered():
+            logger.error(f"爱科: {cmd_name} 已写出，但设备没有寄存器应答")
+            return False
         logger.info(f"爱科: {cmd_name}")
         return True
 
@@ -292,11 +303,14 @@ class ItechTranslator:
             if self.AC_client.write_registers(reg_base, data, device_id=1) is None:
                 logger.error(f"爱科: 设置三相电压失败 reg=0x{reg_base:04X}")
                 return False
+            if not self._confirm_words(reg_base, data):
+                return False
 
         logger.info(f"爱科: 设置三相电压 {volt_val}V")
 
         if self.auto_save and not self._save_parameters():
-            logger.warning("爱科: 三相电压已写入但保存参数失败，按成功继续")
+            logger.error("爱科: 三相电压已写入但保存参数失败")
+            return False
         return True
 
     def _set_voltage_single(self, phase: int, volt_val: float) -> bool:
@@ -315,41 +329,72 @@ class ItechTranslator:
         if self.AC_client.write_registers(addr_map[phase], regs, device_id=1) is None:
             logger.error(f"爱科: 设置{phase}相电压 Modbus 失败")
             return False
+        if not self._confirm_words(addr_map[phase], regs):
+            return False
 
         phase_name = ['A', 'B', 'C'][phase - 1]
         print(f"爱科: 设置{phase_name}相电压 {volt_val}V")
 
         if self.auto_save and not self._save_parameters():
-            # 电压寄存器已写入；保存失败不阻断试验（链路抖动时常见）
-            logger.warning("爱科: 电压已写入但保存参数失败，按成功继续")
+            logger.error("爱科: 电压已写入但保存参数失败")
+            return False
         return True
 
     def _read_holding_registers(self, address: int, count: int = 2) -> list[int] | None:
-        """FC03 读保持寄存器；兼容 pymodbus device_id/slave 两种签名。"""
+        """FC03 读保持寄存器。兼容 pymodbus，以及现场 ModbusVISA 的 read_holding_register。"""
         c = self.AC_client
-        if c is None or not hasattr(c, "read_holding_registers"):
+        if c is None:
             return None
-        rr = None
-        try:
+        if hasattr(c, "read_holding_registers"):
+            rr = None
             try:
-                rr = c.read_holding_registers(address, count=count, device_id=1)
-            except TypeError:
                 try:
-                    rr = c.read_holding_registers(address, count=count, slave=1)
+                    rr = c.read_holding_registers(address, count=count, device_id=1)
                 except TypeError:
-                    rr = c.read_holding_registers(address, count)
+                    try:
+                        rr = c.read_holding_registers(address, count=count, slave=1)
+                    except TypeError:
+                        rr = c.read_holding_registers(address, count)
+            except Exception as exc:
+                logger.error("爱科: 读寄存器 0x%04X 异常: %s", address, exc)
+                return None
+            if rr is None:
+                return None
+            is_err = getattr(rr, "isError", None)
+            if callable(is_err) and is_err():
+                return None
+            regs = getattr(rr, "registers", None)
+            if not isinstance(regs, list) or not regs:
+                return None
+            return [int(x) for x in regs]
+        rh = getattr(c, "read_holding_register", None)
+        if not callable(rh):
+            return None
+        try:
+            raw = rh(address, quantity=count, unit=1)
         except Exception as exc:
             logger.error("爱科: 读寄存器 0x%04X 异常: %s", address, exc)
             return None
-        if rr is None:
+        if not isinstance(raw, (bytes, bytearray)):
             return None
-        is_err = getattr(rr, "isError", None)
-        if callable(is_err) and is_err():
-            return None
-        regs = getattr(rr, "registers", None)
-        if not isinstance(regs, list) or not regs:
-            return None
-        return [int(x) for x in regs]
+        return BluesightTranslator._fc0304_tcp_response_to_registers(bytes(raw))
+
+    def _device_answered(self) -> bool:
+        """写命令后设备还必须再回一次寄存器读取，否则不能算这一步完成。"""
+        regs = self._read_holding_registers(0x0000, 1)
+        return bool(regs)
+
+    def _confirm_words(self, address: int, expected: list[int]) -> bool:
+        regs = self._read_holding_registers(address, len(expected))
+        if not regs or len(regs) < len(expected):
+            logger.error("爱科: 寄存器 0x%04X 读回失败，设定未确认", address)
+            return False
+        got = [int(x) for x in regs[: len(expected)]]
+        want = [int(x) for x in expected]
+        if got != want:
+            logger.error("爱科: 寄存器 0x%04X 读回 %s != 写入 %s", address, got, want)
+            return False
+        return True
 
     def _read_frequency(self) -> float | None:
         """读回已保存/当前频率设定（0.001Hz）。读失败返回 None。"""
@@ -398,9 +443,8 @@ class ItechTranslator:
 
             actual = self._read_frequency()
             if actual is None:
-                # 部分链路读回不稳定；SAVE 已成功时不挡，但打警告便于台架对照
-                logger.warning("爱科: 频率 %sHz 已保存，但读回失败，无法校验", target)
-                return True
+                logger.error("爱科: 频率 %sHz 已写出，但读回失败，不能继续", target)
+                return False
             if abs(actual - target) <= 0.051:
                 logger.info("爱科: 频率读回确认 %.3fHz", actual)
                 return True
@@ -432,6 +476,9 @@ class ItechTranslator:
         if ret is None:
             logger.error("爱科: 保存参数 Modbus 失败")
             return False
+        if not self._device_answered():
+            logger.error("爱科: 保存参数已写出，但设备没有寄存器应答")
+            return False
         logger.info("爱科: 参数已保存")
         return True
 
@@ -449,7 +496,7 @@ class BluesightCurveSTC:
     umpp_stc_v: float = 650.0
     irradiance_wm2: float = 1000.0
     temp_c: float = 25.0
-    fill_factor: float = 0.8
+    fill_factor: float = 0.85
     custom_mode: int = 0x0002
     flags_word: int = 0x0001
 
@@ -535,6 +582,22 @@ class BluesightTranslator:
             return self.client.write_registers(address, values, device_id=self._device_id)
         except TypeError:
             return self.client.write_registers(address, values, slave=self._device_id)
+
+    def _device_answered(self) -> bool:
+        regs = self._read_holding_registers(0x0000, 1)
+        return bool(regs)
+
+    def _confirm_written(self, address: int, expected: list[int]) -> bool:
+        regs = self._read_holding_registers(address, len(expected))
+        if not regs or len(regs) < len(expected):
+            logger.error("蓝点: 寄存器 0x%04X 读回失败，写入未确认", address)
+            return False
+        got = [int(x) & 0xFFFF for x in regs[: len(expected)]]
+        want = [int(x) & 0xFFFF for x in expected]
+        if got != want:
+            logger.error("蓝点: 寄存器 0x%04X 读回 %s != 写入 %s", address, got, want)
+            return False
+        return True
 
     @staticmethod
     def _u32_le_words(raw: int) -> list[int]:
@@ -712,15 +775,19 @@ class BluesightTranslator:
             )
 
         res = self._write_register(self.REG_OUTPUT_MODE, mode_val)
-        if getattr(res, "isError", lambda: False)():
+        if res is None or getattr(res, "isError", lambda: False)():
             return False, f"SYST:MODE 写入 0x{self.REG_OUTPUT_MODE:04X}={mode_val} 失败: {res}"
+        if not self._confirm_written(self.REG_OUTPUT_MODE, [mode_val]):
+            return False, "SYST:MODE 写入后读回失败"
 
         r_apply = self._write_register(self.REG_APPLY, self.VAL_APPLY)
-        if getattr(r_apply, "isError", lambda: False)():
+        if r_apply is None or getattr(r_apply, "isError", lambda: False)():
             return (
                 False,
                 f"SYST:MODE 已写入 0x{self.REG_OUTPUT_MODE:04X}，但 APPLY 0x{self.REG_APPLY:04X} 失败: {r_apply}",
             )
+        if not self._device_answered():
+            return False, "SYST:MODE 的 APPLY 后设备没有寄存器应答"
 
         logger.info(
             "蓝点 SYST:MODE %s -> 0x%04X=0x%04X + APPLY 0x%04X",
@@ -772,15 +839,19 @@ class BluesightTranslator:
                 return False, f"单字越界: {w}"
 
         res = self._write_registers(self.REG_CURVE_BLOCK_START, words)
-        if getattr(res, "isError", lambda: False)():
+        if res is None or getattr(res, "isError", lambda: False)():
             return False, f"FC16 曲线块失败: {res}"
+        if not self._confirm_written(self.REG_CURVE_BLOCK_START, words):
+            return False, "FC16 曲线块写入后读回失败"
 
         if not auto_apply:
             return True, "FC16 曲线块已写，未执行 APPLY"
 
         r2 = self._write_register(self.REG_APPLY, self.VAL_APPLY)
-        if getattr(r2, "isError", lambda: False)():
+        if r2 is None or getattr(r2, "isError", lambda: False)():
             return False, f"曲线块已写但 APPLY 失败: {r2}"
+        if not self._device_answered():
+            return False, "曲线 APPLY 后设备没有寄存器应答"
         return True, "FC16 曲线块 + APPLY 成功"
 
     def build_original_load_param_words(
@@ -859,11 +930,15 @@ class BluesightTranslator:
 
         def _fc06_then_fc16(addr: int, wds: list[int], addr_label: str) -> tuple[bool, str]:
             r_a = self._write_register(self.REG_ORIG_SUBMODE, sub)
-            if getattr(r_a, "isError", lambda: False)():
+            if r_a is None or getattr(r_a, "isError", lambda: False)():
                 return False, f"FC06 原载子模式 0x{self.REG_ORIG_SUBMODE:04X}={sub} 失败: {r_a}"
+            if not self._confirm_written(self.REG_ORIG_SUBMODE, [sub]):
+                return False, "原载子模式写入后读回失败"
             r_b = self._write_registers(addr, wds)
-            if getattr(r_b, "isError", lambda: False)():
+            if r_b is None or getattr(r_b, "isError", lambda: False)():
                 return False, f"FC16 {addr_label} 0x{addr:04X}×{len(wds)} 失败: {r_b}"
+            if not self._confirm_written(addr, wds):
+                return False, f"原载 {addr_label} 写入后读回失败"
             logger.info(
                 "蓝点 原载 %s -> FC06 0x%04X=0x%04X then FC16 0x%04X words=%s",
                 label,
@@ -880,11 +955,15 @@ class BluesightTranslator:
 
         def _fc16_then_fc06(addr: int, wds: list[int], addr_label: str) -> tuple[bool, str]:
             r_a = self._write_registers(addr, wds)
-            if getattr(r_a, "isError", lambda: False)():
+            if r_a is None or getattr(r_a, "isError", lambda: False)():
                 return False, f"FC16 {addr_label} 0x{addr:04X}×{len(wds)} 失败: {r_a}"
+            if not self._confirm_written(addr, wds):
+                return False, f"原载 {addr_label} 写入后读回失败"
             r_b = self._write_register(self.REG_ORIG_SUBMODE, sub)
-            if getattr(r_b, "isError", lambda: False)():
+            if r_b is None or getattr(r_b, "isError", lambda: False)():
                 return False, f"FC06 原载子模式 0x{self.REG_ORIG_SUBMODE:04X}={sub} 失败: {r_b}"
+            if not self._confirm_written(self.REG_ORIG_SUBMODE, [sub]):
+                return False, "原载子模式写入后读回失败"
             logger.info(
                 "蓝点 原载 %s -> FC16 0x%04X words=%s then FC06 0x%04X=0x%04X",
                 label,
@@ -973,12 +1052,16 @@ class BluesightTranslator:
                 return False, f"单寄存器值越界: {val_int}"
             res = self._write_register(addr, val_int & 0xFFFF)
 
-        if getattr(res, "isError", lambda: False)():
+        if res is None or getattr(res, "isError", lambda: False)():
             return False, f"写入失败: {res}"
+        if not self._confirm_written(addr, registers if is_32bit else [val_int & 0xFFFF]):
+            return False, f"写入后读回失败: {t}"
 
         if t in ("Vmp", "Pmp", "FF"):
             r_apply = self._write_register(self.REG_APPLY, self.VAL_APPLY)
-            if getattr(r_apply, "isError", lambda: False)():
+            if r_apply is None or getattr(r_apply, "isError", lambda: False)():
                 return False, f"参数已写但 APPLY 失败: {r_apply}"
+            if not self._device_answered():
+                return False, "APPLY 后设备没有寄存器应答"
 
         return True, f"成功: {t} -> raw={val_int}"

@@ -193,6 +193,44 @@ def test_itech_freq_save_failure_is_hard_fail():
     assert ok is False
 
 
+def test_itech_freq_readback_missing_is_hard_fail():
+    """读不回频率时不能再当成设定成功。"""
+    client = FakeModbusClient()
+    tr = ItechTranslator(client)
+    tr.auto_save = True
+    client.read_holding_registers = lambda *_a, **_k: None  # type: ignore[method-assign]
+    ok, _ = tr.translate("FREQ 50")
+    assert ok is False
+
+
+def test_itech_reads_modbusvisa_holding_bytes():
+    """现场客户端只有 read_holding_register，读回应答后频率设定才能确认。"""
+
+    class _VisaLike:
+        def __init__(self):
+            self.holding = {}
+
+        def write_register(self, address, value, device_id=1, **_kw):
+            self.holding[address] = [int(value)]
+            return True
+
+        def write_registers(self, address, values, device_id=1, **_kw):
+            self.holding[address] = [int(v) for v in values]
+            return True
+
+        def read_holding_register(self, address, quantity=1, unit=1):
+            words = list(self.holding.get(address) or [0] * int(quantity))
+            while len(words) < int(quantity):
+                words.append(0)
+            payload = b"".join(int(w).to_bytes(2, "big") for w in words[: int(quantity)])
+            # MBAP + unit + FC03 + byte count + data
+            return bytes.fromhex("00000000") + (3 + len(payload)).to_bytes(2, "big") + bytes([1, 3, len(payload)]) + payload
+
+    tr = ItechTranslator(_VisaLike())
+    ok, _ = tr.translate("FREQ 50")
+    assert ok is True
+
+
 def test_itech_freq_readback_mismatch_is_hard_fail():
     """过频回 50Hz：写寄存器成功但读回仍是 51.7 时必须失败，禁止空等并网。"""
     client = FakeModbusClient()

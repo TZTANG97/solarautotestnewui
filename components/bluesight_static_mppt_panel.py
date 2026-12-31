@@ -211,7 +211,7 @@ class BluesightStaticMpptPanel(QtWidgets.QWidget):
             "填充因子默认 0.85。功率从 5% 走到 100%。"
             "下面表格里的功率 P 和测量时间可以直接改，不改就跟上面的 Pmpp 和每点测量时间走。"
             "换到下一段功率后，先等「每段之间等待」，再开始录这一段。0 表示功率一到就录。"
-            "这里只给直流源发曲线。交流、直流有功由两台功率计测量。"
+            "这里只给直流源发曲线：蓝点写 STC，致茂写 IV 表，爱科写 SOL:USER，是德写 SAS 表。交流、直流有功由两台功率计测量。"
         )
         self.label_ConvSegWait.show()
         self.textEdit_ConvSegWait.show()

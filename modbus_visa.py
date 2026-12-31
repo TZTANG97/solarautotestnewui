@@ -50,8 +50,33 @@ class ModbusVISA:
         self._trans_id = (self._trans_id % 65535) + 1
         return self._trans_id
 
+    @staticmethod
+    def _is_modbus_probe_reply(response: bytes) -> bool:
+        """连接探测必须收到完整 Modbus TCP 应答。TCP 握手本身不算设备在线。"""
+        if not response or len(response) < 9:
+            return False
+        if response[2] != 0 or response[3] != 0:
+            return False
+        length = (response[4] << 8) | response[5]
+        if length < 3 or len(response) < 6 + length:
+            return False
+        if response[6] != 1:
+            return False
+        return response[7] in (0x03, 0x83)
+
+    def _fail_connect(self, detail: str, quiet: bool) -> bool:
+        try:
+            self.disconnect(quiet=True)
+        except Exception:
+            self._connected = False
+            self._sock = None
+            self.inst = None
+        if not quiet:
+            print(f"[ERROR] 连接失败: {detail}")
+        return False
+
     def connect(self, timeout=2000, quiet=False):
-        """显式建立连接并验证"""
+        """建立 TCP 后必须收到 Modbus 应答，才算连上设备。"""
         try:
             if self.use_plain_socket:
                 to_s = max(float(timeout) / 1000.0, 3.0)
@@ -61,16 +86,15 @@ class ModbusVISA:
                 test_cmd = bytes.fromhex("000000000006010300000001")
                 self._sock.sendall(test_cmd)
                 response = self._recv_modbus_tcp_adu(max(int(timeout), 300))
+                if not self._is_modbus_probe_reply(response):
+                    return self._fail_connect(
+                        f"设备无 Modbus 应答 {self.ip}:{self.port}",
+                        quiet,
+                    )
                 self._connected = True
                 self._last_io_mono = time.monotonic()
-                if len(response) >= 9:
-                    if not quiet:
-                        print(f"[OK] 连接成功(socket): {self.ip}:{self.port}")
-                else:
-                    if not quiet:
-                        print(
-                            f"[OK] 连接建立(socket，设备可能不响应测试地址): {self.ip}:{self.port}"
-                        )
+                if not quiet:
+                    print(f"[OK] 连接成功(socket): {self.ip}:{self.port}")
                 if self._on_session_renewed:
                     self._on_session_renewed(self._callback_session_handle())
                 return True
@@ -80,7 +104,7 @@ class ModbusVISA:
             self.inst.write_termination = ''
             self.inst.read_termination = ''
             self.inst.timeout = timeout
-            
+
             # 验证连接：发送一个Modbus事务（读一个寄存器）
             test_cmd = "0000 0000 0006 01 03 0000 0001"
             self.inst.write_raw(bytes.fromhex(test_cmd.replace(" ", "")))
@@ -88,22 +112,27 @@ class ModbusVISA:
             try:
                 response = self._recv_modbus_tcp_adu(max(int(timeout), 300))
             except pyvisa.errors.VisaIOError:
-                pass
+                response = b''
+            if not self._is_modbus_probe_reply(response):
+                return self._fail_connect(
+                    f"设备无 Modbus 应答 {self.ip}:{self.port}",
+                    quiet,
+                )
             self._connected = True
             self._last_io_mono = time.monotonic()
-            if len(response) >= 9:
-                if not quiet:
-                    print(f"[OK] 连接成功: {self.ip}:{self.port}")
-            else:
-                if not quiet:
-                    print(f"[OK] 连接建立（设备可能不响应测试地址）: {self.ip}:{self.port}")
+            if not quiet:
+                print(f"[OK] 连接成功: {self.ip}:{self.port}")
             if self._on_session_renewed:
                 self._on_session_renewed(self._callback_session_handle())
             return True
 
         except Exception as e:
-            self._connected = False
-            print(f"[ERROR] 连接失败: {e}")
+            try:
+                self.disconnect(quiet=True)
+            except Exception:
+                self._connected = False
+            if not quiet:
+                print(f"[ERROR] 连接失败: {e}")
             return False
 
     def disconnect(self, quiet=False):

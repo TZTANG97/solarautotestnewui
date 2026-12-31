@@ -88,7 +88,10 @@ def _fetch_remote_version(channel: str) -> str:
 
 
 def _restart_self() -> None:
-    argv = [sys.executable, *sys.argv]
+    if sys.argv and Path(sys.argv[0]).resolve() == Path(sys.executable).resolve():
+        argv = [sys.executable, *sys.argv[1:]]
+    else:
+        argv = [sys.executable, *sys.argv]
     env = os.environ.copy()
     env["SOLARAUTOTEST_SKIP_STARTUP_UPDATE"] = "1"
     subprocess.Popen(argv, cwd=str(_root()), env=env)

@@ -25,6 +25,20 @@ def test_map_thai_flicker_nande():
     assert t is not None
     assert t["standard_pack"] == "CEI_Nbis_NanDe"
     assert t["test_code"] == "voltage.fluctuation"
+    pea = resolve_analysis_target(test_type="flicker", solar_standard="th_pea2026")
+    assert pea["standard_pack"] == "CEI_Nbis_NanDe"
+    assert pea["test_code"] == "voltage.fluctuation"
+
+
+def test_map_mea_flicker_nande_mea():
+    for sid in ("th_mea230", "MEA:2015", "utoo_5"):
+        t = resolve_analysis_target(test_type="flicker", solar_standard=sid)
+        assert t is not None
+        assert t["standard_pack"] == "CEI_Nbis_NanDe_MEA"
+        assert t["test_code"] == "4.3.2"
+    harmonic = resolve_analysis_target(test_type="harmonic", solar_standard="th_mea230")
+    assert harmonic["standard_pack"] == "CEI_Nbis_NanDe"
+    assert harmonic["test_code"] == "harmonic"
 
 
 def test_map_it_cei_harmonic_beide_cei016():

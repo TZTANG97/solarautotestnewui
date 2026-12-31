@@ -3,6 +3,7 @@
 
 公开接口：https://utootesting.com/api/adminExperiment/standard/listOpen.ajax
 只收一级「电网性能保护」、二级「光伏并/离网逆变器」。
+联网拉到的名单写入 config_files/utoo_pv_standards.json，没网时读这份配置档。
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 LIST_URL = (
@@ -25,7 +27,8 @@ PV_SEC_NAME = "光伏并/离网逆变器"
 CACHE_TTL_SEC = 600
 FETCH_TIMEOUT_SEC = 5
 PAGE_SIZE = 100
-DISK_CACHE = os.path.join(tempfile.gettempdir(), "solar_utoo_pv_standards.json")
+CONFIG_CACHE_NAME = "utoo_pv_standards.json"
+LEGACY_DISK_CACHE = os.path.join(tempfile.gettempdir(), "solar_utoo_pv_standards.json")
 PROFILE_IDS = (
     "thai",
     "de_vde",
@@ -174,23 +177,76 @@ def _snapshot_rows() -> List[Dict[str, Any]]:
     return [dict(row) for row in _SNAPSHOT_PV]
 
 
-def _read_disk_rows() -> List[Dict[str, Any]]:
+def config_cache_path() -> str:
+    """标准名单配置档：安装目录或仓库根下的 config_files。"""
     try:
-        with open(DISK_CACHE, "r", encoding="utf-8") as fh:
+        from utils.app_paths import _repo_or_install_root
+
+        root = _repo_or_install_root()
+    except Exception:
+        root = Path(__file__).resolve().parents[1]
+    folder = Path(root) / "config_files"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return str(folder / CONFIG_CACHE_NAME)
+
+
+def _catalog_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """配置档只保留下拉和工况映射要用的字段。"""
+    out = {
+        "id": row.get("id"),
+        "standardName": row.get("standardName"),
+        "firstId": row.get("firstId"),
+        "secId": row.get("secId"),
+        "firstName": row.get("firstName"),
+        "secName": row.get("secName"),
+    }
+    return out
+
+
+def _payload_rows(payload: Any) -> List[Dict[str, Any]]:
+    if isinstance(payload, dict):
+        payload = payload.get("rows")
+    if not isinstance(payload, list):
+        return []
+    return [_catalog_row(row) for row in payload if isinstance(row, dict) and _is_pv_row(row)]
+
+
+def _read_json_rows(path: str) -> List[Dict[str, Any]]:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
             payload = json.load(fh)
     except Exception:
         return []
-    if not isinstance(payload, list):
-        return []
-    return [row for row in payload if isinstance(row, dict) and _is_pv_row(row)]
+    return _payload_rows(payload)
+
+
+def _read_disk_rows() -> List[Dict[str, Any]]:
+    rows = _read_json_rows(config_cache_path())
+    if rows:
+        return rows
+    return _read_json_rows(LEGACY_DISK_CACHE)
 
 
 def _write_disk_rows(rows: List[Dict[str, Any]]) -> None:
+    if not rows:
+        return
+    path = config_cache_path()
+    compact = [_catalog_row(row) for row in rows if isinstance(row, dict) and _is_pv_row(row)]
+    if not compact:
+        return
     try:
-        with open(DISK_CACHE, "w", encoding="utf-8") as fh:
-            json.dump(rows, fh, ensure_ascii=False)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(compact, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
     except Exception:
-        pass
+        try:
+            with open(LEGACY_DISK_CACHE, "w", encoding="utf-8") as fh:
+                json.dump(rows, fh, ensure_ascii=False)
+        except Exception:
+            pass
 
 
 def _fallback_rows() -> List[Dict[str, Any]]:
@@ -230,7 +286,11 @@ def load_pv_standards(*, force: bool = False) -> List[Dict[str, Any]]:
         with _lock:
             _cache_rows = rows
             _cache_at = time.time()
+        if rows and not os.path.isfile(config_cache_path()):
+            _write_disk_rows(rows)
         return list(rows)
+    if not rows:
+        rows = _fallback_rows()
     with _lock:
         _cache_rows = rows
         _cache_at = time.time()

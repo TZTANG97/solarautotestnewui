@@ -58,6 +58,43 @@ def test_flicker_catalog_id_keeps_label_and_uses_vde_defaults(monkeypatch):
     reset_cache()
 
 
+def test_offline_reads_standards_from_config_file(monkeypatch, tmp_path):
+    from utils import utoo_standards
+
+    cache = tmp_path / "utoo_pv_standards.json"
+    cache.write_text(
+        '[{"id": 4, "standardName": "PEA:2016", "firstId": 31, "secId": 32,'
+        ' "firstName": "电网性能保护", "secName": "光伏并/离网逆变器"}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SOLAR_UTOO_STANDARDS", "1")
+    reset_cache()
+    monkeypatch.setattr(utoo_standards, "config_cache_path", lambda: str(cache))
+    monkeypatch.setattr(
+        "utils.utoo_standards._fetch_rows",
+        lambda: (_ for _ in ()).throw(OSError("offline")),
+    )
+    rows = utoo_standards.load_pv_standards(force=True)
+    assert [row["standardName"] for row in rows] == ["PEA:2016"]
+    reset_cache()
+
+
+def test_online_fetch_writes_standards_config_file(monkeypatch, tmp_path):
+    from utils import utoo_standards
+
+    cache = tmp_path / "utoo_pv_standards.json"
+    monkeypatch.setenv("SOLAR_UTOO_STANDARDS", "1")
+    reset_cache()
+    monkeypatch.setattr(utoo_standards, "config_cache_path", lambda: str(cache))
+    monkeypatch.setattr("utils.utoo_standards._fetch_rows", lambda: list(PV_ROWS[:2]))
+    rows = utoo_standards.load_pv_standards(force=True)
+    assert [row["id"] for row in rows] == [4, 1]
+    saved = cache.read_text(encoding="utf-8")
+    assert "PEA:2016" in saved
+    assert "VDE AR-N 4105:2018" in saved
+    reset_cache()
+
+
 def test_offline_vde_catalog_id_keeps_vde_defaults(monkeypatch):
     monkeypatch.setenv("SOLAR_UTOO_STANDARDS", "1")
     reset_cache()

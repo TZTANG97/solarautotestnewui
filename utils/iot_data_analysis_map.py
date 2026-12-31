@@ -31,6 +31,7 @@ TEST_CODE_BY_PACK: Dict[Tuple[str, str], str] = {
     ("overload", "CEI_Nbis_DeKai"): "A.4.9",
     ("flicker", "BRAZIL_140"): "5.4.16",
     ("flicker", "CEI_Nbis_NanDe"): "voltage.fluctuation",
+    ("flicker", "CEI_Nbis_NanDe_MEA"): "4.3.2",
     # 北德包 0-21 闪变是 3.c / processor_21_3c。21.3 是谐波电流，不能当闪变跑。
     # CEI 0-16 的 3.3 见 TEST_CODE_BY_STANDARD。德凯包没有闪变处理器，不挂。
     ("flicker", "CEI_Nbis_BeiDe"): "21.3c",
@@ -198,6 +199,7 @@ PHASE1_AUTO_PACKS = frozenset(
     {
         "BRAZIL_140",
         "CEI_Nbis_NanDe",
+        "CEI_Nbis_NanDe_MEA",
         "CEI_Nbis_BeiDe",
         "CEI_Nbis_BeiDe_50549",
     }
@@ -243,6 +245,12 @@ def normalize_solar_standard_id(raw: Optional[str]) -> str:
         "cn_gb": "en50549",
         "en_50549": "en50549",
         "50549": "en50549",
+        "mea": "th_mea230",
+        "mea2015": "th_mea230",
+        "mea_2015": "th_mea230",
+        "th_mea": "th_mea230",
+        "mea230": "th_mea230",
+        "mea_230": "th_mea230",
     }
     mapped = aliases.get(s, s)
     if mapped.startswith("utoo_"):
@@ -250,6 +258,44 @@ def normalize_solar_standard_id(raw: Optional[str]) -> str:
 
         return profile_for_execution(mapped)
     return mapped
+
+
+def is_mea_analysis_standard(raw: Optional[str]) -> bool:
+    """分析映射用：MEA 与 PEA 工况档都叫 thai，结案闪变要分开认。"""
+    text = str(raw or "").strip()
+    if not text:
+        return False
+    low = text.lower().replace("-", "_").replace(" ", "")
+    if low in {
+        "th_mea230",
+        "mea230",
+        "mea_230",
+        "th_mea",
+        "mea",
+        "mea2015",
+        "mea_2015",
+        "utoo_5",
+    }:
+        return True
+    if "mea" in text.lower() and "pea" not in text.lower():
+        return True
+    if low.startswith("utoo_"):
+        try:
+            from utils.utoo_standards import mapping_rows
+
+            want = low
+            for row in mapping_rows():
+                try:
+                    raw_id = int(row.get("id"))
+                except (TypeError, ValueError):
+                    continue
+                if "utoo_%s" % raw_id != want:
+                    continue
+                name = str(row.get("standardName") or "")
+                return "mea" in name.lower() and "pea" not in name.lower()
+        except Exception:
+            return False
+    return False
 
 
 # testType 别名 → 规范名（bridge PHASE1 判断与 resolve 共用）
@@ -309,6 +355,15 @@ def resolve_analysis_target(
     返回 {standard_pack, test_code, solar_standard}；无法映射则 None。
     """
     tt = normalize_test_type_for_analysis(test_type)
+
+    # MEA 闪变走南德 MEA 包 4.3.2。其它 MEA 条款处理器还没齐，仍回 PEA 南德包。
+    if tt == "flicker" and is_mea_analysis_standard(solar_standard):
+        return {
+            "solar_standard": "th_mea230",
+            "standard_pack": "CEI_Nbis_NanDe_MEA",
+            "test_code": "4.3.2",
+            "test_type": tt,
+        }
 
     sid = normalize_solar_standard_id(solar_standard) or "thai"
     pack = STANDARD_PACK.get(sid)

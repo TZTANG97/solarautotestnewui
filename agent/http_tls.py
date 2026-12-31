@@ -27,9 +27,18 @@ _HANDSHAKE_MARKERS = (
     "timed out",
 )
 
+_HTTPS_CONTEXT: Optional[ssl.SSLContext] = None
+
 
 def https_context() -> ssl.SSLContext:
-    """限制 TLS 1.2，并允许连不支持安全重协商的老服务端。"""
+    """限制 TLS 1.2，并允许连不支持安全重协商的老服务端。
+
+    心跳大约每 3 秒一次。每次新建 SSLContext 会反复加载系统证书，
+    长时间挂着会把 Agent 内存越堆越高，所以进程内复用同一份。
+    """
+    global _HTTPS_CONTEXT
+    if _HTTPS_CONTEXT is not None:
+        return _HTTPS_CONTEXT
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
@@ -39,6 +48,7 @@ def https_context() -> ssl.SSLContext:
     legacy = getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0)
     if legacy:
         ctx.options |= legacy
+    _HTTPS_CONTEXT = ctx
     return ctx
 
 

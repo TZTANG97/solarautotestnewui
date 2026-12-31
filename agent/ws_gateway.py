@@ -50,12 +50,16 @@ _SOLAR_BENCH = ("SolarBench", "光伏工控台架", "BENCH")
 TYPE_CONTROL = "control_instrument"
 TYPE_PROBE = "probe_instruments"
 TYPE_FETCH_LOGS = "fetch_logs"
+TYPE_LIST_DIRS = "list_bench_dirs"
+TYPE_MKDIR = "mkdir_bench_dir"
 TYPE_START = "startexper"
 # 上行
 TYPE_CONTROL_RETURN = "control_instrument_return"
 TYPE_PROBE_RETURN = "probe_instruments_return"
 TYPE_INSTRUMENT_STATUS = "instrument_status"
 TYPE_START_RETURN = "startexper_return"
+TYPE_LIST_DIRS_RETURN = "list_bench_dirs_return"
+TYPE_MKDIR_RETURN = "mkdir_bench_dir_return"
 
 
 def _solar_codes_for_role(
@@ -198,6 +202,7 @@ class SolarWsPresence:
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._ws = None
+        self._ping_thread = None
         self._send_lock = threading.Lock()
         self.iot_base = ""
         self.pythonid = ""
@@ -361,6 +366,14 @@ class SolarWsPresence:
                     daemon=True,
                 ).start()
                 return
+            if msg_type in (TYPE_LIST_DIRS, TYPE_MKDIR):
+                threading.Thread(
+                    target=self._handle_bench_fs,
+                    args=(data,),
+                    name="solar-ws-bench-fs",
+                    daemon=True,
+                ).start()
+                return
             if msg_type == TYPE_START:
                 self._handle_startexper(data)
                 return
@@ -380,15 +393,21 @@ class SolarWsPresence:
         )
 
         def ping_loop() -> None:
-            while not self._stop.is_set() and self._ws is not None:
+            while not self._stop.is_set():
                 time.sleep(15)
                 try:
-                    if self._ws and self._ws.sock and self._ws.sock.connected:
-                        self._ws.send("ping")
+                    ws = self._ws
+                    if ws and ws.sock and ws.sock.connected:
+                        ws.send("ping")
                 except Exception:
-                    break
+                    continue
 
-        threading.Thread(target=ping_loop, name="solar-ws-ping", daemon=True).start()
+        ping_thread = self._ping_thread
+        if ping_thread is None or not ping_thread.is_alive():
+            self._ping_thread = threading.Thread(
+                target=ping_loop, name="solar-ws-ping", daemon=True
+            )
+            self._ping_thread.start()
         self._ws.run_forever(ping_interval=0, ping_timeout=None)
 
     def _reply_equdata(self, ws, msg_type: str, client_id: str) -> None:
@@ -438,6 +457,32 @@ class SolarWsPresence:
             "instrument": data.get("instrument") if isinstance(data.get("instrument"), dict) else {},
             "instruments": snap["instruments"],
             "localResources": snap["localResources"],
+        }
+        self.send_json(reply)
+
+    def _handle_bench_fs(self, data: Dict[str, Any]) -> None:
+        client_id = str(data.get("clientid") or "").strip()
+        kind = str(data.get("type") or "").strip().lower()
+        try:
+            from agent.bench_fs import handle_fs_action
+
+            result = handle_fs_action(data if isinstance(data, dict) else {})
+        except Exception as exc:
+            logger.warning("WS 目录操作失败: %s", exc)
+            result = {
+                "ok": False,
+                "requestId": str(data.get("requestId") or ""),
+                "message": str(exc)[:300],
+                "detail": {},
+            }
+        reply = {
+            "type": TYPE_MKDIR_RETURN if kind == TYPE_MKDIR else TYPE_LIST_DIRS_RETURN,
+            "pythonid": self.pythonid,
+            "clientid": client_id,
+            "requestId": result.get("requestId") or "",
+            "ok": bool(result.get("ok")),
+            "message": str(result.get("message") or "")[:300],
+            "detail": result.get("detail") if isinstance(result.get("detail"), dict) else {},
         }
         self.send_json(reply)
 

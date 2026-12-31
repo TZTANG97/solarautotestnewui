@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.iot_data_analysis_map import (
     PHASE1_AUTO_PACKS,
@@ -140,14 +140,35 @@ def _analysis_deps_ok(py: Path) -> bool:
         return False
 
 
-def _ensure_analysis_deps(py: Path) -> Optional[str]:
+def _analysis_ocr_ok(py: Path) -> bool:
+    """MEA 闪变截图识别依赖 RapidOCR / onnxruntime。"""
+    try:
+        proc = subprocess.run(
+            [str(py), "-c", "import rapidocr_onnxruntime, onnxruntime"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            encoding="utf-8",
+            errors="replace",
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _ensure_analysis_deps(py: Path, *, need_ocr: bool = False) -> Optional[str]:
     """结案前只检查依赖，不在任务线程里 pip/uv 安装（工控机会卡数分钟）。"""
-    if _analysis_deps_ok(py):
-        return None
-    return (
-        f"分析环境缺少 openpyxl/pandas（解释器 {py}）。"
-        "请更新到含这些依赖的安装包后重开软件，让启动更新完成 uv sync"
-    )
+    if not _analysis_deps_ok(py):
+        return (
+            f"分析环境缺少 openpyxl/pandas（解释器 {py}）。"
+            "请更新到含这些依赖的安装包后重开软件，让启动更新完成 uv sync"
+        )
+    if need_ocr and not _analysis_ocr_ok(py):
+        return (
+            f"分析环境缺少 rapidocr_onnxruntime（解释器 {py}）。"
+            "MEA 闪变要从 Yokogawa 截图读数，请在该解释器安装 rapidocr_onnxruntime"
+        )
+    return None
 
 
 def _job_params(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -301,6 +322,8 @@ def _collect_analysis_params(job: Dict[str, Any]) -> Dict[str, Any]:
         "Tester",
         "test_date",
         "TestDate",
+        "phase_mode",
+        "comboBox_S2_WT",
     }
     for k, v in list(out.items()):
         if k in skip_num:
@@ -310,6 +333,17 @@ def _collect_analysis_params(job: Dict[str, Any]) -> Dict[str, Any]:
                 out[k] = float(v) if ("." in v or "e" in v.lower()) else int(v)
         except ValueError:
             pass
+    mode = ""
+    for src in (widgets, params, nested if isinstance(nested, dict) else {}):
+        if not isinstance(src, dict):
+            continue
+        raw = src.get("phase_mode") or src.get("comboBox_S2_WT")
+        if raw not in (None, ""):
+            mode = str(raw).strip()
+            break
+    if mode:
+        out["phase_mode"] = mode
+        out["comboBox_S2_WT"] = mode
     return out
 
 
@@ -477,6 +511,37 @@ def _stage_clean_analysis_input(
     return staging_dir
 
 
+def _unix_ts(value: Any) -> float:
+    try:
+        ts = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if ts > 1_000_000_000:
+        return ts
+    return 0.0
+
+
+def _flicker_job_time_window(result: Dict[str, Any]) -> Tuple[float, float]:
+    """本单闪变截图时间窗。优先开始时刻，其次耗时，否则最近 2 小时。"""
+    until = time.time() + 60.0
+    summary = result.get("result_summary") if isinstance(result.get("result_summary"), dict) else {}
+    if not isinstance(summary, dict):
+        summary = {}
+    started = _unix_ts(summary.get("started_at") or summary.get("startedAt"))
+    elapsed = summary.get("elapsed_sec")
+    try:
+        elapsed_f = float(elapsed)
+    except (TypeError, ValueError):
+        elapsed_f = 0.0
+    if started > 0:
+        since = started - 120.0
+    elif elapsed_f > 0:
+        since = time.time() - elapsed_f - 120.0
+    else:
+        since = time.time() - 2 * 3600.0
+    return since, until
+
+
 def _flicker_image_roots_for_job(
     repo_root: Path,
     result: Dict[str, Any],
@@ -502,10 +567,22 @@ def _flicker_image_roots_for_job(
     raw = summary.get("analysis_input_dir") or summary.get("analysisInputDir")
     if raw:
         roots.append(Path(str(raw)))
+    listed = summary.get("report_files") or summary.get("reportFiles") or []
+    for item in listed:
+        if isinstance(item, dict):
+            text = str(item.get("path") or item.get("file") or "")
+        else:
+            text = str(item or "")
+        if not text:
+            continue
+        path = Path(text)
+        if path.is_file():
+            roots.append(path.parent)
+    since_ts, until_ts = _flicker_job_time_window(result)
     try:
         from utils.iot_analysis_input_adapt import collect_flicker_images
 
-        if collect_flicker_images(roots):
+        if collect_flicker_images(roots, since_ts=since_ts, until_ts=until_ts):
             return roots
     except Exception:
         pass
@@ -513,11 +590,14 @@ def _flicker_image_roots_for_job(
 
 
 def _pick_flicker_image_dir(repo_root: Path, result: Dict[str, Any]) -> Optional[Path]:
+    since_ts, until_ts = _flicker_job_time_window(result)
     for folder in _flicker_image_roots_for_job(repo_root, result):
         try:
             from utils.iot_analysis_input_adapt import collect_flicker_images
 
-            if collect_flicker_images([folder]):
+            if collect_flicker_images(
+                [folder], since_ts=since_ts, until_ts=until_ts
+            ):
                 return folder
         except Exception:
             continue
@@ -850,7 +930,10 @@ def run_analysis_after_job(
     all_usable = _usable_measurement_csvs(Path(input_dir), tt)
     usable = list(all_usable)
     flicker_images_ok = False
-    if tt == "flicker" and target.get("standard_pack") == "CEI_Nbis_NanDe":
+    if tt == "flicker" and target.get("standard_pack") in (
+        "CEI_Nbis_NanDe",
+        "CEI_Nbis_NanDe_MEA",
+    ):
         flicker_images_ok = bool(_flicker_image_roots_for_job(Path(repo_root), result, Path(input_dir)))
     if prefer_keys:
         preferred_usable = [
@@ -1179,11 +1262,17 @@ def run_analysis_after_job(
             image_roots = _flicker_image_roots_for_job(
                 Path(repo_root), result, source_input_dir
             )
+            since_ts, until_ts = _flicker_job_time_window(result)
+            from utils.iot_analysis_input_adapt import flicker_image_keep_limit
+
             adapted = adapt_staged_analysis_input(
                 input_dir,
                 test_type=tt,
                 pack=str(target.get("standard_pack") or ""),
                 image_roots=image_roots,
+                since_ts=since_ts,
+                until_ts=until_ts,
+                image_limit=flicker_image_keep_limit(str(params.get("phase_mode") or "")),
             )
             info["input_adapt"] = adapted
         except Exception as adapt_exc:
@@ -1206,7 +1295,13 @@ def run_analysis_after_job(
         _store_analysis_meta(result, info)
         return info
     if not compiled.is_file():
-        dep_err = _ensure_analysis_deps(py)
+        dep_err = _ensure_analysis_deps(
+            py,
+            need_ocr=(
+                tt == "flicker"
+                and str(target.get("standard_pack") or "") == "CEI_Nbis_NanDe_MEA"
+            ),
+        )
         if dep_err:
             info["reason"] = dep_err
             info["python"] = str(py)

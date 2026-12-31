@@ -45,6 +45,21 @@ def flicker_screen_save_command(save_where: str = "", save_enabled: str = "保�
     return CMD_SAVE_LOCAL
 
 
+def next_wt_screen_path(folder: str = "") -> str:
+    """生成本机截图路径。带毫秒，同秒连拍三张也不会互相覆盖。"""
+    dest_dir = (folder or "").strip() or ensure_wt_save_dir()
+    now = time.time()
+    stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(now))
+    millis = int((now % 1) * 1000)
+    base = f"wt_screen_{stamp}_{millis:03d}"
+    path = os.path.join(dest_dir, base + ".png")
+    seq = 1
+    while os.path.exists(path):
+        path = os.path.join(dest_dir, f"{base}_{seq}.png")
+        seq += 1
+    return path
+
+
 def flicker_screen_save_command_from_ui(ui: Any) -> str:
     """读闪变对话框「是否保存图片 / 图片保存位置」。缺控件时按保存至本地。"""
     enabled = "保存图片"
@@ -67,8 +82,7 @@ def save_wt_screen(ctrl: Any, save_path: str = "") -> Tuple[bool, str]:
         return False, "WT 未连接，无法截屏"
     path = (save_path or "").strip()
     if not path:
-        folder = ensure_wt_save_dir()
-        path = os.path.join(folder, f"wt_screen_{time.strftime('%Y%m%d_%H%M%S')}.png")
+        path = next_wt_screen_path()
     raw, err = _read_screen_bytes(handle)
     if raw is None:
         return False, err or "没有读到画面数据"
@@ -96,8 +110,7 @@ def save_usb_then_local_for_iot(ctrl: Any, save_path: str = "") -> Tuple[bool, s
     time.sleep(0.8)
     path = (save_path or "").strip()
     if not path:
-        folder = ensure_wt_save_dir()
-        path = os.path.join(folder, f"wt_screen_{time.strftime('%Y%m%d_%H%M%S')}.png")
+        path = next_wt_screen_path()
     ok, msg = save_wt_screen(ctrl, path)
     if ok:
         combined = f"{usb_msg}；本机已存供 IOT: {path}"

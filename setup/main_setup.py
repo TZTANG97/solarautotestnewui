@@ -272,8 +272,9 @@ class MainSetup(BaseSetup):
                 )
                 setattr(page_widget, f"_log_{settings_attr_name}", log_edit)
                 # 添加 UILogHandler 将日志输出到 UI
-                from infra.logging_setup import UILogHandler
+                from infra.logging_setup import UILogHandler, cap_log_widget
                 import logging
+                cap_log_widget(log_edit)
                 _logger = logging.getLogger('auto_test')
                 _handler = UILogHandler(log_edit)
                 _handler.setFormatter(logging.Formatter('%(asctime)s %(message)s', datefmt='%H:%M:%S'))
@@ -283,8 +284,9 @@ class MainSetup(BaseSetup):
                 _ret_msg = all_widgets["textEdit_ReturnMessage"]
                 setattr(page_widget, f"_log_{settings_attr_name}", _ret_msg)
                 # 添加 UILogHandler 将日志输出到 UI
-                from infra.logging_setup import UILogHandler
+                from infra.logging_setup import UILogHandler, cap_log_widget
                 import logging
+                cap_log_widget(_ret_msg)
                 _logger = logging.getLogger('auto_test')
                 _handler = UILogHandler(_ret_msg)
                 _handler.setFormatter(logging.Formatter('%(asctime)s %(message)s', datefmt='%H:%M:%S'))

@@ -18,8 +18,13 @@ def plan_rows(actions, store, context):
     from utils.conversion_efficiency import build_conversion_efficiency_plan
 
     ui = open_dialog("dialogs.Dialog_thaiconversioneff", "Ui_Dialog_thaiconversioneff")
-    apply_widgets(ui, context_values(context))
+    values = context_values(context)
+    apply_widgets(ui, values)
     apply_sentence(ui, actions)
+    from utils.conversion_meter_apply import apply_conversion_meter_widgets
+
+    # 句子盖过旧表之后，再把功率计测量项写回当前型号页。
+    apply_conversion_meter_widgets(ui, values)
     try:
         plan = build_conversion_efficiency_plan(
             ui,

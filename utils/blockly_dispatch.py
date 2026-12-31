@@ -132,6 +132,14 @@ def plan_queue_rows(
         return planned
     if _is_reconnect_program(actions) or _has_bench_program(actions):
         return plan_reconnect_rows(actions, store, context)
+    return plan_generic_rows(actions, store)
+
+
+def plan_generic_rows(
+    actions: Sequence[Dict[str, Any]],
+    store: Optional[CommandProfileStore],
+) -> Tuple[List[List[str]], List[str], List[str]]:
+    """不走试验专用规划。流程里的 then / else / 循环体也用这一段。"""
     rows: List[List[str]] = []
     skipped: List[str] = []
     errors: List[str] = []
@@ -212,6 +220,15 @@ def plan_queue_rows(
     return rows, skipped, errors
 
 
+_FLOW = {"cond": None, "loops": {}}
+_LOOP_CAP = 10000
+
+
+def reset_flow_state() -> None:
+    _FLOW["cond"] = None
+    _FLOW["loops"] = {}
+
+
 def compare_values(actual: str, cmp: str, expected: str) -> bool:
     """读数和积木里的比较。两边都能当数字时按数字，否则按整段文字。"""
     op = str(cmp or "").strip()
@@ -246,12 +263,30 @@ def execute_blockly_row(
     sleep_fn: Optional[Callable[[float], None]] = None,
     flag_fn: Optional[Callable[[], str]] = None,
 ) -> str:
-    """运行环里的积木行。比较不成立或读失败返回 end，调用方结束本轮。"""
+    """运行环里的积木行。
+
+    单独的比较不成立或读失败返回 end。
+    if / while 的条件读回后只记下成立与否，跳转行返回相对步数。
+    """
     if not row or str(row[0]) != "BLOCKLY":
         return "ok"
     kind = str(row[1] or "")
     column = str(row[2] or "")
     command = str(row[3] or "")
+    if kind == "flow_begin":
+        reset_flow_state()
+        return "ok"
+    if kind == "goto":
+        return _jump_delta(row)
+    if kind == "branch_false":
+        if _FLOW["cond"] is None:
+            _note("积木流程没有条件结果，试验已中止")
+            return "end"
+        if _FLOW["cond"]:
+            return "ok"
+        return _jump_delta(row)
+    if kind == "if_cond":
+        return _execute_if_cond(row, query_fn)
     if kind == "wait":
         try:
             tenths = int(float(command or "0"))
@@ -294,6 +329,48 @@ def execute_blockly_row(
         return "ok"
     _note("积木比较不成立 %s %s 读数 %s %s %s" % (column, command, actual, cmp, expected))
     return "end"
+
+
+def _jump_delta(row: Sequence[Any]):
+    try:
+        delta = int(str(row[4] if len(row) > 4 else "0") or "0")
+    except ValueError:
+        _note("积木流程跳转无效，试验已中止")
+        return "end"
+    if delta == 0:
+        _note("积木流程跳转无效，试验已中止")
+        return "end"
+    return delta
+
+
+def _execute_if_cond(
+    row: Sequence[Any],
+    query_fn: Optional[Callable[[str, str], str]],
+):
+    column = str(row[2] or "")
+    command = str(row[3] or "")
+    cmp = str(row[4] or "")
+    expected = str(row[5] or "")
+    loop_id = str(row[6] or "") if len(row) > 6 else ""
+    if loop_id:
+        loops = _FLOW["loops"]
+        loops[loop_id] = int(loops.get(loop_id) or 0) + 1
+        if loops[loop_id] > _LOOP_CAP:
+            _note("积木循环超过 %s 次，试验已中止" % _LOOP_CAP)
+            return "end"
+    ask = query_fn or _query_connected
+    try:
+        actual = _reading_text(ask(column, command))
+    except Exception as exc:
+        _note("积木条件读取失败 %s %s：%s" % (column, command, exc))
+        return "end"
+    held = compare_values(actual, cmp, expected)
+    _FLOW["cond"] = held
+    _note(
+        "积木条件 %s %s 读数 %s %s %s → %s"
+        % (column, command, actual, cmp, expected, "成立" if held else "不成立")
+    )
+    return "ok"
 
 
 def _sleep_tenth(seconds: float) -> None:
@@ -442,7 +519,12 @@ def try_dispatch_blockly(
             "appended": False,
             "missing": missing,
         }
-    rows, skipped, errors = plan_queue_rows(actions, profile_store, body)
+    from utils.blockly_flow import has_branch_flow, plan_flow_rows
+
+    if has_branch_flow(code):
+        rows, skipped, errors = plan_flow_rows(code, profile_store, body)
+    else:
+        rows, skipped, errors = plan_queue_rows(actions, profile_store, body)
     for item in skipped[:8]:
         write_log("  跳过非仪器 %s" % item)
     if errors:
